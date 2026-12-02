@@ -1,0 +1,8 @@
+{
+  "uuid": "archtoys@mujtaba1i.github.io",
+  "name": "Archtoys helper",
+  "description": "Lets Archtoys do on GNOME what it does on KDE: the window comes back where you left it, it fades out during a capture, captures leave the mouse pointer out, and the tray icon shows without the AppIndicator extension. Installed and updated by Archtoys.",
+  "url": "https://github.com/Mujtaba1i/Archtoys",
+  "shell-version": ["46", "47", "48", "49", "50", "51"],
+  "version-name": "@VERSION@"
+}

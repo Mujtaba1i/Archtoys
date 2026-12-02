@@ -66,7 +66,7 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub editor_reset_on_new_color: bool,
     pub editor_saved: Option<crate::editor::SavedEdit>,
-    /// Where the main window was (KDE Wayland, from KWin): x, y, width, height.
+    /// Where the main window was (KDE Wayland from KWin, GNOME Wayland from the helper): x, y, width, height.
     pub window_geometry: Option<[i32; 4]>,
     /// The picker used last ("freeze frame (Wayland)"…), for Report a problem.
     pub last_picker: Option<String>,
@@ -125,6 +125,11 @@ pub struct AppConfig {
     /// Image Resizer: a notification when a job is done (v0.9.3)
     #[serde(default = "default_true")]
     pub resize_notify: bool,
+    /// Captures leave the mouse pointer out where they can (v0.9.4)
+    #[serde(default = "default_true")]
+    pub capture_no_cursor: bool,
+    /// GNOME's first-start card about the helper was shown (v0.9.4)
+    pub gnome_card_shown: bool,
 }
 
 fn default_screenshot_hotkey() -> String {
@@ -194,6 +199,8 @@ impl Default for AppConfig {
             resize_on: false,
             resize_presets: Vec::new(),
             resize_notify: true,
+            capture_no_cursor: true,
+            gnome_card_shown: false,
         }
     }
 }
@@ -357,6 +364,8 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         resize_on: ui.global::<crate::Resizer>().get_on(),
         resize_presets: crate::resize::presets(),
         resize_notify: ui.global::<crate::Resizer>().get_notify(),
+        capture_no_cursor: ui.global::<crate::Desktop>().get_no_cursor(),
+        gnome_card_shown: crate::gnome::card_shown(),
     }
 }
 
@@ -417,6 +426,9 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     ui.global::<crate::Resizer>().set_on(cfg.resize_on);
     crate::resize::set_presets(cfg.resize_presets.clone());
     ui.global::<crate::Resizer>().set_notify(cfg.resize_notify);
+    ui.global::<crate::Desktop>().set_no_cursor(cfg.capture_no_cursor);
+    crate::picker::NO_CURSOR.store(cfg.capture_no_cursor, std::sync::atomic::Ordering::Relaxed);
+    crate::gnome::set_card_shown(cfg.gnome_card_shown);
     ui.set_setting_micro_screenshot(cfg.micro_screenshot);
     if !cfg.screenshot_hotkey.trim().is_empty() {
         ui.set_setting_screenshot_hotkey(cfg.screenshot_hotkey.clone().into());
@@ -481,6 +493,41 @@ mod tests {
         assert!(old.sidebar_mode == 0 && !old.text_enabled && !old.text_stay_minimized);
         assert!(old.text_tools && old.text_keep_lines);
         assert_eq!(old.text_hotkey, "Ctrl+Super+T");
+    }
+
+    /// Every setting a v0.9.3 user has, none at its default (v0.9.4). Each
+    /// later version must load it and save it back unchanged, so an update
+    /// (v1.0.0 too) keeps every setting: a renamed or dropped key fails here.
+    /// When a later version really changes a key, it reads the old one too.
+    const V0_9_3: &str = r#"{
+      "theme": "dark", "card_gradient": true, "show_name": false, "show_formats_button": false,
+      "setting_minimize": true, "setting_minimize_tray": false, "setting_autocopy": true, "setting_autostart": true,
+      "setting_hotkey": "Ctrl+Alt+P", "history": [[1, 2, 3], [250, 128, 0]],
+      "formats": [{"key": "OKLCH", "enabled": true}, {"key": "HEX", "enabled": false}],
+      "last_color": [10, 20, 30], "window_size": [700, 640], "editor_compare": true, "editor_cancel_forgets": false,
+      "editor_keep": true, "editor_reset_on_new_color": false,
+      "editor_saved": {"edit": [5, 6, 7], "base": [8, 9, 10], "compare": [11, 12, 13]},
+      "window_geometry": [120, 80, 1000, 760], "last_picker": "freeze frame (Wayland)", "last_page": 3, "sidebar_mode": 2,
+      "text_enabled": true, "text_hotkey": "Ctrl+Alt+T", "text_tools": false, "text_stay_minimized": true, "text_keep_lines": false,
+      "ruler_hotkey": "Ctrl+Alt+M", "ruler_start": 2, "ruler_mode": 3, "ruler_tolerance": 45, "ruler_buttons": true,
+      "ruler_units": 2, "ruler_cross": true, "font_online": false, "reduce_motion": true, "micro_screenshot": true,
+      "screenshot_hotkey": "Ctrl+Alt+S", "update_check": false, "update_skipped": "0.9.9", "awake_screen_on": false,
+      "resize_on": true,
+      "resize_presets": [{"name": "Web", "spec": {"size": {"w": 1920.0, "h": 1080.0, "unit": "Px", "mode": "Fill", "lock": true},
+        "format": "Webp", "quality": 80, "smaller": true, "strip": true}}],
+      "resize_notify": false
+    }"#;
+
+    #[test]
+    fn an_update_keeps_every_setting_of_v0_9_3() {
+        let old: serde_json::Value = serde_json::from_str(V0_9_3).unwrap();
+        let cfg = parse_config(V0_9_3).expect("v0.9.3's config loads");
+        let saved = serde_json::to_value(&cfg).unwrap();
+        for (key, value) in old.as_object().unwrap() {
+            assert_eq!(saved.get(key), Some(value), "the setting {key} changed or was lost");
+        }
+        // what v0.9.4 adds starts at its default
+        assert!(cfg.capture_no_cursor && !cfg.gnome_card_shown);
     }
 
     #[test]

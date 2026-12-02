@@ -24,6 +24,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) static PICKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static PICKER_CANCELLED: AtomicBool = AtomicBool::new(false);
+/// Captures leave the mouse pointer out (a setting, v0.9.4). Read off the UI thread.
+pub(crate) static NO_CURSOR: AtomicBool = AtomicBool::new(true);
+
+/// Where leaving the pointer out needs doing and can be done: KDE (Wayland)
+/// with a packaged Archtoys, GNOME (Wayland) with the helper. X11 captures
+/// never had it in them.
+pub(crate) fn no_cursor_possible() -> bool {
+    crate::kwin::capture_possible() || (on_wayland() && crate::gnome::active())
+}
 
 /// Half the magnifier size: 5 → an 11×11 pixel area around the cursor.
 pub(crate) const MAGNIFIER_RADIUS: i32 = 5;
@@ -131,11 +140,7 @@ pub(crate) fn on_wayland() -> bool {
 /// capture). Blocking: call it off the UI thread.
 pub(crate) fn take_screenshot(wayland: bool) -> Result<crate::freeze::Screenshot, String> {
     if wayland {
-        match wayland::take_screenshot() {
-            Ok(Some(path)) => crate::freeze::load_png(&path),
-            Ok(None) => Err("the screenshot was declined".to_string()),
-            Err(err) => Err(err),
-        }
+        wayland::screenshot()
     } else {
         x11::capture_screen_to_png().and_then(|path| crate::freeze::load_png(&path))
     }

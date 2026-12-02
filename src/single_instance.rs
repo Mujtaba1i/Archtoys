@@ -124,7 +124,11 @@ struct Remote {
     measure: Trigger,
     screenshot: Trigger,
     resize: ResizeTrigger,
+    tray: TrayTrigger,
 }
+
+/// The GNOME helper's tray menu: an action and its number (gnome.rs).
+pub type TrayTrigger = std::sync::Arc<dyn Fn(String, i32) + Send + Sync>;
 
 /// Image Resizer's start: the action and the files.
 pub type ResizeTrigger = std::sync::Arc<dyn Fn(String, Vec<String>) + Send + Sync>;
@@ -156,7 +160,15 @@ impl Remote {
         (self.resize)(action.to_string(), files);
     }
 
-    /// The KWin script (kwin.rs): where the main window was, "x,y,w,h".
+    /// The GNOME helper's tray icon (gnome.rs): "open", "extract",
+    /// "awake-start" (the length's number), "awake-add" (minutes),
+    /// "awake-stop", "awake-screen" (1 on, 0 off), "quit", and "hello" when it
+    /// sees Archtoys start (the icon and the window's place are sent again).
+    fn tray_action(&self, action: &str, value: i32) {
+        (self.tray)(action.to_string(), value);
+    }
+
+    /// The KWin script (kwin.rs) or the GNOME helper: where the main window was, "x,y,w,h".
     fn save_geometry(&self, geometry: &str) {
         if let Some(g) = crate::kwin::parse_geometry(geometry) {
             crate::kwin::set_geometry(Some(g));
@@ -172,10 +184,11 @@ pub fn serve(
     measure: Trigger,
     screenshot: Trigger,
     resize: ResizeTrigger,
+    tray: TrayTrigger,
 ) -> Option<Connection> {
     let result = zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.name(BUS_NAME))
-        .and_then(|builder| builder.serve_at(OBJECT_PATH, Remote { show, pick, extract, measure, screenshot, resize }))
+        .and_then(|builder| builder.serve_at(OBJECT_PATH, Remote { show, pick, extract, measure, screenshot, resize, tray }))
         .and_then(|builder| builder.build());
     match result {
         Ok(conn) => Some(conn),

@@ -10,3 +10,4 @@ StartupNotify=false
 StartupWMClass=archtoys
 Categories=Graphics;Utility;
 Keywords=color;picker;eyedropper;hex;ocr;text;ruler;measure;
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

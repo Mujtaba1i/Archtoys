@@ -88,7 +88,9 @@ More about each package, and how updates work, in the wiki: [Install](https://gi
 
 ## Works on
 
-KDE Plasma and GNOME on Wayland, and any desktop on X11. Every change is tested on X11, KDE Plasma 5 and KDE Plasma 6. On older GNOME versions a few things need a step of your own: see [Desktop support](https://github.com/Mujtaba1i/Archtoys/wiki/Desktop-Support).
+KDE Plasma and GNOME on Wayland, and any desktop on X11. Every change is tested on X11, KDE Plasma 5, KDE Plasma 6 and GNOME 46 (with and without its helper). On older GNOME versions a few things need a step of your own: see [Desktop support](https://github.com/Mujtaba1i/Archtoys/wiki/Desktop-Support).
+
+**On GNOME,** Archtoys offers its helper the first time it starts: a small GNOME extension that lets it do there what it does on KDE. Captures leave the mouse pointer out, the window comes back where you left it, and the tray icon shows without the AppIndicator extension. Archtoys installs it in your user folder and keeps it up to date, and GNOME starts it after you log out once. It's also in Settings while it's off.
 
 ## Learn more
 
@@ -127,7 +129,7 @@ Bug reports, ideas, and PRs are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md) 
 
 ## Acknowledgements and license
 
-* **Inspiration:** [Microsoft PowerToys](https://github.com/microsoft/PowerToys) (independent project, unaffiliated with Microsoft), [PixelKit](https://github.com/Kuucheen/PixelKit) (MIT) for the Screen Ruler and [Vorssaint](https://github.com/vorssaint/vorssaint-utils) for Awake.
+* **Inspiration:** [Microsoft PowerToys](https://github.com/microsoft/PowerToys) (independent project, unaffiliated with Microsoft), [PixelKit](https://github.com/Kuucheen/PixelKit) (MIT) for the Screen Ruler and [Vorssaint](https://github.com/vorssaint/vorssaint-utils) for Awake, and domferr's [Tiling Shell](https://github.com/domferr/tilingshell) and [Linux-PowerToys](https://github.com/domferr/Linux-PowerToys) (GPL) for the GNOME helper, written for Archtoys with no code copied.
 * **Libraries & Data:** [color-names](https://github.com/meodai/color-names) ([MIT](data/colornames-LICENSE.txt)), local [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) & [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (Apache-2.0), [ImageMagick](https://imagemagick.org) (installed from your system's packages for Image Resizer), [whatlang](https://github.com/greyblake/whatlang-rs) (MIT), and [Slint](https://slint.dev). Full license list in **Settings -> About Archtoys -> Open-source licences**.
 
 [MIT](LICENSE) © 2026 Mujtaba1i

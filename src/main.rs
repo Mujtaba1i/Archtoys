@@ -11,6 +11,7 @@ mod editor;
 mod fontfind;
 mod formats;
 mod freeze;
+mod gnome;
 mod hotkey;
 #[cfg(test)]
 mod hunt;
@@ -336,6 +337,15 @@ fn main() -> Result<(), slint::PlatformError> {
             start_color = (r, g, b);
         }
     }
+    // GNOME: is the Archtoys helper running (gnome.rs)? Then captures can
+    // leave the pointer out, the window keeps its place, and so on.
+    gnome::startup();
+    {
+        let desktop = ui.global::<Desktop>();
+        desktop.set_helper(gnome::state() as i32);
+        desktop.set_no_cursor_possible(picker::no_cursor_possible());
+        desktop.set_card(gnome::state() == gnome::OFF && !gnome::card_shown());
+    }
     if ui.get_setting_hotkey().trim().is_empty() {
         ui.set_setting_hotkey(DEFAULT_HOTKEY_TEXT.into());
     }
@@ -509,6 +519,32 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = ui_weak.lock().unwrap().upgrade_in_event_loop(move |_ui| resize::start(&action, files));
         })
     };
+    // the GNOME helper's tray menu, and its hello when it sees Archtoys start
+    let tray_trigger: single_instance::TrayTrigger = {
+        let ui_weak = Mutex::new(ui_handle.clone());
+        Arc::new(move |action: String, value: i32| {
+            let _ = ui_weak.lock().unwrap().upgrade_in_event_loop(move |ui| match action.as_str() {
+                "open" => ui_state::show_window(&ui),
+                "extract" => ocr::start_capture(&ui),
+                "awake-start" => awake::tray_start(value),
+                "awake-add" => awake::tray_add(value),
+                "awake-stop" => awake::tray_stop(),
+                "awake-screen" => awake::tray_screen(value != 0),
+                "quit" => {
+                    slint::quit_event_loop().ok();
+                }
+                "hello" => {
+                    tray::resend();
+                    if kwin::available() {
+                        if let Err(err) = kwin::remember_main_window() {
+                            eprintln!("window: the GNOME helper can't put the window back where it was ({err})");
+                        }
+                    }
+                }
+                other => eprintln!("tray: unknown action {other:?}"),
+            });
+        })
+    };
     let _remote = single_instance::serve(
         show,
         trigger.clone(),
@@ -516,6 +552,7 @@ fn main() -> Result<(), slint::PlatformError> {
         measure_trigger.clone(),
         screenshot_trigger.clone(),
         resize_trigger.clone(),
+        tray_trigger,
     );
     if let Some((action, files)) = resize_job {
         resize_trigger(action, files);
@@ -546,6 +583,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let settings_history = history_store.clone();
     ui.on_settings_changed(move || {
         if let Some(ui) = settings_ui.upgrade() {
+            picker::NO_CURSOR.store(ui.global::<Desktop>().get_no_cursor(), std::sync::atomic::Ordering::Relaxed);
             ui_state::refresh_rows(&ui); // names on or off
             persist_config(&ui, &settings_history);
             sync_autostart_entry(ui.get_setting_autostart());
@@ -605,6 +643,36 @@ fn main() -> Result<(), slint::PlatformError> {
             ocr::page_shown(&ui); // the engine and languages in Text Extractor's settings
             ui.set_several_screens(window::screen_count(&ui) > 1); // offers the ruler's "Across screens"
         }
+    });
+
+    // --- GNOME: the helper's card and Settings row (v0.9.4) ---
+    let (g_ui, g_history) = (ui_handle.clone(), history_store.clone());
+    ui.global::<Desktop>().on_turn_on(move || {
+        let Some(ui) = g_ui.upgrade() else { return };
+        let desktop = ui.global::<Desktop>();
+        let result = gnome::install();
+        desktop.set_helper(gnome::state() as i32);
+        match result {
+            Ok(()) => {
+                desktop.set_message("".into());
+                desktop.set_card(false);
+                gnome::set_card_shown(true);
+                persist_config(&ui, &g_history);
+                gnome::log_out();
+            }
+            Err(err) => {
+                eprintln!("GNOME helper: {err}");
+                desktop.set_message(err.into());
+            }
+        }
+    });
+    ui.global::<Desktop>().on_log_out(gnome::log_out);
+    let (g_ui, g_history) = (ui_handle.clone(), history_store.clone());
+    ui.global::<Desktop>().on_card_closed(move || {
+        let Some(ui) = g_ui.upgrade() else { return };
+        ui.global::<Desktop>().set_card(false);
+        gnome::set_card_shown(true);
+        persist_config(&ui, &g_history);
     });
 
     // --- The frame (v0.7.0): the sidebar, pages ---
@@ -692,10 +760,11 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::CloseRequestResponse::HideWindow
     });
 
-    // KDE Wayland: KWin puts the window back where it was (kwin.rs)
+    // KDE Wayland: KWin puts the window back where it was (kwin.rs); GNOME
+    // Wayland: the helper does
     if kwin::available() {
         if let Err(err) = kwin::remember_main_window() {
-            eprintln!("window: KWin can't put the window back where it was ({err})");
+            eprintln!("window: the desktop can't put the window back where it was ({err})");
         }
     }
     if !start_hidden {

@@ -1,0 +1,92 @@
+// GNOME and captures (v0.9.4). Rust: src/gnome.rs (the helper extension)
+// and src/picker (captures without the mouse pointer).
+import { Skin } from "common.slint";
+import { Logo, Button } from "resize.slint";
+
+export global Desktop {
+    // captures leave the mouse pointer out (shown only where it can be done)
+    in-out property <bool> no-cursor: true;
+    in property <bool> no-cursor-possible;
+    // the GNOME helper: 0 not GNOME, 1 off, 2 turned on (starts at the next log in), 3 on
+    in-out property <int> helper;
+    // the first-start card on GNOME, shown once
+    in-out property <bool> card;
+    // why Turn on didn't work
+    in-out property <string> message;
+    callback turn-on();
+    callback log-out();
+    callback card-closed();
+}
+
+// Over the main window, the first time Archtoys starts on GNOME.
+export component GnomeCard inherits Rectangle {
+    background: #05060899;
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                Desktop.card-closed();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            width: Math.min(560px, root.width - 32px);
+            height: body.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: Math.max(16px, (root.height - self.height) / 2 - 30px);
+            background: Skin.surface;
+            border-radius: 18px;
+            border-width: 1px;
+            border-color: Skin.pick(#3a3e48, #d3d7df);
+            body := VerticalLayout {
+                padding: 28px;
+                spacing: 16px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    Logo { width: 40px; height: 40px; }
+                    Text {
+                        text: "Archtoys works best on GNOME with its helper";
+                        color: Skin.text-main;
+                        font-size: 20px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                Text {
+                    text: "A small GNOME extension that lets Archtoys do here what it does on KDE:";
+                    color: Skin.pick(#c9ccd4, #3a3e48);
+                    font-size: 16px;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    for line in [
+                        "Captures without the mouse pointer in them",
+                        "The Archtoys window comes back where you left it",
+                        "The tray icon, also without the AppIndicator extension",
+                    ] : Text {
+                        text: "•  " + line;
+                        color: Skin.text-main;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                    }
+                }
+                Text {
+                    text: Desktop.message != "" ? Desktop.message
+                        : "GNOME needs you to log out once to start it. Save your work first. Not now keeps Archtoys running with limited features.";
+                    color: Desktop.message != "" ? Skin.pick(#f0b4b4, #b42323) : Skin.text-muted;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    Button { text: "Not now"; clicked => { Desktop.card-closed(); } }
+                    Button { text: "Turn on and log out"; primary: true; clicked => { Desktop.turn-on(); } }
+                }
+            }
+        }
+    }
+}

@@ -7,8 +7,10 @@ import { FormatsPanel, ColorEditor, SearchBar, ColorPickerPage } from "picker.sl
 import { Updater, UpdateBubble, UpdateDialog } from "update.slint";
 import { Awake, AwakePage } from "awake.slint";
 import { Resizer, ResizerTurnOn } from "resize.slint";
+import { Desktop, GnomeCard } from "gnome.slint";
 // Rust reaches these through this file
 export { Updater } from "update.slint";
+export { Desktop } from "gnome.slint";
 export { Awake, AwakePanel } from "awake.slint";
 export { Resizer, ResizePanel, ResizeCustom, ResizeProgress } from "resize.slint";
 export { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, Keys } from "common.slint";
@@ -975,6 +977,14 @@ export component AppWindow inherits Window {
 
         // Image Resizer's Turn on (v0.9.0)
         if Resizer.dialog > 0 : ResizerTurnOn {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+        }
+
+        // GNOME's first start: the helper (v0.9.4)
+        if Desktop.card : GnomeCard {
             x: 0;
             y: 0;
             width: parent.width;

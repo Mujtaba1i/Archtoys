@@ -29,7 +29,7 @@ global Danger {
     out property <color> text: Skin.pick(#f0b4b4, #b42323);
 }
 
-component Logo inherits Image {
+export component Logo inherits Image {
     source: @image-url("../packaging/archtoys-64.png");
     image-rendering: smooth;
 }
@@ -51,7 +51,7 @@ component Bar inherits Rectangle {
 }
 
 // A button: plain, filled with the aurora (`primary`) or red (`danger`).
-component Button inherits Rectangle {
+export component Button inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
     in property <bool> danger;

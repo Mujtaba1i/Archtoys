@@ -1,5 +1,7 @@
 //! System tray icon (StatusNotifierItem) with Open / Quit and Awake's
 //! choices. Its dot takes the selected color. A click opens Awake's panel.
+//! On GNOME without an AppIndicator host, the Archtoys helper shows the same
+//! icon and menu (gnome.rs): it gets the icon as a file, and the menu's state.
 
 use crate::color::Rgb;
 use crate::AppWindow;
@@ -22,6 +24,45 @@ const OUTLINE_RGB: Rgb = (0x14, 0x14, 0x18);
 thread_local! {
     /// The running tray, to recolor its dot. UI thread only.
     static HANDLE: RefCell<Option<Handle<AppTray>>> = const { RefCell::new(None) };
+    /// What the GNOME helper's icon shows: the dot, Awake's time left, Keep the screen on.
+    static GNOME: RefCell<(Rgb, Option<String>, bool)> = const { RefCell::new(((0xff, 0x2e, 0x93), None, true)) };
+    /// The icon file the GNOME helper shows now (replaced when the dot changes).
+    static GNOME_ICON: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    static GNOME_SEND: slint::Timer = slint::Timer::default();
+}
+
+/// Sends the GNOME helper what the tray shows, when it runs: once it rests
+/// for a moment (a pick changes the dot with every pixel the mouse is over).
+fn to_gnome(change: impl FnOnce(&mut (Rgb, Option<String>, bool))) {
+    GNOME.with(|g| change(&mut g.borrow_mut()));
+    if crate::gnome::active() {
+        GNOME_SEND.with(|t| t.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(300), resend));
+    }
+}
+
+/// The GNOME helper's icon and menu, again (also when it says hello).
+pub fn resend() {
+    if !crate::gnome::active() {
+        return;
+    }
+    let (dot, awake, screen) = GNOME.with(|g| g.borrow().clone());
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from) else { return };
+    // a new name for each color: GNOME keeps a loaded icon file in its cache
+    let path = dir.join(format!("archtoys-tray-{:02x}{:02x}{:02x}.png", dot.0, dot.1, dot.2));
+    if !path.exists() {
+        let Some((width, height, rgba)) = dotted(dot) else { return };
+        if let Err(err) = image::save_buffer(&path, &rgba, width, height, image::ExtendedColorType::Rgba8) {
+            eprintln!("tray: couldn't write the icon for GNOME: {err}");
+            return;
+        }
+    }
+    GNOME_ICON.with(|old| {
+        let mut old = old.borrow_mut();
+        if let Some(previous) = old.replace(path.clone()).filter(|p| *p != path) {
+            std::fs::remove_file(previous).ok();
+        }
+    });
+    crate::gnome::set_tray(path, awake.unwrap_or_default(), screen);
 }
 
 /// Keeps the tray's handle so `set_dot` can reach it.
@@ -33,9 +74,10 @@ pub fn install(handle: Handle<AppTray>) {
 pub fn set_awake(left: Option<String>) {
     HANDLE.with(|h| {
         if let Some(handle) = h.borrow().as_ref() {
-            handle.update(|tray| tray.awake = left);
+            handle.update(|tray| tray.awake = left.clone());
         }
     });
+    to_gnome(|g| g.1 = left);
 }
 
 /// Awake's "Keep the screen on", as the tray's checkmark.
@@ -45,6 +87,7 @@ pub fn set_awake_screen(on: bool) {
             handle.update(|tray| tray.awake_screen = on);
         }
     });
+    to_gnome(|g| g.2 = on);
 }
 
 /// Gives the tray dot the selected color.
@@ -54,6 +97,7 @@ pub fn set_dot(rgb: Rgb) {
             handle.update(|tray| tray.dot = rgb);
         }
     });
+    to_gnome(|g| g.0 = rgb);
 }
 
 fn base() -> Option<&'static (u32, u32, Vec<u8>)> {
@@ -73,7 +117,16 @@ fn base() -> Option<&'static (u32, u32, Vec<u8>)> {
 
 /// The base image with the dot drawn on it, as ARGB (what the tray wants).
 fn icon_with_dot(dot: Rgb) -> Vec<Icon> {
-    let Some((width, height, rgba)) = base() else { return vec![] };
+    let Some((width, height, mut pixels)) = dotted(dot) else { return vec![] };
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.rotate_right(1); // rgba -> argb
+    }
+    vec![Icon { width: width as i32, height: height as i32, data: pixels }]
+}
+
+/// The base image with the dot drawn on it: width, height, RGBA.
+fn dotted(dot: Rgb) -> Option<(u32, u32, Vec<u8>)> {
+    let (width, height, rgba) = base()?;
     let mut pixels = rgba.clone();
     let (cx, cy, r) = DOT;
     for y in 0..*height {
@@ -98,10 +151,7 @@ fn icon_with_dot(dot: Rgb) -> Vec<Icon> {
             under[3] = (out_alpha * 255.0).round() as u8;
         }
     }
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.rotate_right(1); // rgba -> argb
-    }
-    vec![Icon { width: *width as i32, height: *height as i32, data: pixels }]
+    Some((*width, *height, pixels))
 }
 
 pub struct AppTray {

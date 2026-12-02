@@ -22,13 +22,7 @@ pub(super) fn start(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore
             thread::sleep(Duration::from_millis(250));
         }
 
-        let shot = match take_screenshot() {
-            Ok(Some(path)) => crate::freeze::load_png(&path),
-            Ok(None) => Err("screenshot was declined".to_string()),
-            Err(err) => Err(err),
-        };
-
-        match shot {
+        match screenshot() {
             Ok(shot) => {
                 let _ = slint::invoke_from_event_loop(move || {
                     let (ui2, history2) = (ui_weak.clone(), history_store.clone());
@@ -43,15 +37,40 @@ pub(super) fn start(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore
     });
 }
 
-/// Non-interactive screenshot through the portal. Returns the PNG's path.
-pub(super) fn take_screenshot() -> Result<Option<PathBuf>, String> {
+/// One screenshot of every monitor (blocking): without the mouse pointer
+/// when that setting is on and it can be (KWin's screenshot service, or the
+/// GNOME helper), else through the portal, as before v0.9.4.
+pub(super) fn screenshot() -> Result<crate::freeze::Screenshot, String> {
     // tests: a headless desktop can't take screenshots, so a test hands one in
     // (a copy: the picker deletes the file once it has loaded it)
     if let Some(test) = std::env::var_os("ARCHTOYS_TEST_SCREENSHOT") {
         let copy = std::env::temp_dir().join(format!("archtoys-test-shot-{}.png", std::process::id()));
         std::fs::copy(&test, &copy).map_err(|err| format!("test screenshot: {err}"))?;
-        return Ok(Some(copy));
+        return crate::freeze::load_png(&copy);
     }
+    if super::NO_CURSOR.load(std::sync::atomic::Ordering::Relaxed) {
+        let tried = if crate::kwin::capture_possible() {
+            Some(crate::kwin::capture_workspace())
+        } else if crate::gnome::active() {
+            Some(crate::gnome::screenshot())
+        } else {
+            None
+        };
+        match tried {
+            Some(Ok(shot)) => return Ok(shot),
+            Some(Err(err)) => eprintln!("capture: without the mouse pointer didn't work ({err}), so it has the pointer"),
+            None => {}
+        }
+    }
+    match portal_screenshot() {
+        Ok(Some(path)) => crate::freeze::load_png(&path),
+        Ok(None) => Err("the screenshot was declined".to_string()),
+        Err(err) => Err(err),
+    }
+}
+
+/// Non-interactive screenshot through the portal. Returns the PNG's path.
+fn portal_screenshot() -> Result<Option<PathBuf>, String> {
     let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
     portal::register_host_app(&conn, "archtoys");
 

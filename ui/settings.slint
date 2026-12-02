@@ -7,6 +7,7 @@ import { ComboBox } from "std-widgets.slint";
 import { Skin, HeaderButton, PillButton, Switch, Segmented, SettingCard, SectionLabel } from "common.slint";
 import { FontFinder } from "text.slint";
 import { Updater } from "update.slint";
+import { Desktop } from "gnome.slint";
 
 export component SettingsPage inherits ScrollView {
     in-out property <bool> about-open;
@@ -100,6 +101,41 @@ export component SettingsPage inherits ScrollView {
                 font-size: 22px;
                 font-weight: 700;
                 vertical-alignment: center;
+            }
+        }
+
+        // GNOME: the helper, at the top while it isn't running (v0.9.4)
+        if !root.about-open && (Desktop.helper == 1 || Desktop.helper == 2) : SettingCard {
+            title: Desktop.helper == 1 ? "The GNOME helper is off" : "The GNOME helper starts when you log in again";
+            subtitle: Desktop.message != "" ? Desktop.message
+                : Desktop.helper == 1 ? "It leaves the mouse pointer out of captures, puts the window back where you left it and shows the tray icon. GNOME logs you out once to start it."
+                : "Log out and in again to start it";
+            PillButton {
+                text: Desktop.helper == 1 ? "Turn on" : "Log out";
+                highlighted: true;
+                clicked => {
+                    if Desktop.helper == 1 {
+                        Desktop.turn-on();
+                    } else {
+                        Desktop.log-out();
+                    }
+                }
+            }
+        }
+
+        // only where captures would have the pointer in them and it can be left out
+        if !root.about-open && Desktop.no-cursor-possible : VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "CAPTURES"; }
+
+            SettingCard {
+                title: "Hide the mouse pointer";
+                subtitle: "The color picker, Text Extractor, Screen Ruler and Screenshot to clipboard capture the screen without it";
+                Switch {
+                    label: "Hide the mouse pointer";
+                    checked: Desktop.no-cursor;
+                    toggled(on) => { Desktop.no-cursor = on; root.settings-changed(); }
+                }
             }
         }
 
@@ -610,6 +646,11 @@ export component SettingsPage inherits ScrollView {
                 title: "Vorssaint";
                 subtitle: "The idea for Awake (vorssaint-utils)";
                 PillButton { text: "Website"; clicked => { root.open-link("https://github.com/vorssaint/vorssaint-utils"); } }
+            }
+            SettingCard {
+                title: "Tiling Shell and Linux-PowerToys by domferr";
+                subtitle: "Ideas for the GNOME helper (written for Archtoys, no code copied) · GPL";
+                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/domferr/tilingshell"); } }
             }
             SettingCard {
                 title: "ImageMagick";
