@@ -1,0 +1,6 @@
+{
+  "uuid": "archtoys-e2e@ci",
+  "name": "Archtoys CI",
+  "description": "CI only: lets the end-to-end test ask GNOME Shell where windows are (org.gnome.Shell.Eval). Never shipped.",
+  "shell-version": ["46", "47", "48", "49", "50", "51"]
+}

@@ -17,6 +17,7 @@
 #   App tests (X11)                picking on two monitors, the app used end to end
 #   App tests (Wayland, Plasma 5)  KWin 5: window place, picker, the end-to-end checks
 #   App tests (Wayland, Plasma 6)  KWin 6 (Fedora): the same
+#   App tests (GNOME, ...)         GNOME 46 (v0.9.4): Wayland, and Wayland with the Archtoys helper
 #   Accuracy                       Text Extractor and the font finder
 #   Speed                          search speed (and the benchmark, on pull requests)
 #   Packaging and release scripts  PKGBUILDs, release scripts, software centers, Buy me a coffee
@@ -159,7 +160,7 @@ jobs:
       - name: Install what the tests need
         run: |
           chmod +x bin/archtoys
-          bash .github/scripts/apt-cached.sh xvfb x11-xserver-utils xdotool feh picom dbus openbox xclip python3-xlib python3-pil \
+          bash .github/scripts/apt-cached.sh xvfb x11-xserver-utils xdotool feh picom dbus openbox xclip python3-xlib python3-pil python3-gi imagemagick \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core fonts-noto-core fonts-liberation2 tesseract-ocr
 
       # Real picks on a virtual X11 screen split into two monitors: arrow keys,
@@ -291,6 +292,46 @@ jobs:
             export XDG_RUNTIME_DIR="$(mktemp -d)"
             chmod 700 "$XDG_RUNTIME_DIR"
             dbus-run-session -- python3 .github/scripts/e2e_test.py bin/archtoys --wayland'
+
+  # GNOME (v0.9.4): GNOME Shell 46 in an Ubuntu 24.04 container
+  # (gnome-e2e.sh), two runs side by side:
+  # - Wayland: a headless GNOME Shell, the same end-to-end checks as on KDE
+  #   (GNOME's own mouse and keyboard through Mutter's RemoteDesktop, windows
+  #   found through org.gnome.Shell.Eval), then the first-start card and Turn on
+  # - Wayland with the Archtoys helper running: the same, then what the
+  #   helper does (the fade, the window coming back where it was, captures
+  #   without the pointer, the tray icon, that no other app can use it)
+  app-tests-gnome:
+    name: App tests (GNOME, ${{ matrix.name }})
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Wayland", args: "--gnome" }
+          - { name: "Wayland, with the Archtoys helper", args: "--gnome --helper" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archtoys
+          path: bin
+
+      - name: Install GNOME Shell (Ubuntu 24.04, GNOME 46)
+        run: |
+          chmod +x bin/archtoys
+          docker run -d --name gnome -v "$PWD:/w" -w /w ubuntu:24.04 sleep infinity
+          docker exec gnome bash .github/scripts/gnome-e2e.sh install
+
+      - name: "GNOME (${{ matrix.name }}): end to end (the app used like a person would)"
+        run: |
+          rc=0
+          docker exec -e GITHUB_STEP_SUMMARY=/w/.summary.md gnome bash .github/scripts/gnome-e2e.sh bin/archtoys ${{ matrix.args }} || rc=$?
+          cat .summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          rm -f .summary.md
+          exit $rc
 
   accuracy:
     name: Accuracy
@@ -573,7 +614,7 @@ jobs:
   report:
     name: Report
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, app-tests-plasma6, accuracy, speed, packaging, security, tesseract-install]
+    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, app-tests-plasma6, app-tests-gnome, accuracy, speed, packaging, security, tesseract-install]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

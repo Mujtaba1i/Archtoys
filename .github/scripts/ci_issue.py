@@ -7,9 +7,13 @@ and the next run where everything passes closes it.
 
     RESULTS='${{ toJSON(needs) }}' GH_TOKEN=... python3 .github/scripts/ci_issue.py
 
+ISSUE_STILL=1 (the GNOME check every 3 months): a later failure's comment
+starts with "Still failing on DATE".
+
 Needs the gh CLI (on GitHub's runners) and the job's permissions to read
 Actions and write issues.
 """
+import datetime
 import json
 import os
 import re
@@ -56,6 +60,14 @@ def body(run_url, sha, jobs):
     return "\n".join(out)
 
 
+def still(text, today=None):
+    """With ISSUE_STILL: the comment on the open issue starts with the date it still fails."""
+    if not os.environ.get("ISSUE_STILL"):
+        return text
+    day = (today or datetime.date.today()).strftime("%b %-d, %Y")
+    return f"**Still failing on {day}.**\n\n{text}"
+
+
 def main():
     repo, run_id, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
     run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run_id}"
@@ -79,7 +91,7 @@ def main():
         jobs.append({"name": job["name"], "url": job["html_url"], "steps": steps, "why": why_lines(log)})
     text = body(run_url, sha, jobs)
     if open_issue:
-        gh("issue", "comment", open_issue[0], "--repo", repo, "--body", text)
+        gh("issue", "comment", open_issue[0], "--repo", repo, "--body", still(text))
         print(f"CI failed again: comment on issue #{open_issue[0]}")
     else:
         url = gh("issue", "create", "--repo", repo, "--title", TITLE, "--body", text).strip()

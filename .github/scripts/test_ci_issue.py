@@ -37,5 +37,16 @@ class CiIssue(unittest.TestCase):
         self.assertIn("[FAIL] Settings: x", text)
 
 
+    def test_a_repeat_failure_says_it_still_fails_only_when_asked(self):
+        import datetime
+        os.environ.pop("ISSUE_STILL", None)
+        self.assertEqual(ci_issue.still("body"), "body")
+        os.environ["ISSUE_STILL"] = "1"
+        try:
+            self.assertEqual(ci_issue.still("body", datetime.date(2027, 3, 1)), "**Still failing on Mar 1, 2027.**\n\nbody")
+        finally:
+            del os.environ["ISSUE_STILL"]
+
+
 if __name__ == "__main__":
     unittest.main()
