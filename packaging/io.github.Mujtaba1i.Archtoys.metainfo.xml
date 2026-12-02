@@ -80,6 +80,15 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.9.4" date="2026-12-02">
+      <description>
+        <ul>
+          <li>GNOME: the Archtoys helper, and captures without the mouse pointer on KDE and GNOME</li>
+          <li>CI: GNOME (Wayland, and with the helper), Awake and Image Resizer checks, and a GNOME check every 3 months</li>
+          <li>CI: the release benchmark runs on two machines and leaves out runs far from the others</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.9.3" date="2026-11-27">
       <description>
         <ul>

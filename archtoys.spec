@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        0.9.3
+Version:        0.9.4
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -150,6 +150,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Wed Dec 02 2026 Mujtaba1i <mujtaba1i@github> - 0.9.4-1
+- GNOME: the Archtoys helper, and captures without the mouse pointer on KDE and GNOME
+- CI: GNOME (Wayland, and with the helper), Awake and Image Resizer checks, and a GNOME check every 3 months
+- CI: the release benchmark runs on two machines and leaves out runs far from the others
+
 * Fri Nov 27 2026 Mujtaba1i <mujtaba1i@github> - 0.9.3-1
 - CI: the package checks no longer fail at random when apt, dnf or pacman lists several versions
 - Archtoys starts fast again: the window shows about 5 times sooner than in v0.9.1 and v0.9.2
