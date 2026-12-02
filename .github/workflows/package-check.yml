@@ -136,13 +136,24 @@ jobs:
 
   # The published binary (the release tarball, also used by archtoys-bin)
   # against the previous release's: size, time until the window shows, CPU and
-  # memory. A report, not a gate: the table and any warnings go to this run's
+  # memory. A report, not a gate: the table and any warnings go to the
   # summary page; it never fails the run and isn't part of the issue.
+  # v0.9.4: measured on two machines, one after the other (max-parallel 1,
+  # each a fresh runner), 10 times each with the builds taking turns; each
+  # hands its numbers on (like Build hands its binary to the tests), and
+  # "Benchmark: both machines" puts them together, leaves out the runs far
+  # from the others (listed) and writes the table. A busy machine in one run
+  # is evened out by the other. With MAIL_USERNAME and MAIL_PASSWORD set as
+  # secrets (an email account and an app password), a warning is also emailed.
   benchmark:
-    name: Benchmark against the previous release
+    name: "Benchmark, machine ${{ matrix.machine }} of 2"
     if: always() && needs.plan.result == 'success'
     needs: [plan, check]
     runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      matrix:
+        machine: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,18 +188,66 @@ jobs:
           done
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
 
-      - name: Benchmark
+      - name: Benchmark (10 times each, the builds taking turns)
         if: steps.get.outputs.prev != ''
         env:
           NEW_LABEL: ${{ inputs.tag }}
           OLD_LABEL: ${{ steps.get.outputs.prev }}
-          # more samples, steadier medians on noisy shared runners (v0.9.3)
-          COLD: 5
-          RUNS: 6
-          PICKS: 5
+          COLD: 10
+          RUNS: 10
+          PICKS: 10
         run: |
-          xvfb-run -a -s "-screen 0 1280x1024x24" \
+          mkdir -p bench
+          printf 'NEW_LABEL=%q\nOLD_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" > bench/labels.env
+          # this machine's table in its log; the summary gets the one for both machines
+          env -u GITHUB_STEP_SUMMARY SAVE="$PWD/bench" xvfb-run -a -s "-screen 0 1280x1024x24" \
             bash .github/scripts/bench.sh "$RUNNER_TEMP/$TAG/archtoys" "$RUNNER_TEMP/${{ steps.get.outputs.prev }}/archtoys"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.get.outputs.prev != ''
+        with:
+          name: bench-${{ matrix.machine }}
+          path: bench
+          retention-days: 3
+
+  benchmark-report:
+    name: "Benchmark: both machines"
+    if: always() && needs.benchmark.result == 'success'
+    needs: [benchmark]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bench-*
+
+      - name: Put both machines together
+        id: report
+        run: |
+          [ -f bench-1/labels.env ] && [ -f bench-2/labels.env ] || { echo "Nothing measured (no earlier release)."; exit 0; }
+          source bench-1/labels.env
+          export NEW_LABEL OLD_LABEL
+          FROM="$PWD/bench-1:$PWD/bench-2" WARN_FILE="$RUNNER_TEMP/warnings.txt" bash .github/scripts/bench.sh x y | tee "$RUNNER_TEMP/table.txt"
+          [ -s "$RUNNER_TEMP/warnings.txt" ] && echo "warned=1" >> "$GITHUB_OUTPUT" || true
+
+      # only with the secrets set: never a failure, never a red run
+      - name: Email the warnings
+        if: steps.report.outputs.warned == '1'
+        continue-on-error: true
+        env:
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$MAIL_USERNAME" ] || [ -z "$MAIL_PASSWORD" ]; then
+            echo "No MAIL_USERNAME and MAIL_PASSWORD secrets: no email."
+            exit 0
+          fi
+          python3 .github/scripts/bench_mail.py "$RUNNER_TEMP/warnings.txt" "$RUNNER_TEMP/table.txt"
 
   report:
     name: Report

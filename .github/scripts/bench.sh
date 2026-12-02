@@ -17,6 +17,15 @@
 #   bash .github/scripts/bench.sh NEW OLD       # any two binaries (OLD is optional)
 #   RUNS=5 bash .github/scripts/bench.sh        # runs per binary (default 3)
 #   SEARCH=1 bash .github/scripts/bench.sh      # also the search speed (archtoys --search-speed on the new build)
+#   SAVE=DIR bash .github/scripts/bench.sh NEW OLD    # also keeps every run's numbers in DIR
+#   FROM=DIR1:DIR2 bash .github/scripts/bench.sh NEW OLD   # measures nothing: the runs saved by
+#                                                  # SAVE on two machines, put together, outliers dropped
+#
+# v0.9.4: after a release, package-check.yml measures on two machines, one
+# after the other (SAVE), and a last step puts both together (FROM): a busy
+# machine in one run is evened out by the other. An outlier is a run whose time
+# is far from the others of the same build (outside 1.5 times the middle half's
+# spread, with 4 runs or more): it's dropped and listed under the table.
 #
 # package-check.yml runs it on Xvfb after the package tests, on the published
 # binary of each release against the previous release's; there the table and
@@ -35,9 +44,13 @@ trap 'rm -rf "$OUT"' EXIT
 
 die() { echo "bench: $*" >&2; exit 1; }
 command -v xdotool >/dev/null || die "install xdotool first (sudo dnf install xdotool)"
-[ -x "$NEW" ] || die "no binary at $NEW (run cargo build --release --locked)"
-ps -C archtoys -o stat= | grep -qv '^Z' && die "Archtoys is running. Quit it (tray icon > Quit) first."
-[ -n "${DISPLAY:-}" ] || die "no X display (in CI, run it with xvfb-run)"
+[ -n "${FROM:-}" ] || [ -x "$NEW" ] || die "no binary at $NEW (run cargo build --release --locked)"
+FROM=${FROM:-}
+SAVE=${SAVE:-}
+if [ -z "$FROM" ]; then
+  ps -C archtoys -o stat= | grep -qv '^Z' && die "Archtoys is running. Quit it (tray icon > Quit) first."
+  [ -n "${DISPLAY:-}" ] || die "no X display (in CI, run it with xvfb-run)"
+fi
 
 now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 # CPU time in nanoseconds, all of the app's threads (/proc/PID/task/*/schedstat).
@@ -130,11 +143,6 @@ cold() {
       cp "$OUT/app.log" "$OUT/$key.log"
     done
   done
-  for key in "${keys[@]}"; do
-    awk '{ print $1 }' "$OUT/$key.cold" | median > "$OUT/$key.window_first"
-    awk '{ print $2 }' "$OUT/$key.cold" | median > "$OUT/$key.startup_first"
-    awk '{ print $8 }' "$OUT/$key.cold" | median > "$OUT/$key.read_first"
-  done
 }
 
 # in_turns ROUND KEYS...: the keys in this round's order (new, old, then old,
@@ -147,10 +155,9 @@ in_turns() {
   if [ $((round % 2)) = 1 ]; then echo "$@"; else for key in "$@"; do out=("$key" "${out[@]}"); done; echo "${out[@]}"; fi
 }
 
-# measure MODE KEYS...: RUNS warm runs of each build, taking turns; KEY.<metric>
-# is the median of each metric, except the start (window, startup): the average
+# measure MODE KEYS...: RUNS warm runs of each build, taking turns
 measure() {
-  local mode=$1 r key col names=(window startup idle rss pss threads own read peak wakeups); shift
+  local mode=$1 r key; shift
   for key in "$@"; do : > "$OUT/$key.runs"; done
   for r in $(seq 1 "$RUNS"); do
     for key in $(in_turns "$r" "$@"); do
@@ -159,15 +166,7 @@ measure() {
       cp "$OUT/app.log" "$OUT/$key.log"
     done
   done
-  for key in "$@"; do
-    for col in $(seq 1 10); do
-      awk -v c=$col '{ print $c }' "$OUT/$key.runs" | median > "$OUT/$key.${names[col - 1]}"
-    done
-    for col in 1 2; do
-      awk -v c=$col '{ print $c }' "$OUT/$key.runs" | average > "$OUT/$key.${names[col - 1]}"
-    done
-    du -k "${BIN[$key]}" | cut -f1 > "$OUT/$key.size"
-  done
+  for key in "$@"; do du -k "${BIN[$key]}" | cut -f1 > "$OUT/$key.size"; done
 }
 
 # pick KEYS...: `archtoys --pick` with no copy running starts in the tray and
@@ -194,11 +193,6 @@ pick() {
       kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; sleep 0.5
     done
   done
-  for key in "$@"; do
-    awk '{ print ($1 == "" ? -1 : $1) }' "$OUT/$key.picks" | median > "$OUT/$key.pick"
-    awk '{ print ($2 == "" ? -1 : $2) }' "$OUT/$key.picks" | median > "$OUT/$key.pick_peak"
-    awk '{ print ($3 == "" ? -1 : $3) }' "$OUT/$key.picks" | median > "$OUT/$key.pick_after"
-  done
 }
 
 # text KEYS...: Text Extractor reading a fixed image (`--extract-file`, the
@@ -209,7 +203,6 @@ TEXT_IMAGE=${TEXT_IMAGE:-$(dirname "$0")/bench-text.png}
 text() {
   local r key bin t0 ms out
   if ! command -v tesseract >/dev/null || [ ! -x /usr/bin/time ] || [ ! -f "$TEXT_IMAGE" ]; then
-    for key in "$@"; do echo -1 > "$OUT/$key.text"; echo -1 > "$OUT/$key.text_peak"; done
     return
   fi
   for key in "$@"; do
@@ -226,10 +219,6 @@ text() {
       echo "$ms ${out:--1}" >> "$OUT/$key.texts"
     done
   done
-  for key in "$@"; do
-    awk '{ print $1 }' "$OUT/$key.texts" | median > "$OUT/$key.text"
-    awk '{ print $2 }' "$OUT/$key.texts" | median > "$OUT/$key.text_peak"
-  done
 }
 # font KEYS...: the font finder on the same image (`--find-font`, the fonts on
 # this computer only, so no download is timed): time and peak memory, 3 runs
@@ -239,7 +228,6 @@ font() {
   local r key bin t0 ms out
   for key in "$@"; do
     if ! command -v tesseract >/dev/null || [ ! -x /usr/bin/time ] || [ ! -f "$TEXT_IMAGE" ] || ! grep -aq -- '--find-font' "${BIN[$key]}"; then
-      echo -1 > "$OUT/$key.font"; echo -1 > "$OUT/$key.font_peak"
       continue
     fi
     : > "$OUT/$key.fonts"
@@ -256,27 +244,108 @@ font() {
       echo "$ms ${out:--1}" >> "$OUT/$key.fonts"
     done
   done
+}
+
+# every run's numbers, kept (SAVE) or put together from two machines (FROM)
+RAW=(cold runs picks texts fonts size)
+# drop_outliers FILE LABEL: the runs (lines) whose time (the first number) is
+# outside 1.5 times the middle half's spread are taken out and listed
+drop_outliers() {
+  local file=$1 label=$2
+  [ -f "$file" ] || return 0
+  awk -v label="$label" '
+    { line[NR] = $0; v[NR] = $1 }
+    END {
+      n = 0; for (i = 1; i <= NR; i++) if (v[i] >= 0) s[++n] = v[i]
+      for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (s[j] < s[i]) { t = s[i]; s[i] = s[j]; s[j] = t }
+      lo = -1; hi = -1
+      if (n >= 4) { q1 = s[int((n + 3) / 4)]; q3 = s[int((3 * n + 1) / 4)]; lo = q1 - 1.5 * (q3 - q1); hi = q3 + 1.5 * (q3 - q1) }
+      for (i = 1; i <= NR; i++) {
+        if (n >= 4 && v[i] >= 0 && (v[i] < lo || v[i] > hi)) print label ": " v[i] " ms" > "/dev/stderr"
+        else print line[i]
+      }
+    }' "$file" > "$file.kept" 2>> "$OUT/outliers"
+  mv "$file.kept" "$file"
+}
+
+# the numbers each row shows: medians of the runs, except the warm start (window, startup): the average
+summarize() {
+  local key col names=(window startup idle rss pss threads own read peak wakeups)
   for key in "$@"; do
-    [ -f "$OUT/$key.fonts" ] || continue
-    awk '{ print $1 }' "$OUT/$key.fonts" | median > "$OUT/$key.font"
-    awk '{ print $2 }' "$OUT/$key.fonts" | median > "$OUT/$key.font_peak"
+    if [ -f "$OUT/$key.cold" ]; then
+      awk '{ print $1 }' "$OUT/$key.cold" | median > "$OUT/$key.window_first"
+      awk '{ print $2 }' "$OUT/$key.cold" | median > "$OUT/$key.startup_first"
+      awk '{ print $8 }' "$OUT/$key.cold" | median > "$OUT/$key.read_first"
+    fi
+    if [ -f "$OUT/$key.runs" ]; then
+      for col in $(seq 1 10); do
+        awk -v c=$col '{ print $c }' "$OUT/$key.runs" | median > "$OUT/$key.${names[col - 1]}"
+      done
+      for col in 1 2; do
+        awk -v c=$col '{ print $c }' "$OUT/$key.runs" | average > "$OUT/$key.${names[col - 1]}"
+      done
+    fi
+    if [ -f "$OUT/$key.picks" ]; then
+      awk '{ print ($1 == "" ? -1 : $1) }' "$OUT/$key.picks" | median > "$OUT/$key.pick"
+      awk '{ print ($2 == "" ? -1 : $2) }' "$OUT/$key.picks" | median > "$OUT/$key.pick_peak"
+      awk '{ print ($3 == "" ? -1 : $3) }' "$OUT/$key.picks" | median > "$OUT/$key.pick_after"
+    fi
+    for t in text font; do
+      if [ -s "$OUT/$key.${t}s" ]; then
+        awk '{ print $1 }' "$OUT/$key.${t}s" | median > "$OUT/$key.$t"
+        awk '{ print $2 }' "$OUT/$key.${t}s" | median > "$OUT/$key.${t}_peak"
+      else
+        echo -1 > "$OUT/$key.$t"; echo -1 > "$OUT/$key.${t}_peak"
+      fi
+    done
   done
 }
 get() { cat "$OUT/$1.$2"; }
 
-HAVE_OLD=0
-if [ -x "$OLD" ] && [ "$(readlink -f "$OLD")" != "$(readlink -f "$NEW")" ]; then HAVE_OLD=1; fi
 declare -A BIN=([new]="$NEW" [old]="$OLD" [new-wl]="$NEW" [old-wl]="$OLD")
-KEYS=(new); [ "$HAVE_OLD" = 1 ] && KEYS=(new old)
-warm_system
-cold "${KEYS[@]}"
-measure x11 "${KEYS[@]}"
-pick "${KEYS[@]}"
-text "${KEYS[@]}"
-font "${KEYS[@]}"
-if [ -n "${WAYLAND_DISPLAY:-}" ]; then
-  if [ "$HAVE_OLD" = 1 ]; then measure wayland new-wl old-wl; else measure wayland new-wl; fi
+if [ -n "$FROM" ]; then
+  IFS=: read -r -a DIRS <<< "$FROM"
+  for d in "${DIRS[@]}"; do [ -d "$d" ] || die "no saved runs in $d"; done
+  HAVE_OLD=0; [ -f "${DIRS[0]}/old.runs" ] && HAVE_OLD=1
+  KEYS=(new); [ "$HAVE_OLD" = 1 ] && KEYS=(new old)
+  : > "$OUT/outliers"
+  for key in "${KEYS[@]}" new-wl old-wl; do
+    for f in "${RAW[@]}"; do
+      [ "$f" = size ] && { [ -f "${DIRS[0]}/$key.size" ] && cp "${DIRS[0]}/$key.size" "$OUT/$key.size"; continue; }
+      for d in "${DIRS[@]}"; do [ -f "$d/$key.$f" ] && cat "$d/$key.$f" >> "$OUT/$key.$f"; done
+    done
+    label=$NEW_LABEL; case $key in old*) label=$OLD_LABEL ;; esac
+    drop_outliers "$OUT/$key.cold" "$label, cold start"
+    drop_outliers "$OUT/$key.runs" "$label, warm start"
+    drop_outliers "$OUT/$key.picks" "$label, pick"
+  done
+  COLD="$(cat "$OUT/new.cold" 2>/dev/null | wc -l | tr -d ' ')"
+  RUNS="$(cat "$OUT/new.runs" 2>/dev/null | wc -l | tr -d ' ')"
+  [ -f "$OUT/new-wl.runs" ] || unset WAYLAND_DISPLAY
+  [ -f "$OUT/new-wl.runs" ] && export WAYLAND_DISPLAY=saved
+else
+  HAVE_OLD=0
+  if [ -x "$OLD" ] && [ "$(readlink -f "$OLD")" != "$(readlink -f "$NEW")" ]; then HAVE_OLD=1; fi
+  KEYS=(new); [ "$HAVE_OLD" = 1 ] && KEYS=(new old)
+  warm_system
+  cold "${KEYS[@]}"
+  measure x11 "${KEYS[@]}"
+  pick "${KEYS[@]}"
+  text "${KEYS[@]}"
+  font "${KEYS[@]}"
+  if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    if [ "$HAVE_OLD" = 1 ]; then measure wayland new-wl old-wl; else measure wayland new-wl; fi
+  fi
+  if [ -n "$SAVE" ]; then
+    mkdir -p "$SAVE"
+    for key in "${KEYS[@]}" new-wl old-wl; do
+      for f in "${RAW[@]}"; do [ -f "$OUT/$key.$f" ] && cp "$OUT/$key.$f" "$SAVE/"; done
+    done
+  fi
 fi
+summarize "${KEYS[@]}"
+[ -f "$OUT/new-wl.runs" ] && summarize new-wl
+[ -f "$OUT/old-wl.runs" ] && summarize old-wl
 
 mb() { awk -v v="$1" 'BEGIN { if (v < 0) print "—"; else printf "%.1f MB", v / 1024 }'; }
 ms() { [ "$1" -lt 0 ] && echo "—" || echo "$1 ms"; }
@@ -371,8 +440,14 @@ else
   printf 'WARNING: %s\n' "${WARNINGS[@]}"
 fi
 for key in "${FAILED[@]}"; do
+  [ -f "$OUT/$key.log" ] || continue
   echo; echo "Output of the last $key run:"; tail -n 20 "$OUT/$key.log"
 done
+if [ -s "$OUT/outliers" ]; then
+  echo; echo "Left out (far from the other runs):"; sed 's/^/  /' "$OUT/outliers"
+fi
+# the warnings, for an email (package-check.yml)
+[ -n "${WARN_FILE:-}" ] && printf '%s\n' "${WARNINGS[@]}" > "$WARN_FILE"
 
 if [ "$SEARCH" = 1 ]; then
   echo; echo "Search speed (each keystroke must take under 5 ms, in this build):"
@@ -392,10 +467,17 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       echo; cat "$OUT/table.md"; echo
     fi
     for w in "${WARNINGS[@]}"; do echo "- ⚠️ $w"; done
+    if [ -s "$OUT/outliers" ]; then
+      n=$(wc -l < "$OUT/outliers" | tr -d ' '); [ "$n" = 1 ] && n="1 run" || n="$n runs"
+      echo; echo "<details><summary>$n left out, far from the others (click to see them)</summary>"; echo
+      sed 's/^/- /' "$OUT/outliers"; echo; echo "</details>"
+    fi
     for key in "${FAILED[@]}"; do
+      [ -f "$OUT/$key.log" ] || continue
       echo; echo "<details><summary>Output of the last $key run</summary>"; echo
       echo '```'; tail -n 20 "$OUT/$key.log"; echo '```'; echo "</details>"
     done
+    [ -n "$FROM" ] && echo && echo "_Measured on ${#DIRS[@]} machines, one after the other, and put together._"
     echo; echo "_Both builds start once untimed first (font cache, desktop services), then take turns for the cold starts (disk cache dropped before each). Medians, except the warm start: the average of the warm runs. CPU is counted in nanoseconds. Warns when the new build is clearly worse: size +5%, warm start time or CPU +30% (and +40 ms), idle CPU +1 point, memory or memory after a pick +10% (and +10 MB), picker +30% (and +40 ms), reading the test image +30% (and +150 ms); and when it uses more than 100 MB (RSS). Shared runners are noisy: re-run the job before worrying._"
   } >> "$GITHUB_STEP_SUMMARY"
   for w in "${WARNINGS[@]}"; do echo "::warning title=Benchmark::$w"; done
