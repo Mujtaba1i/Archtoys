@@ -856,6 +856,8 @@ export component AppWindow inherits Window {
                 }
             }
             content-opacity: root.page == 1 ? 1 - root.search-t : 1;
+            search-button: self.toy == 1;
+            search => { root.open-search(); }
             page-top: root.toy-y;
             start-move => { root.window-move(); }
             window-buttons: root.own-frame;

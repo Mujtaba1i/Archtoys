@@ -68,6 +68,9 @@ export component PageHeader inherits Rectangle {
     in property <string> hotkey;
     // FancyZones: "Hold [Shift] while you drag…" under the title, the button beside both
     in property <bool> zones-hint;
+    // the Color Picker: a search button left of the hotkey (the same as Ctrl+F)
+    in property <bool> search-button;
+    callback search();
     // the room the window buttons take at the right
     out property <length> buttons-w: root.window-buttons ? buttons.preferred-width + 8px : 0px;
     // and the room the hotkey and the main button take
@@ -122,6 +125,25 @@ export component PageHeader inherits Rectangle {
         y: root.zones-hint ? 42px : 32px;
         height: 40px;
         spacing: 16px;
+        if root.search-button : Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background: search-touch.pressed ? Skin.border-strong : search-touch.has-hover ? Skin.surface-hover : Skin.control;
+            animate background { duration: 120ms; }
+            border-width: 1px;
+            border-color: Skin.border-strong;
+            accessible-role: button;
+            accessible-label: "Search colors by name";
+            accessible-action-default => { root.search(); }
+            Image {
+                source: @image-url("search.svg");
+                width: 18px;
+                height: 18px;
+                colorize: Skin.text-main;
+            }
+            search-touch := TouchArea { clicked => { root.search(); } }
+        }
         if root.hotkey != "" : VerticalLayout {
             alignment: center;
             Keycaps { hotkey: root.hotkey; }
