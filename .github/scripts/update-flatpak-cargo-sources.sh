@@ -87,9 +87,8 @@ if [[ "$REMOTE_MAIN_SHA" == "$PREPARE_SHA" ]]; then
 
   # The branch is expected to still be at the commit produced by prepare.
   # A normal (non-force) push refuses to overwrite any intervening main commit.
-  MAIN_AUTH="$(printf 'x-access-token:%s' "$MAIN_PUSH_KEY" | base64 | tr -d '\n')"
-  git -c "http.extraheader=AUTHORIZATION: basic ${MAIN_AUTH}" \
-    push origin "${NEW_SHA}:refs/heads/main"
+  # MAIN_PUSH_KEY is an SSH deploy key (not a token), so it goes through push-main.sh like prepare's push
+  bash "$ROOT/.github/scripts/push-main.sh" "${NEW_SHA}:refs/heads/main"
 else
   # A retry may arrive after main was pushed but before the release tag moved.
   # Only accept the exact one-commit update made by this script.
