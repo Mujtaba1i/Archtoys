@@ -651,7 +651,10 @@ class App:
                         # no real update check: a newer release's bubble would cover the bar
                         ARCHTOYS_UPDATE_API="file:///nonexistent/release.json",
                         # no keyring here: the text history is sealed with a test key (vault.rs)
-                        ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key")
+                        ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key",
+                        # no input method: the portal starts ibus here, it dies in this bare
+                        # session, and Xlib's filter for it then swallowed the close (WM_DELETE_WINDOW)
+                        XMODIFIERS="@im=none")
         self.env.pop("WAYLAND_DISPLAY", None)
         if WAYLAND:
             # KDE Plasma or GNOME: the app's own Wayland window and the desktop's shortcuts; the screen it sees is wl.shot
