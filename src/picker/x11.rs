@@ -95,8 +95,8 @@ fn show_shield() {
 struct PointerGrab {
     conn: RustConnection,
     root: Window,
-    /// Key codes: left, up, right, down, Enter, keypad Enter.
-    keys: [Option<u8>; 6],
+    /// Key codes: left, up, right, down, Enter, keypad Enter, Esc.
+    keys: [Option<u8>; 7],
 }
 
 /// What happened since the last frame.
@@ -108,6 +108,7 @@ struct Input {
     /// the wheel's notches (up +1, down -1), and the middle button (the zoom back to its default)
     zoom: i32,
     zoom_reset: bool,
+    escape: bool,
     dx: i32,
     dy: i32,
 }
@@ -140,7 +141,8 @@ impl PointerGrab {
         if reply.status != GrabStatus::SUCCESS {
             return Err(format!("grab_pointer not successful: {:?}", reply.status));
         }
-        let keys = [XK_LEFT, XK_UP, XK_RIGHT, XK_DOWN, XK_RETURN, XK_KP_ENTER].map(|sym| keycode_of(&conn, sym));
+        // Esc too: polling whether it's held missed a quick tap, and the pick went on
+        let keys = [XK_LEFT, XK_UP, XK_RIGHT, XK_DOWN, XK_RETURN, XK_KP_ENTER, XK_ESCAPE].map(|sym| keycode_of(&conn, sym));
         // Also with Caps Lock / Num Lock on. A key another app already grabbed
         // just stays with that app (the error is ignored).
         let locks = [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2];
@@ -180,6 +182,7 @@ impl PointerGrab {
                         Some(1) => input.dy -= step,
                         Some(2) => input.dx += step,
                         Some(3) => input.dy += step,
+                        Some(6) => input.escape = true,
                         Some(_) => input.enter = true,
                         None => {}
                     }
@@ -420,13 +423,12 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
         if PICKER_CANCELLED.load(Ordering::SeqCst) {
             return Ok(PickOutcome::Cancelled);
         }
-        if sampler.escape_down() {
+        // Clicks and keys: events from the grab (reliable), plus the button
+        // and Esc state as a backup in case the grab failed.
+        let input = grab.as_ref().map(|g| g.input()).unwrap_or_default();
+        if input.escape || sampler.escape_down() {
             return Ok(PickOutcome::Cancelled);
         }
-
-        // Clicks and keys: events from the grab (reliable), plus the button
-        // state as a backup in case the grab failed.
-        let input = grab.as_ref().map(|g| g.input()).unwrap_or_default();
         if let (Some(g), true) = (&grab, input.dx != 0 || input.dy != 0) {
             g.nudge(input.dx, input.dy);
         }
