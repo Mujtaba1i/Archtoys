@@ -17,7 +17,7 @@
 #   App tests (X11)                picking on two monitors, the app used end to end
 #   App tests (Wayland, Plasma 5)  KWin 5: window place, picker, the end-to-end checks
 #   App tests (Wayland, Plasma 6)  KWin 6 (Fedora): the same
-#   App tests (GNOME, ...)         GNOME 46 (v0.9.4): Wayland, and Wayland with the Archtoys helper
+#   App tests (GNOME, ...)         GNOME 46: Wayland, Wayland with the Archtoys helper (v0.9.4), X11 (v1.0.0)
 #   Accuracy                       Text Extractor and the font finder
 #   Speed                          search speed (and the benchmark, on pull requests)
 #   Packaging and release scripts  PKGBUILDs, release scripts, software centers, Buy me a coffee
@@ -294,13 +294,15 @@ jobs:
             dbus-run-session -- python3 .github/scripts/e2e_test.py bin/archtoys --wayland'
 
   # GNOME (v0.9.4): GNOME Shell 46 in an Ubuntu 24.04 container
-  # (gnome-e2e.sh), two runs side by side:
+  # (gnome-e2e.sh), three runs side by side:
   # - Wayland: a headless GNOME Shell, the same end-to-end checks as on KDE
   #   (GNOME's own mouse and keyboard through Mutter's RemoteDesktop, windows
   #   found through org.gnome.Shell.Eval), then the first-start card and Turn on
   # - Wayland with the Archtoys helper running: the same, then what the
   #   helper does (the fade, the window coming back where it was, captures
   #   without the pointer, the tray icon, that no other app can use it)
+  # - X11 (v1.0.0): GNOME Shell as the window manager on a virtual X screen
+  #   (GNOME 49 dropped its X11 session, Ubuntu 24.04 LTS keeps it until 2029)
   app-tests-gnome:
     name: App tests (GNOME, ${{ matrix.name }})
     needs: build
@@ -311,6 +313,7 @@ jobs:
         include:
           - { name: "Wayland", args: "--gnome" }
           - { name: "Wayland, with the Archtoys helper", args: "--gnome --helper" }
+          - { name: "X11", args: "--gnome-x11" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

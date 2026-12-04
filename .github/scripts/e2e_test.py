@@ -61,9 +61,12 @@ HELPER = GNOME and "--helper" in sys.argv
 # the GNOME checks alone (the GNOME check every 3 months, on the newest GNOME,
 # where fonts and so the click positions differ)
 GNOME_ONLY = GNOME and "--gnome-only" in sys.argv
+# GNOME on X11 (Ubuntu 24.04 still has the session, v1.0.0): GNOME Shell is
+# the window manager on the virtual X screen, instead of openbox
+GNOME_X11 = "--gnome-x11" in sys.argv
 WAYLAND = "--wayland" in sys.argv or GNOME
 DESKTOP = ("GNOME (Wayland, with the Archtoys helper)" if HELPER else "GNOME (Wayland)") if GNOME \
-    else "KDE Plasma (Wayland)" if WAYLAND else "X11"
+    else "KDE Plasma (Wayland)" if WAYLAND else "GNOME (X11)" if GNOME_X11 else "X11"
 DISPLAY_NUM = ":95"
 SCREEN = (1600, 1000)
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -79,7 +82,21 @@ def run(*cmd, timeout=10, env=None, check=False):
 def xdo(*args):
     if WAYLAND:
         return wl.xdo(*[str(a) for a in args])
-    return run("xdotool", *[str(a) for a in args]).stdout.strip()
+    out = run("xdotool", *[str(a) for a in args]).stdout.strip()
+    if GNOME_X11 and args and args[0] == "search":
+        # GNOME 46 draws X11 title bars in frame windows of its own, titled like
+        # the app's (and owned by its frames process): only Archtoys' own windows
+        out = "\n".join(w for w in out.split() if own_window(w))
+    return out
+
+
+def own_window(wid):
+    pid = run("xdotool", "getwindowpid", wid).stdout.strip()
+    try:
+        with open(f"/proc/{pid}/comm") as f:
+            return f.read().strip() == os.path.basename(BIN)[:15]
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- KDE Plasma (Wayland)
@@ -376,6 +393,9 @@ class GnomeShell(KDE):
         os.environ.pop("DISPLAY", None)
         run("dbus-update-activation-environment", f"WAYLAND_DISPLAY={os.environ['WAYLAND_DISPLAY']}",
             "XDG_CURRENT_DESKTOP=GNOME", "XDG_SESSION_TYPE=wayland", f"XDG_RUNTIME_DIR={self.runtime}")
+        # the portal started with GNOME Shell, before the session said it's GNOME, and
+        # took a fallback without screenshots: the next call starts it again, GNOME's way
+        stop_processes("xdg-desktop-portal")
         self.input = subprocess.Popen([sys.executable, os.path.join(here, "gnome-input.py")],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.pos = (0, 0)
@@ -391,7 +411,9 @@ class GnomeShell(KDE):
         except subprocess.TimeoutExpired:
             self.shell.kill()
         if self.logind:
+            # gone for sure: the next session looks for a logind and must not find this one dying
             self.logind.terminate()
+            self.logind.wait(10)
 
     def eval(self, js):
         """Runs JavaScript in GNOME Shell; what it gives back (from JSON), or None."""
@@ -412,9 +434,10 @@ class GnomeShell(KDE):
             return out
 
     WINDOWS = "global.get_window_actors().map(a => a.meta_window)"
-    # GNOME draws no title bars for Wayland apps: winit draws its own above
-    # the main window (Adwaita style, 35 px), so the app's contents start below it
-    TITLE_BAR = 35
+    # GNOME draws no title bars for Wayland apps; since v1.0.0 Archtoys draws
+    # no frame there either (its own bar has the window buttons), so the app's
+    # contents start at the window's corner
+    TITLE_BAR = 0
 
     def find(self, wid):
         return f"const w = {self.WINDOWS}.find(c => String(c.get_stable_sequence()) === '{wid}');"
@@ -469,6 +492,74 @@ class GnomeShell(KDE):
     def close_window(self, wid):
         self.places.clear()
         self.eval(f"(() => {{ {self.find(wid)} if (w) w.delete(global.get_current_time()); return true; }})()")
+
+
+class GnomeX11(GnomeShell):
+    """GNOME Shell as the window manager of the virtual X screen. It paints
+    its own wallpaper over the X screen's background, so the squares and the
+    text to pick and read are the wallpaper here."""
+
+    def __init__(self):
+        self.runtime = os.environ["XDG_RUNTIME_DIR"]
+        self.log_path = os.path.join(self.runtime, "gnome-shell.log")
+        self.shot = os.path.join(self.runtime, "screen.png")
+        self.overlays = []
+        self.drawn = 0
+        self.logind = None
+        if run("gdbus", "introspect", "--system", "--dest", "org.freedesktop.login1",
+               "--object-path", "/org/freedesktop/login1").returncode != 0:
+            self.logind = subprocess.Popen([sys.executable, "-m", "dbusmock", "--system", "--template", "logind"],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(1.0)
+        extensions = os.path.join(os.path.expanduser("~"), ".local", "share", "gnome-shell", "extensions")
+        os.makedirs(extensions, exist_ok=True)
+        here = os.path.dirname(os.path.abspath(__file__))
+        shutil.rmtree(os.path.join(extensions, "archtoys-e2e@ci"), ignore_errors=True)
+        shutil.copytree(os.path.join(here, "gnome-e2e-extension"), os.path.join(extensions, "archtoys-e2e@ci"))
+        run("gsettings", "set", "org.gnome.shell", "enabled-extensions", "['archtoys-e2e@ci']")
+        run("gsettings", "set", "org.gnome.shell", "welcome-dialog-last-shown-version", "'999'")
+        run("gsettings", "set", "org.gnome.desktop.background", "picture-options", "'wallpaper'")
+        # no banners: "System was put in unsafe mode" (the Eval the checks use) would cover the Pick button
+        run("gsettings", "set", "org.gnome.desktop.notifications", "show-banners", "false")
+        self.shell = subprocess.Popen(["gnome-shell", "--x11", "--replace"], stdout=open(self.log_path, "w"),
+                                      stderr=subprocess.STDOUT, env=dict(os.environ, XDG_SESSION_TYPE="x11"))
+        if not wait_for(lambda: self.eval("1") == 1, 30, step=0.5):
+            raise SystemExit("GNOME Shell (X11) didn't start:\n" + open(self.log_path).read()[-3000:])
+        self.eval("Main.overview.hide(); true")
+        self.input = None
+
+    def close(self):
+        self.shell.terminate()
+        try:
+            self.shell.wait(10)
+        except subprocess.TimeoutExpired:
+            self.shell.kill()
+        if self.logind:
+            # gone for sure: the next session looks for a logind and must not find this one dying
+            self.logind.terminate()
+            self.logind.wait(10)
+
+    def draw(self):
+        """The squares (and any text) as the wallpaper, 1:1 from the top left corner."""
+        super().draw()
+        self.drawn += 1
+        path = os.path.join(self.runtime, f"wallpaper-{self.drawn}.png")  # a new name: GNOME keeps a loaded picture
+        shutil.copy(self.shot, path)
+        run("gsettings", "set", "org.gnome.desktop.background", "picture-uri", f"'file://{path}'")
+        time.sleep(1.0)
+        return self
+
+
+def stop_processes(name):
+    """Ends every process whose program starts with `name` (no pkill in a bare container)."""
+    import signal
+    for pid in os.listdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip().startswith(name[:15]):
+                    os.kill(int(pid), signal.SIGTERM)
+        except (OSError, ValueError):
+            continue
 
 
 def install_helper(extensions):
@@ -538,7 +629,7 @@ class App:
     def __init__(self, config=None, extra_env=None, args=(), real_screen=False):
         self.home = tempfile.mkdtemp(prefix="archtoys-e2e-")
         os.makedirs(self.config_dir, exist_ok=True)
-        if GNOME and (config or {}).get("gnome_card_shown") is None:
+        if (GNOME or GNOME_X11) and (config or {}).get("gnome_card_shown") is None:
             # GNOME's first-start card (its own check) would cover the window
             config = dict(config or {}, gnome_card_shown=True)
         if config is not None:
@@ -555,10 +646,12 @@ class App:
         runtime = tempfile.mkdtemp(prefix="archtoys-e2e-run-")
         os.chmod(runtime, 0o700)
         self.env = dict(os.environ, HOME=self.home, DISPLAY=DISPLAY_NUM, XDG_SESSION_TYPE="x11",
-                        XDG_RUNTIME_DIR=runtime, XDG_CURRENT_DESKTOP="",
+                        XDG_RUNTIME_DIR=runtime, XDG_CURRENT_DESKTOP="GNOME" if GNOME_X11 else "",
                         PATH=self.bin_dir + ":" + os.environ["PATH"], ARCHTOYS_HOTKEY_BACKEND="x11",
                         # no real update check: a newer release's bubble would cover the bar
-                        ARCHTOYS_UPDATE_API="file:///nonexistent/release.json")
+                        ARCHTOYS_UPDATE_API="file:///nonexistent/release.json",
+                        # no keyring here: the text history is sealed with a test key (vault.rs)
+                        ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key")
         self.env.pop("WAYLAND_DISPLAY", None)
         if WAYLAND:
             # KDE Plasma or GNOME: the app's own Wayland window and the desktop's shortcuts; the screen it sees is wl.shot
@@ -647,7 +740,14 @@ class App:
 
     def pixel(self, x, y):
         self.come_back()
-        wx, wy, _, _ = self.geometry()
+        if WAYLAND:
+            wx, wy, _, _ = self.geometry()
+        else:
+            # where the window is on the screen (xdotool's place is off by the title bar a window manager adds)
+            d = display.Display(DISPLAY_NUM)
+            at = d.create_resource_object("window", int(self.win)).translate_coords(d.screen().root, 0, 0)
+            d.close()
+            wx, wy = -at.x, -at.y
         return screen_pixel(wx + x, wy + y)
 
     def shot(self, name):
@@ -772,12 +872,12 @@ SWATCH_AT = {name: (1000 + i * 140, 700) for i, name in enumerate(SWATCHES)}  # 
 # For the ruler's tolerance: a 200 x 60 strip of two grays 20 apart (each half
 # 100 wide), on the background (#404850, 64 and 84 away from them).
 # the ruler's toolbar with − and + buttons (frozen screen, centered at the top)
-RULER_MINUS, RULER_PLUS = (893, 46), (1019, 46)
+RULER_MINUS, RULER_PLUS = (960, 46), (1030, 46)
 STRIP_AT, STRIP = (200, 880), ((0x80, 0x80, 0x80), (0x94, 0x94, 0x94))
 
 
 def show_swatches():
-    if WAYLAND:
+    if WAYLAND or GNOME_X11:
         wl.draw()
         return wl
     d = display.Display(DISPLAY_NUM)
@@ -831,6 +931,9 @@ def main():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.environ["DISPLAY"] = DISPLAY_NUM
     wait_for(lambda: run("xdotool", "getdisplaygeometry").returncode == 0, 10)
+    if GNOME_X11:
+        os.environ["XDG_CURRENT_DESKTOP"] = "GNOME"
+        wl = GnomeX11()
     keep = show_swatches()
     try:
         checks()
@@ -840,51 +943,64 @@ def main():
     return report()
 
 
-# Where things are, in the default window (520 x 560, the sidebar closed).
-# Pinned icons ("rail", window 540 wide) for the pages and Settings.
+# Where things are, in the default window (v1.0.0: 1000 x 700). Home shows
+# all of the sidebar, the other pages only its icons (the rail).
 AT = {
-    "menu": (30, 20),  # on the sidebar's icon column (v0.7.3)
-    "home_picker_card": (127, 121),  # the Color Picker row (v0.8.0)
-    "home_micro_switch": (460, 470),  # Screenshot to clipboard's switch (below Awake since v0.9.0)
-    "pick": (66, 66),
-    "history": [(143, 66), (175, 66), (207, 66), (239, 66)],
-    "search": (442, 66),
-    "formats": (484, 66),
-    "card_copy": (475, 128),
-    "card_value": (120, 208),
-    "rgb_copy": (232, 291),
-    "shade_spot": [(40, 436), (137, 436), (330, 436), (427, 436)],  # tiles 1, 2, 4, 5, above their text
-    "pen": (231, 442),
-    "editor_square_light": (60, 312),
-    "editor_use": (383, 524),
-    "formats_first_off": (280, 334),  # CMYK's switch
-    "text_extract": (97, 70),
-    "rail_home": (30, 64),
-    "rail_picker": (30, 110),
-    "rail_text": (30, 156),
-    "rail_ruler": (30, 202),
-    "rail_awake": (30, 248),
-    "rail_settings": (30, 532),
-    # Settings (rail): at the top
-    "s_autocopy": (486, 226),
-    "s_minimize": (486, 301),
-    "s_show_name": (486, 376),
-    "s_gradient": (464, 460),
-    # Settings (rail): scrolled to the end (v0.7.3: Buy me a coffee above Report)
-    "s_autostart": (486, 104),
-    "s_tray": (486, 179),
-    "s_light": (343, 251),
-    "s_dark": (402, 251),
-    "s_coffee": (467, 407),
-    "s_report": (470, 500),
-    # Settings opened from the Screen Ruler (its section first)
-    "s_ruler_cm": (484, 395),
-    "s_ruler_buttons": (480, 236),
+    "menu": (32, 34),  # the logo: opens or closes the sidebar
+    "home_picker_card": (380, 155),  # the Color Picker row
+    "home_micro_switch": (921, 464),  # Screenshot to clipboard's switch
+    "side_awake": (72, 254),  # Awake in the open sidebar (Home)
+    "pick": (890, 52),
+    "history": [(446, 616), (490, 616), (534, 616), (578, 616)],
+    "card_copy": (372, 644),
+    "card_value": (198, 645),
+    "rgb_copy": (934, 151),
+    "shade_spot": [(477, 350), (585, 350), (802, 350), (910, 350)],  # tiles 1, 2, 4, 5, above the pen's corner
+    "pen": (725, 366),  # on the middle tile (the color itself)
+    "editor_square_light": (520, 120),
+    "editor_use": (903, 652),
+    "rail_home": (32, 90),
+    "rail_picker": (32, 130),
+    "rail_text": (32, 170),
+    "rail_ruler": (32, 210),
+    "rail_awake": (32, 250),
+    "rail_settings": (32, 662),
+    "drag_bar": (550, 20),  # the page's header, where a drag moves the window
+    # Settings: at the top
+    "s_gradient": (887, 151),
+    "s_autocopy": (921, 271),
+    "s_minimize": (921, 335),
+    "s_show_name": (921, 399),
+    "s_formats": (896, 463),  # Customize: the formats panel
+    "formats_first_off": (933, 258),  # HSV's switch in the panel
+    "formats_close": (950, 53),
+    # Settings: scrolled to the end
+    "s_light": (775, 134),
+    "s_dark": (832, 134),
+    "s_autostart": (921, 256),
+    "s_tray": (921, 316),
+    "s_coffee": (904, 572),
+    "s_report": (908, 636),
+    # Settings: scrolled down 1200 px (10 notches on X11), the Screen Ruler's section
+    "s_ruler_buttons": (877, 483),
+    "s_ruler_cm": (879, 611),
 }
 # GNOME: Settings starts with the helper's row (off) or the Captures section
 # (with the helper), so everything in it is lower by that much. Its window is
 # made taller by as much, so the end of Settings moves down by the same.
-SETTINGS_SHIFT = (121 if HELPER else 112) if GNOME else 0
+SETTINGS_SHIFT = (121 if HELPER else 100) if GNOME else 100 if GNOME_X11 else 0
+# The Screen Ruler's section: a wheel notch scrolls 120 px on X11, 60 on GNOME
+# (Wayland). As many notches as come closest to X11's 1200 px plus the rows
+# above, and RULER_DY for what's left.
+NOTCH = 60 if GNOME else 120
+RULER_NOTCHES = round((1200 + SETTINGS_SHIFT) / NOTCH)
+RULER_DY = 1200 + SETTINGS_SHIFT - RULER_NOTCHES * NOTCH
+
+
+def R(name):
+    """Where a control of the Screen Ruler's section is, scrolled RULER_NOTCHES down."""
+    x, y = AT[name]
+    return x, y + RULER_DY
 
 
 def S(name):
@@ -928,12 +1044,12 @@ def checks():
     # ---- first start: Home ----------------------------------------------
     app = App()
 
-    @test("Start", "the window opens (fresh profile, 520 x 560)")
+    @test("Start", "the window opens (fresh profile, 1000 x 700)")
     def _():
         if not app.win:
             return False, "no window titled Archtoys:\n" + app.output()[-300:]
         _, _, w, h = app.geometry()
-        return (w, h) == (520, 560), f"{w}x{h}"
+        return (w, h) == (1000, 700), f"{w}x{h}"
 
     @test("Home", "the Color Picker row opens the Color Picker")
     def _():
@@ -1043,50 +1159,47 @@ def checks():
         got = wait_for(lambda: last_color(app) != before and last_color(app), 4)
         return bool(got) and sum(got) > sum(before), f"before {before}, after {got}"
 
-    @test("Formats", "a switch in the formats panel turns a format on")
+    @test("Formats", "a switch in the formats panel (Settings, Customize) turns a format on")
     def _():
-        app.click(*AT["formats"], wait=1.0)
+        app.click(*AT["rail_settings"], wait=1.2)
+        app.click(*S("s_formats"), wait=1.0)
         app.shot("formats")
         app.click(*AT["formats_first_off"], wait=0.8)
         formats = app.config().get("formats", [])
-        cmyk = next((f for f in formats if f.get("key") == "CMYK"), {})
-        app.click(150, 540, wait=1.0)  # a click beside the panel closes it
-        return cmyk.get("enabled") is True, f"CMYK {cmyk}"
+        hsv = next((f for f in formats if f.get("key") == "HSV"), {})
+        app.click(*AT["formats_close"], wait=1.0)
+        app.click(*AT["rail_picker"], wait=1.0)
+        return hsv.get("enabled") is True, f"HSV {hsv}"
 
     # ---- the sidebar ------------------------------------------------------
-    @test("Sidebar", "the menu button pins the icons (the window grows by 60)")
+    # (v1.0.0) the window keeps its size: the open sidebar takes room from the page
+    def sidebar_open():
+        # the rail's color where the page starts when it's closed
+        return app.pixel(150, 600) == app.pixel(32, 600)
+
+    @test("Sidebar", "a click on the logo opens all of the sidebar (the window keeps its size)")
     def _():
-        not_on_kwin6("the window keeps the size KWin first gave it")
+        before = sidebar_open()
         app.click(*AT["menu"], wait=1.0)
         _, _, w, _ = app.geometry()
-        return app.config().get("sidebar_mode") == 1 and w == 580, f"mode {app.config().get('sidebar_mode')}, width {w}"
+        return not before and sidebar_open() and w == 1000, f"open before {before}, after {sidebar_open()}, width {w}"
 
-    @test("Sidebar", "a second click soon after pins all of it (+178)")
+    @test("Sidebar", "another click shows only its icons again")
     def _():
-        not_on_kwin6("the window keeps the size KWin first gave it")
-        app.click(*AT["menu"], wait=1.0)  # closes it
-        wx, wy, _, _ = app.geometry()
-        xdo("mousemove", wx + AT["menu"][0], wy + AT["menu"][1])
-        time.sleep(0.4)
-        xdo("click", "--repeat", "2", "--delay", "120", 1)
-        time.sleep(1.0)
-        _, _, w, _ = app.geometry()
-        return app.config().get("sidebar_mode") == 2 and w == 698, f"mode {app.config().get('sidebar_mode')}, width {w}"
-
-    @test("Sidebar", "one more click closes it (the window gives the width back)")
-    def _():
-        not_on_kwin6("the window keeps the size KWin first gave it")
         app.click(*AT["menu"], wait=1.0)
         _, _, w, _ = app.geometry()
-        return app.config().get("sidebar_mode") == 0 and w == 520, f"mode {app.config().get('sidebar_mode')}, width {w}"
+        return not sidebar_open() and w == 1000, f"open {sidebar_open()}, width {w}"
 
     # ---- the window: closed to the tray and opened again --------------------
     @test("Window", "the close button keeps Archtoys running in the tray")
     def _():
         close_window(app.win)
         time.sleep(1.5)
+        # a window manager may take a moment more to unmap it (GNOME on X11)
+        wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 4)
         visible = xdo("search", "--onlyvisible", "--name", "^Archtoys$")
-        return app.running() and not visible, f"running {app.running()}, window visible {bool(visible)}"
+        return app.running() and not visible, f"running {app.running()}, window visible {bool(visible)}" + \
+            (f" (closed {app.win}, visible {visible.split()}): " + app.output()[-300:] if visible else "")
 
     @test("Window", "a second launch shows it again (one copy runs)")
     def _():
@@ -1101,8 +1214,8 @@ def checks():
     # Wayland: Archtoys owning the hotkeys, as on X11, so Settings is laid out
     # the same (with the desktop's, each hotkey card says so in two lines)
     APP_KEYS = {"ARCHTOYS_HOTKEY_BACKEND": "x11"} if WAYLAND else None
-    taller = {"window_size": [540, 560 + SETTINGS_SHIFT]} if SETTINGS_SHIFT else {}
-    app = App(dict(PICKER, sidebar_mode=1, **taller), extra_env=APP_KEYS)
+    taller = {"window_size": [1000, 700 + SETTINGS_SHIFT]} if SETTINGS_SHIFT else {}
+    app = App(dict(PICKER, **taller), extra_env=APP_KEYS)
 
     @test("Pages", "the sidebar's icons open Text Extractor, Home and the Color Picker")
     def _():
@@ -1189,7 +1302,7 @@ def checks():
     have_tesseract = shutil.which("tesseract") is not None
     # the capture goes full screen, which on X11 a window manager does: a small one
     # (on KDE Plasma, KWin is the window manager)
-    wm = wl if WAYLAND else subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
+    wm = wl if WAYLAND or GNOME_X11 else subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("openbox") else None
     time.sleep(1)
     app = App({"last_page": 2, "text_enabled": True}) if have_tesseract else None
@@ -1221,16 +1334,17 @@ def checks():
         xdo("key", "Return")
         got = wait_for(lambda: words.lower() in " ".join(clipboard().split()).lower(), 5)
         keep.close()
-        history = os.path.join(app.home, ".local", "share", "archtoys", "text-history.json")
-        saved = os.path.exists(history) and words.lower() in open(history).read().lower()
-        return bool(got) and saved, f"clipboard {clipboard()!r}, history saved {saved}"
+        # the history is saved encrypted (v1.0.0): there, and the words not readable in it
+        history = os.path.join(app.home, ".local", "share", "archtoys", "text-history.atv")
+        sealed = wait_for(lambda: os.path.exists(history), 3) and words.lower().encode() not in open(history, "rb").read().lower()
+        return bool(got) and bool(sealed), f"clipboard {clipboard()!r}, history saved encrypted {bool(sealed)}"
     if app:
         app.quit()
 
     ruler_checks(wm)
     micro_checks(wm)
     desktop_checks()
-    if wm and not WAYLAND:
+    if wm and not WAYLAND and not GNOME_X11:
         wm.terminate()
 
 
@@ -1298,8 +1412,7 @@ def micro_checks(wm):
 
     @test("Awake", "the sidebar's cup opens its page")
     def _():
-        app.click(*AT["menu"], wait=1.0)  # pins the icons
-        app.click(*AT["rail_awake"])
+        app.click(*AT["side_awake"])  # Home: all of the sidebar
         return bool(wait_for(lambda: app.config().get("last_page") == 4, 3)), f"last_page {app.config().get('last_page')}"
     app.quit()
 
@@ -1439,7 +1552,6 @@ def ruler_checks(wm):
 
     @test("Screen Ruler", "the sidebar's ruler opens its page")
     def _():
-        app.click(*AT["menu"], wait=1.0)  # pins the icons
         app.click(*AT["rail_ruler"])
         app.shot("ruler-page")
         return bool(wait_for(lambda: app.config().get("last_page") == 3, 3)), f"last_page {app.config().get('last_page')}"
@@ -1482,7 +1594,8 @@ def ruler_checks(wm):
         xdo("key", "ctrl+4")
         time.sleep(0.5)
         xdo("key", "Return")
-        want = f"{SCREEN[1]} px"
+        # GNOME on X11: its black top bar is in the frozen screen, an edge
+        want = f"{SCREEN[1] - (wl.eval('Main.panel.height') or 0) if GNOME_X11 else SCREEN[1]} px"
         got = wait_for(lambda: clipboard().strip() == want, 4)
         saved = wait_for(lambda: entries()[:1] and entries()[0].get("mode") == "Vertical", 3)
         return bool(got) and bool(saved), f"clipboard {clipboard()!r}, want {want!r}, newest {entries()[:1]}"
@@ -1555,15 +1668,20 @@ def ruler_checks(wm):
     def _():
         not_on_kwin6("Fedora's fonts lay Settings out a little differently, so a click can miss the switch")
         app.click(*AT["rail_settings"], wait=1.2)
+        wx, wy, _, _ = app.geometry()
+        xdo("mousemove", wx + 500, wy + 400)
+        for _ in range(RULER_NOTCHES):
+            xdo("click", 5)
+        time.sleep(1.0)
         app.shot("ruler-settings")
-        app.click(*S("s_ruler_cm"))
+        app.click(*R("s_ruler_cm"))
         return bool(wait_for(lambda: app.config().get("ruler_units") == 1, 3)), f"ruler_units {app.config().get('ruler_units')}"
 
     @test("Screen Ruler", "the − and + buttons change the tolerance by 5 (Settings: Change the tolerance with)")
     def _():
         not_on_kwin6("Fedora's fonts lay Settings out a little differently, so a click can miss the switch")
         need_wm()
-        app.click(*S("s_ruler_buttons"))
+        app.click(*R("s_ruler_buttons"))
         if not wait_for(lambda: app.config().get("ruler_buttons") is True, 3):
             return False, f"ruler_buttons {app.config().get('ruler_buttons')}"
         before = app.config().get("ruler_tolerance")
@@ -1586,7 +1704,7 @@ def ruler_checks(wm):
     app.quit()
 
 
-CARD_NOT_NOW, CARD_TURN_ON = (236, 389), (385, 389)  # GNOME's first-start card, in the 520 x 560 window
+CARD_NOT_NOW, CARD_TURN_ON = (533, 490), (668, 490)  # GNOME's first-start card, in the 1000 x 700 window
 UUID = "archtoys@mujtaba1i.github.io"
 
 
@@ -1743,6 +1861,45 @@ def gnome_checks():
         return got == (400, 120 + GnomeShell.TITLE_BAR), f"at {got} (want 400, {120 + GnomeShell.TITLE_BAR})"
     app.quit()
 
+    # FancyZones (v1.0.0): two halves, as the Archtoys window is too wide for a third of the screen
+    halves = {"name": "Halves", "root": {"Split": {"across": True, "parts": [[0.5, "Zone"], [0.5, "Zone"]]}}, "space": 0}
+    # the window's middle (x 600) in the left half
+    app = App(dict(PICKER, window_geometry=[100, 120, 1000, 700], zones={"on": True, "win_arrows": True, "layouts": [halves]}))
+    work = wl.eval("(() => { const w = Main.layoutManager.getWorkAreaForMonitor(0); return [w.x, w.y, w.width, w.height]; })()")
+    half = work[2] // 2 if work else SCREEN[0] // 2
+
+    @test("GNOME helper", "FancyZones: Super + Right puts the window in a zone, again in the next one")
+    def _():
+        time.sleep(1.0)
+        app.key("super+Right", wait=1.0)
+        first = app.geometry()
+        app.key("super+Right", wait=1.0)
+        second = app.geometry()
+        ok = abs(first[0] - work[0]) <= 2 and abs(first[2] - half) <= 2 and abs(second[0] - work[0] - half) <= 2
+        return ok, f"after one {first}, after two {second} (halves {half} wide from x {work[0]})"
+
+    @test("GNOME helper", "FancyZones: Shift while dragging the window shows the zones, the drop puts it in one")
+    def _():
+        shown = "global.window_group.get_children().filter(a => a.name === 'archtoys-zones').length"
+        x, y = app.geometry()[:2]
+        xdo("mousemove", x + AT["drag_bar"][0], y + AT["drag_bar"][1])
+        time.sleep(0.4)
+        xdo("mousedown", 1)
+        for step in range(1, 6):
+            xdo("mousemove", x + AT["drag_bar"][0] - step * 60, y + AT["drag_bar"][1] + step * 20)
+            time.sleep(0.1)
+        xdo("keydown", "shift")
+        xdo("mousemove", work[0] + half // 2, work[1] + work[3] // 2)
+        drawn = wait_for(lambda: wl.eval(shown) == 1, 3)
+        app.shot("zones-gnome")
+        xdo("mouseup", 1)
+        xdo("keyup", "shift")
+        gone = wait_for(lambda: wl.eval(shown) == 0, 3)
+        placed = wait_for(lambda: app.geometry()[:3] == (work[0], work[1], half) or None, 3)
+        return bool(drawn and gone and placed), f"zones drawn {bool(drawn)}, gone after {bool(gone)}, window at {app.geometry()} (want {work[0]}, {work[1]}, {half} wide)"
+    errors += [l for l in app.output().splitlines() if "GNOME helper" in l or "zones:" in l]
+    app.quit()
+
     @test("GNOME helper", "Archtoys printed no helper errors")
     def _():
         return not errors, "; ".join(errors)[:300]
@@ -1784,7 +1941,7 @@ def show_text(text, x, y):
     w, h = 620, 70
     img = Image.new("RGB", (w, h), "white")
     ImageDraw.Draw(img).text((14, 14), text, fill="black", font=font)
-    if WAYLAND:
+    if WAYLAND or GNOME_X11:
         return Overlay(img, (x, y))
     d = display.Display(DISPLAY_NUM)
     screen = d.screen()
