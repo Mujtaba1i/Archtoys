@@ -6,9 +6,9 @@ use super::{find, matcher, render, Guess, Progress, Source};
 use crate::color::Rgb;
 use crate::config::HistoryStore;
 use crate::ocr::history::{Entry, FontFind, FontGuess};
-use crate::{AppWindow, FontFinder};
+use crate::{AppWindow, FontFinder, FontGuessRow};
 use image::GrayImage;
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,15 +21,33 @@ pub(crate) const MIN_SURE: u8 = 70;
 /// toolbar). It compares Latin letters only: its fonts are Latin fonts, and
 /// Arabic came back backwards with 0%.
 pub(crate) fn offer(reading: &crate::ocr::Reading) -> Result<(), String> {
-    let letters: Vec<char> = reading.text.chars().filter(|c| c.is_alphabetic()).collect();
+    offer_for(&reading.text, &reading.language, reading.sure)
+}
+
+/// The same for a history entry (its "Find the font" button, v1.0.0).
+pub(crate) fn offer_for(text: &str, language: &str, sure: u8) -> Result<(), String> {
+    let letters: Vec<char> = text.chars().filter(|c| c.is_alphabetic()).collect();
     let latin = letters.iter().filter(|&&c| (c as u32) < 0x250).count();
     if letters.is_empty() || latin * 5 < letters.len() * 4 {
-        return Err(format!("Find font reads Latin letters only for now, not {}", reading.language));
+        return Err(format!("Find font reads Latin letters only for now, not {language}"));
     }
-    if reading.sure < MIN_SURE {
-        return Err(format!("Not sure enough of the text to find its font ({}% sure)", reading.sure));
+    if sure < MIN_SURE {
+        return Err(format!("Not sure enough of the text to find its font ({sure}% sure)"));
     }
     Ok(())
+}
+
+/// The font part of an entry read from `rgba`: its words, and the text and
+/// background colors (Find font on a capture, or on a history entry later).
+pub(crate) fn font_part(reading: &crate::ocr::Reading, rgba: &[u8]) -> FontFind {
+    let (text_color, background) = colors(rgba);
+    FontFind {
+        boxes: reading.boxes.clone(),
+        words: reading.words.clone(),
+        text_color: [text_color.0, text_color.1, text_color.2],
+        background: [background.0, background.1, background.2],
+        ..Default::default()
+    }
 }
 
 /// Archtoys blue: the font finder's accent before any calm pick.
@@ -45,11 +63,6 @@ thread_local! {
     static SAMPLE: RefCell<String> = const { RefCell::new(String::new()) };
     static PICKS: RefCell<Option<HistoryStore>> = const { RefCell::new(None) };
     static SAVE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
-}
-
-/// Font entries' pictures of the selection (only theirs: Search again needs it).
-pub(crate) fn pictures_dir() -> PathBuf {
-    crate::ocr::lang::app_data_dir().join("font-pictures")
 }
 
 /// The accent (the easter egg): the newest CALM pick, a color that isn't loud
@@ -137,20 +150,19 @@ fn hex((r, g, b): Rgb) -> String {
 /// A drawing (dark on white) as a white picture whose ink is opaque: Slint
 /// tints it with the theme's text color.
 fn ink_image(gray: &GrayImage) -> Image {
-    let Some(ink) = matcher::ink_box(gray) else { return Image::default() };
+    // cut to every pixel with any ink and 1 px more: matcher::ink_box's
+    // threshold would cut the soft edges off the last letter (shown bigger)
+    let mut b: Option<(u32, u32, u32, u32)> = None;
+    for (x, y, _) in gray.enumerate_pixels().filter(|(_, _, p)| p.0[0] < 250) {
+        b = Some(b.map_or((x, y, x, y), |(x0, y0, x1, y1)| (x0.min(x), y0.min(y), x1.max(x), y1.max(y))));
+    }
+    let Some((x0, y0, x1, y1)) = b else { return Image::default() };
+    let (x0, y0) = (x0.saturating_sub(1), y0.saturating_sub(1));
+    let (x1, y1) = ((x1 + 1).min(gray.width() - 1), (y1 + 1).min(gray.height() - 1));
+    let ink = image::imageops::crop_imm(gray, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(ink.width(), ink.height());
     for (px, g) in buffer.make_mut_slice().iter_mut().zip(ink.pixels()) {
         *px = Rgba8Pixel { r: 255, g: 255, b: 255, a: 255 - g.0[0] };
-    }
-    Image::from_rgba8(buffer)
-}
-
-/// A drawing on paper, as it is.
-fn paper_image(gray: &GrayImage) -> Image {
-    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(gray.width(), gray.height());
-    for (px, g) in buffer.make_mut_slice().iter_mut().zip(gray.pixels()) {
-        let v = g.0[0];
-        *px = Rgba8Pixel { r: v, g: v, b: v, a: 255 };
     }
     Image::from_rgba8(buffer)
 }
@@ -167,20 +179,6 @@ fn sample(entry: &Entry) -> String {
 
 fn draw(file: &std::path::Path, text: &str, bold: bool, px: f32) -> Option<GrayImage> {
     render::Face::open(file)?.draw(text, px, bold)
-}
-
-fn style_name(category: u8, family: &str) -> &'static str {
-    match category {
-        0 => "Sans serif",
-        1 => "Serif",
-        2 => "Display",
-        3 => "Handwriting",
-        4 => "Monospace",
-        // a local font: what its name says
-        _ if family.to_lowercase().contains("mono") || family.to_lowercase().contains("code") => "Monospace",
-        _ if family.to_lowercase().contains("serif") && !family.to_lowercase().contains("sans") => "Serif",
-        _ => "Sans serif",
-    }
 }
 
 fn licence_name(licence: u8) -> &'static str {
@@ -208,16 +206,16 @@ fn settings_info(ui: &AppWindow) {
         }
         .into(),
     );
-    let pictures = crate::ocr::font_pictures();
-    let size: u64 = pictures.iter().filter_map(|p| std::fs::metadata(pictures_dir().join(p)).ok()).map(|m| m.len()).sum();
+    let count = crate::ocr::picture_count();
+    let size = crate::ocr::pictures::total_bytes();
     g.set_pictures_info(
-        if pictures.is_empty() {
+        if count == 0 {
             "None yet".to_string()
         } else {
             format!(
-                "{} picture{} · {}, kept with font entries. Deleting them keeps the fonts found",
-                pictures.len(),
-                if pictures.len() == 1 { "" } else { "s" },
+                "{} picture{} · {}, encrypted, kept 30 days. Deleting them keeps the text and fonts found",
+                count,
+                if count == 1 { "" } else { "s" },
                 mb(size)
             )
         }
@@ -290,9 +288,8 @@ pub(crate) fn wire(ui: &AppWindow, picks: &HistoryStore, save: impl Fn() + 'stat
     });
     let w = with.clone();
     g.on_delete_pictures(move || {
-        let _ = std::fs::remove_dir_all(pictures_dir());
         w(&|ui| {
-            crate::ocr::forget_font_pictures(ui);
+            crate::ocr::forget_pictures(ui);
             settings_info(ui);
             show_current(ui);
         });
@@ -311,19 +308,9 @@ pub(crate) fn wire(ui: &AppWindow, picks: &HistoryStore, save: impl Fn() + 'stat
 /// the app opened on it, and the search started (or, the very first time,
 /// the question whether it may download fonts).
 pub(crate) fn find_from_capture(ui: &AppWindow, reading: &crate::ocr::Reading, size_px: u32, rgba: &[u8], width: u32, height: u32) {
-    let name = format!("{}.png", crate::ocr::history::now());
-    let _ = std::fs::create_dir_all(pictures_dir());
-    let saved = image::save_buffer(pictures_dir().join(&name), rgba, width, height, image::ExtendedColorType::Rgba8).is_ok();
-    let (text_color, background) = colors(rgba);
-    let font = FontFind {
-        picture: if saved { name } else { String::new() },
-        boxes: reading.boxes.clone(),
-        words: reading.words.clone(),
-        text_color: [text_color.0, text_color.1, text_color.2],
-        background: [background.0, background.1, background.2],
-        ..Default::default()
-    };
-    crate::ocr::add_entry(ui, reading, size_px, Some(font));
+    let font = font_part(reading, rgba);
+    // the picture is kept (encrypted) with the entry, and named in the font part too
+    crate::ocr::add_entry(ui, reading, size_px, Some(font), Some((rgba, width, height)));
     SAMPLE.with(|s| s.borrow_mut().clear());
     ui.invoke_go(2);
     // opening it (index 0) shows it: opened() starts the search
@@ -340,7 +327,13 @@ fn opened(ui: &AppWindow, index: i32) {
         SAMPLE.with(|s| s.borrow_mut().clear());
     }
     SHOWN.with(|s| s.set(font_entry.as_ref().map(|(_, e)| e.time)));
-    let Some((_, entry)) = font_entry else { return };
+    let Some((_, entry)) = font_entry else {
+        // a plain entry: its page shows the picture
+        if let Some((_, e)) = id.and_then(crate::ocr::entry) {
+            set_picture(&ui.global::<FontFinder>(), &e.picture);
+        }
+        return;
+    };
     let font = entry.font.clone().unwrap_or_default();
     let running = RUNNING.with(|r| r.borrow().as_ref().map(|(i, _)| *i)) == Some(entry.time);
     if !font.done && !running {
@@ -363,14 +356,47 @@ fn show_current(ui: &AppWindow) {
     }
 }
 
+/// The selection's picture of the entry open (any entry, v1.0.0: a plain
+/// entry's page shows it too).
+fn set_picture(g: &FontFinder, name: &str) {
+    let picture = crate::ocr::pictures::load(name).map(|p| text_part(&p));
+    g.set_picture_gone(picture.is_none());
+    g.set_picture(
+        picture
+            .map(|p| Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(p.as_raw(), p.width(), p.height())))
+            .unwrap_or_default(),
+    );
+}
+
+/// The selection cut to its text and 1 px more, so it shows as big as the
+/// guesses' drawings (mockup 12): the pixels unlike the corner's color.
+fn text_part(p: &image::RgbaImage) -> image::RgbaImage {
+    let bg = p.get_pixel(0, 0).0;
+    let unlike = |c: [u8; 4]| (0..3).map(|i| (c[i] as i32 - bg[i] as i32).abs()).sum::<i32>() > 24;
+    let mut b: Option<(u32, u32, u32, u32)> = None;
+    for (x, y, _) in p.enumerate_pixels().filter(|(_, _, c)| unlike(c.0)) {
+        b = Some(b.map_or((x, y, x, y), |(x0, y0, x1, y1)| (x0.min(x), y0.min(y), x1.max(x), y1.max(y))));
+    }
+    let Some((x0, y0, x1, y1)) = b else { return p.clone() };
+    let (x0, y0) = (x0.saturating_sub(1), y0.saturating_sub(1));
+    let (x1, y1) = ((x1 + 1).min(p.width() - 1), (y1 + 1).min(p.height() - 1));
+    image::imageops::crop_imm(p, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
+}
+
 /// A font entry's part on the page: the search, or its answer.
 fn show(ui: &AppWindow, entry: &Entry) {
     let g = ui.global::<FontFinder>();
     let Some(font) = entry.font.as_ref() else { return };
     set_accent(&g);
-    let picture = (!font.picture.is_empty()).then(|| pictures_dir().join(&font.picture)).filter(|p| p.exists());
-    g.set_picture_gone(picture.is_none());
-    g.set_picture(picture.and_then(|p| Image::load_from_path(&p).ok()).unwrap_or_default());
+    set_picture(&g, &font.picture);
+    // the selection's colors: its paper on every state (mockups 27, 27b)
+    let (text, bg) =
+        ((font.text_color[0], font.text_color[1], font.text_color[2]), (font.background[0], font.background[1], font.background[2]));
+    g.set_text_color(slint::Color::from_rgb_u8(text.0, text.1, text.2));
+    g.set_bg_color(slint::Color::from_rgb_u8(bg.0, bg.1, bg.2));
+    g.set_text_hex(hex(text).into());
+    g.set_bg_hex(hex(bg).into());
+    g.set_contrast(format!("{:.1}", contrast(text, bg)).into());
     if RUNNING.with(|r| r.borrow().as_ref().map(|(i, _)| *i)) == Some(entry.time) {
         g.set_state(1);
         return;
@@ -385,8 +411,18 @@ fn show(ui: &AppWindow, entry: &Entry) {
     }
     let chosen = CHOSEN.with(Cell::get).min(font.guesses.len() - 1);
     let guess = &font.guesses[chosen];
-    let chips: Vec<SharedString> = font.guesses.iter().take(3).map(|g| format!("{} · {}%", label(g), g.sure).into()).collect();
-    g.set_guesses(ModelRc::new(VecModel::from(chips)));
+    // the guesses on the right (mockup 12): each name drawn in its own font
+    let rows: Vec<FontGuessRow> = font
+        .guesses
+        .iter()
+        .take(5)
+        .map(|g| FontGuessRow {
+            name: label(g).into(),
+            sure: g.sure as i32,
+            image: draw(&PathBuf::from(&g.file), &label(g), g.bold, 32.0).map(|d| ink_image(&d)).unwrap_or_default(),
+        })
+        .collect();
+    g.set_guess_rows(ModelRc::new(VecModel::from(rows)));
     g.set_chosen(chosen as i32);
     let file = PathBuf::from(&guess.file);
     g.set_name(label(guess).into());
@@ -395,15 +431,9 @@ fn show(ui: &AppWindow, entry: &Entry) {
     g.set_size(format!("{} px", entry.size).into());
     g.set_pt(format!("{}", (entry.size as f32 * 0.75).round()).into());
     g.set_weight(if guess.bold { "700" } else { "400" }.into());
-    g.set_style(style_name(guess.category, &guess.family).into());
-    let (text, bg) =
-        ((font.text_color[0], font.text_color[1], font.text_color[2]), (font.background[0], font.background[1], font.background[2]));
-    g.set_text_color(slint::Color::from_rgb_u8(text.0, text.1, text.2));
-    g.set_bg_color(slint::Color::from_rgb_u8(bg.0, bg.1, bg.2));
-    g.set_text_hex(hex(text).into());
-    g.set_bg_hex(hex(bg).into());
-    g.set_contrast(format!("{:.1} : 1", contrast(text, bg)).into());
-    g.set_guess_image(draw(&file, &sample(entry), guess.bold, 44.0).map(|d| paper_image(&d)).unwrap_or_default());
+    // italics are never matched (local.rs), so the guess is always upright (mockup 12)
+    g.set_style("Upright".into());
+    g.set_guess_image(draw(&file, &sample(entry), guess.bold, 44.0).map(|d| ink_image(&d)).unwrap_or_default());
     g.set_credit(
         if guess.local {
             format!("{} · on your computer", guess.family)
@@ -445,8 +475,7 @@ fn start(ui: &AppWindow, id: u64) {
     let Some((_, entry)) = crate::ocr::entry(id) else { return };
     let Some(font) = entry.font.clone() else { return };
     let g = ui.global::<FontFinder>();
-    let picture = pictures_dir().join(&font.picture);
-    let Ok(img) = image::open(&picture).map(|i| i.into_rgba8()) else {
+    let Some(img) = crate::ocr::pictures::load(&font.picture) else {
         crate::ocr::update_font(ui, id, |f| f.done = true);
         show_current(ui);
         return;
@@ -517,12 +546,12 @@ fn progress_shown(ui: &AppWindow, id: u64, p: &Progress, text: &str, elapsed: f3
     let left = if p.done > 0 && p.done < p.total { elapsed / p.done as f32 * (p.total - p.done) as f32 } else { 0.0 };
     g.set_left(if left >= 1.0 { format!("about {} s left", left.round()) } else { String::new() }.into());
     if let Some((family, bold, score, _)) = &p.best {
-        g.set_best(format!("{family}{} · {}%", if *bold { " Bold" } else { "" }, matcher::sure(*score)).into());
+        g.set_best(format!("{family}{}, {}%", if *bold { " Bold" } else { "" }, matcher::sure(*score)).into());
     }
     // the text in the font being compared (Reduce motion: the best so far, not every font flashing past)
     let shown = if reduce_motion { p.best.as_ref().map(|b| (b.3.clone(), b.1)) } else { p.comparing_file.clone().map(|f| (f, false)) };
     if let Some(img) = shown.and_then(|(f, b)| draw(&f, text, b, 44.0)).filter(|d| matcher::ink_box(d).is_some()) {
-        g.set_comparing_image(paper_image(&img));
+        g.set_comparing_image(ink_image(&img));
     }
 }
 

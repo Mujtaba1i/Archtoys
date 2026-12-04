@@ -259,7 +259,8 @@ impl State {
         } else {
             // copy and close at once
             crate::ocr::copy(&reading.text);
-            crate::ocr::add_reading(&ui, &reading, size_px);
+            let crop = self.text.borrow().crop.clone();
+            crate::ocr::add_reading(&ui, &reading, size_px, crop.as_ref().map(|(p, w, h)| (p.as_slice(), *w, *h)));
             drop(windows);
             self.finish(s, restore);
         }
@@ -272,7 +273,6 @@ impl Toy for TextCapture {
         if self.screenshot {
             // letting go copies it: no moving the box, no toolbar
             window.set_quick_copy(true);
-            window.set_drag_hint("Drag over what to copy · Esc cancels".into());
         }
     }
 
@@ -345,7 +345,8 @@ impl Toy for TextCapture {
             return;
         }
         if let Some(ui) = s.ui_weak.upgrade() {
-            crate::ocr::add_reading(&ui, &reading, size_px);
+            let crop = self.state.text.borrow().crop.clone();
+            crate::ocr::add_reading(&ui, &reading, size_px, crop.as_ref().map(|(p, w, h)| (p.as_slice(), *w, *h)));
         }
         match action {
             "copy" => crate::ocr::copy(&reading.text),

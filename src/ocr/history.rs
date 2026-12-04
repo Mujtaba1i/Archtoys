@@ -1,6 +1,9 @@
-//! Text Extractor's history: the text of the last 500 extractions (never the
-//! screenshots), saved in `~/.local/share/archtoys/text-history.json` until
-//! the user deletes an entry or clears it all.
+//! Text Extractor's history: the text of the last 500 extractions, saved
+//! until the user deletes an entry or clears it all. Since v1.0.0 it's
+//! encrypted (`text-history.atv`, with the keyring's key: vault.rs). The plain
+//! `text-history.json` of earlier versions is read once and sealed at the next
+//! save. Without a key it stays in memory, and a sealed history that can't be
+//! opened now (a locked keyring) is never written over.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -23,6 +26,9 @@ pub(crate) struct Entry {
     pub time: u64,
     /// a font entry (Find font, v0.7.5): what was found
     pub font: Option<FontFind>,
+    /// the selection's picture (pictures.rs, v1.0.0: every entry keeps one,
+    /// so Find the font can run on it later); "" once it's gone
+    pub picture: String,
 }
 
 /// A font entry's search and answer. The selection's picture is a file in
@@ -59,32 +65,65 @@ pub(crate) struct FontGuess {
     pub category: u8,
 }
 
-fn path() -> PathBuf {
+fn plain_path() -> PathBuf {
     super::lang::app_data_dir().join("text-history.json")
 }
 
+fn sealed_path() -> PathBuf {
+    super::lang::app_data_dir().join("text-history.atv")
+}
+
+/// The history may be saved: it was read, or there was none. False when a
+/// sealed history exists that this run can't open.
+static WRITABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub(crate) fn load() -> Vec<Entry> {
-    let mut entries: Vec<Entry> =
-        std::fs::read_to_string(path()).ok().and_then(|data| serde_json::from_str(&data).ok()).unwrap_or_default();
-    entries.truncate(MAX);
+    let (entries, writable) = load_from(&sealed_path(), &plain_path(), crate::vault::key());
+    WRITABLE.store(writable, std::sync::atomic::Ordering::Relaxed);
     entries
 }
 
-pub(crate) fn save(entries: &[Entry]) {
-    let path = path();
-    if let Some(parent) = path.parent() {
-        if let Err(err) = std::fs::create_dir_all(parent) {
-            eprintln!("text history: couldn't make {}: {err}", parent.display());
-            return;
-        }
-    }
-    match serde_json::to_string(entries) {
-        Ok(data) => {
-            if let Err(err) = crate::config::write_atomic(&path, data.as_bytes()) {
-                eprintln!("text history: couldn't save it: {err}");
+fn load_from(sealed: &std::path::Path, plain: &std::path::Path, key: Option<&[u8; 32]>) -> (Vec<Entry>, bool) {
+    let parse = |data: &[u8]| {
+        let mut entries: Vec<Entry> = serde_json::from_slice(data).unwrap_or_default();
+        entries.truncate(MAX);
+        entries
+    };
+    if sealed.exists() {
+        let opened = key.ok_or("no key".to_string()).and_then(|k| {
+            let data = std::fs::read(sealed).map_err(|e| e.to_string())?;
+            crate::vault::open(k, &data)
+        });
+        match opened {
+            Ok(data) => (parse(&data), true),
+            Err(err) => {
+                eprintln!("text history: the saved history doesn't open now ({err}), so it's left as it is");
+                (vec![], false)
             }
         }
-        Err(err) => eprintln!("text history: {err}"),
+    } else {
+        (std::fs::read(plain).map(|d| parse(&d)).unwrap_or_default(), true)
+    }
+}
+
+pub(crate) fn save(entries: &[Entry]) {
+    if !WRITABLE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    // no key: memory only
+    let Some(key) = crate::vault::key() else { return };
+    if let Err(err) = save_to(&sealed_path(), &plain_path(), key, entries) {
+        eprintln!("text history: couldn't save it: {err}");
+    }
+}
+
+fn save_to(sealed: &std::path::Path, plain: &std::path::Path, key: &[u8; 32], entries: &[Entry]) -> Result<(), String> {
+    let data = serde_json::to_vec(entries).map_err(|e| e.to_string())?;
+    crate::vault::write_with(key, sealed, &data)?;
+    // the plain file of an earlier version is gone once it's sealed
+    match std::fs::remove_file(plain) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("the old plain history stays: {e}")),
+        _ => Ok(()),
     }
 }
 
@@ -207,7 +246,7 @@ fn utc_parts(unix: u64) -> (i64, u32, u32, u32, u32) {
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// "Today 9:41", "Yesterday 18:20", "3 Nov", or "3 Nov 2025" in another year.
+/// "Today 9:41", "Yesterday", "3 Nov", or "3 Nov 2025" in another year (mockup 11).
 pub(crate) fn when_label(time: u64, now: u64) -> String {
     label_from(local_parts(time), local_parts(now), local_parts(now.saturating_sub(86_400)))
 }
@@ -217,7 +256,7 @@ fn label_from(t: (i64, u32, u32, u32, u32), today: (i64, u32, u32, u32, u32), ye
     if (y, m, d) == (today.0, today.1, today.2) {
         format!("Today {}", clock(hh, mm))
     } else if (y, m, d) == (yesterday.0, yesterday.1, yesterday.2) {
-        format!("Yesterday {}", clock(hh, mm))
+        "Yesterday".to_string()
     } else if y == today.0 {
         format!("{d} {}", MONTHS[(m - 1) as usize])
     } else {
@@ -238,6 +277,29 @@ mod tests {
         // en_US says "%r", en_GB "%T", de_DE "%T", the C locale "%H:%M:%S"
         assert!(twelve_hour_format("%r") && twelve_hour_format("%I:%M:%S %p"));
         assert!(!twelve_hour_format("%T") && !twelve_hour_format("%H:%M:%S"));
+    }
+
+    #[test]
+    fn the_history_is_sealed_and_the_plain_one_goes() {
+        let dir = std::env::temp_dir().join(format!("archtoys-vault-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (sealed, plain) = (dir.join("text-history.atv"), dir.join("text-history.json"));
+        let key = [3u8; 32];
+        // an earlier version's plain history is read
+        std::fs::write(&plain, r#"[{"text": "from v0.9", "words": 2}]"#).unwrap();
+        let (entries, writable) = load_from(&sealed, &plain, Some(&key));
+        assert_eq!(entries[0].text, "from v0.9");
+        assert!(writable);
+        // saved sealed: the text isn't in the file, and the plain one is gone
+        save_to(&sealed, &plain, &key, &entries).unwrap();
+        assert!(!plain.exists());
+        let bytes = std::fs::read(&sealed).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == b"v0.9"));
+        assert_eq!(load_from(&sealed, &plain, Some(&key)).0, entries);
+        // no key (a locked keyring): nothing shown, and it's never written over
+        assert_eq!(load_from(&sealed, &plain, None), (vec![], false));
+        assert_eq!(load_from(&sealed, &plain, Some(&[4u8; 32])), (vec![], false));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -271,7 +333,7 @@ mod tests {
         let today = (2026, 11, 5, 12, 0);
         let yesterday = (2026, 11, 4, 12, 0);
         assert_eq!(label_from((2026, 11, 5, 9, 41), today, yesterday), "Today 9:41");
-        assert_eq!(label_from((2026, 11, 4, 18, 5), today, yesterday), "Yesterday 18:05");
+        assert_eq!(label_from((2026, 11, 4, 18, 5), today, yesterday), "Yesterday");
         assert_eq!(label_from((2026, 11, 3, 8, 0), today, yesterday), "3 Nov");
         assert_eq!(label_from((2025, 12, 31, 8, 0), today, yesterday), "31 Dec 2025");
     }

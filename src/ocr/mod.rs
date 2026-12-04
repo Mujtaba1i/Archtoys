@@ -17,6 +17,7 @@ pub(crate) mod install;
 pub(crate) mod lang;
 pub(crate) use lang::app_data_dir;
 pub(crate) mod page;
+pub(crate) mod pictures;
 
 use crate::{AppWindow, TextEntry};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -611,7 +612,11 @@ fn mean_conf(words: &[engine::Word]) -> f32 {
 pub(crate) fn ensure_history(ui: &AppWindow) {
     let loaded = HISTORY.with(|h| h.borrow().is_some());
     if !loaded {
-        HISTORY.with(|h| *h.borrow_mut() = Some(history::load()));
+        let mut list = history::load();
+        if prune_pictures(&mut list) {
+            history::save(&list);
+        }
+        HISTORY.with(|h| *h.borrow_mut() = Some(list));
         sync_history(ui);
     }
 }
@@ -626,6 +631,10 @@ fn to_row(entry: &history::Entry, now: u64) -> TextEntry {
         words: entry.words as i32,
         when: history::when_label(entry.time, now).into(),
         font: entry.font.is_some(),
+        // its picture is kept, and its text is one the font finder reads
+        find_font: entry.font.is_none()
+            && !entry.picture.is_empty()
+            && crate::fontfind::page::offer_for(&entry.text, &entry.language, entry.sure).is_ok(),
         font_name: entry
             .font
             .as_ref()
@@ -657,20 +666,32 @@ fn sync_history(_ui: &AppWindow) {
 
 /// A capture was read: it goes to the top of the history. `size_px` is the
 /// text's height in screen pixels.
-pub(crate) fn add_reading(ui: &AppWindow, reading: &Reading, size_px: u32) {
-    add_entry(ui, reading, size_px, None);
+pub(crate) fn add_reading(ui: &AppWindow, reading: &Reading, size_px: u32, crop: Option<(&[u8], u32, u32)>) {
+    add_entry(ui, reading, size_px, None, crop);
 }
 
 /// A capture with Find font: a font entry (with the selection's picture).
 /// Returns its id (its time), which stays the same when others are deleted.
-pub(crate) fn add_entry(ui: &AppWindow, reading: &Reading, size_px: u32, font: Option<history::FontFind>) -> u64 {
+pub(crate) fn add_entry(
+    ui: &AppWindow,
+    reading: &Reading,
+    size_px: u32,
+    mut font: Option<history::FontFind>,
+    crop: Option<(&[u8], u32, u32)>,
+) -> u64 {
     ensure_history(ui);
     let time = HISTORY.with(|h| {
         // two captures in the same second still get their own id
         let newest = h.borrow().as_ref().and_then(|l| l.first().map(|e| e.time)).unwrap_or(0);
         history::now().max(newest + 1)
     });
+    // the selection's picture, kept (encrypted) for Find the font later
+    let picture = crop.and_then(|(rgba, w, h)| pictures::save(rgba, w, h, time)).unwrap_or_default();
+    if let Some(f) = font.as_mut() {
+        f.picture = picture.clone();
+    }
     let entry = history::Entry {
+        picture,
         text: reading.text.clone(),
         language: reading.language.clone(),
         sure: reading.sure,
@@ -683,11 +704,43 @@ pub(crate) fn add_entry(ui: &AppWindow, reading: &Reading, size_px: u32, font: O
         let mut h = h.borrow_mut();
         let list = h.get_or_insert_with(Vec::new);
         history::push(list, entry);
+        prune_pictures(list);
         history::save(list);
     });
     sync_history(ui);
     ui.set_text_detail(-1);
     time
+}
+
+/// An entry's picture: its own, or (a font entry from before v1.0.0) its font's.
+fn picture_of(e: &history::Entry) -> &str {
+    if !e.picture.is_empty() {
+        &e.picture
+    } else {
+        e.font.as_ref().map_or("", |f| f.picture.as_str())
+    }
+}
+
+/// The pictures' limits (pictures.rs): over 30 days old, or past 100 MB
+/// (oldest first), a picture goes and its entry stays as text. Files no entry
+/// uses go too. True if any entry changed.
+fn prune_pictures(list: &mut [history::Entry]) -> bool {
+    let used: Vec<(String, u64, u64)> = list
+        .iter()
+        .filter(|e| !picture_of(e).is_empty())
+        .map(|e| (picture_of(e).to_string(), e.time, pictures::size(picture_of(e))))
+        .collect();
+    let drop = pictures::to_drop(&used, history::now());
+    for e in list.iter_mut().filter(|e| drop.iter().any(|d| d == picture_of(e))) {
+        pictures::remove(picture_of(e));
+        e.picture.clear();
+        if let Some(f) = e.font.as_mut() {
+            f.picture.clear();
+        }
+    }
+    let keep: Vec<String> = list.iter().map(|e| picture_of(e).to_string()).filter(|p| !p.is_empty()).collect();
+    pictures::drop_unused(&keep);
+    !drop.is_empty()
 }
 
 /// The entry with this id, and where it is in the list.
@@ -698,6 +751,48 @@ pub(crate) fn entry(id: u64) -> Option<(usize, history::Entry)> {
 /// The entry shown at `index` in the list (its id), if any.
 pub(crate) fn id_at(index: i32) -> Option<u64> {
     HISTORY.with(|h| h.borrow().as_ref()?.get(usize::try_from(index).ok()?).map(|e| e.time))
+}
+
+/// "Find the font" on an entry without one (v1.0.0): its kept picture is read
+/// again for the words' boxes, the entry becomes a font entry, and it opens
+/// (opening it starts the search).
+pub(crate) fn find_font(ui: &AppWindow, index: i32) {
+    let Some((_, entry)) = id_at(index).and_then(entry) else { return };
+    if entry.font.is_some() {
+        return;
+    }
+    let Some(img) = pictures::load(&entry.picture) else { return };
+    let keep_lines = ui.get_setting_text_keep_lines();
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let (w, h) = img.dimensions();
+        let reading = recognize(img.as_raw(), w, h, keep_lines, &|_| {});
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let reading = match reading {
+                Ok(r) => r,
+                Err(err) => {
+                    eprintln!("find the font: the picture couldn't be read again ({err})");
+                    return;
+                }
+            };
+            let mut font = crate::fontfind::page::font_part(&reading, img.as_raw());
+            font.picture = entry.picture.clone();
+            let index = HISTORY.with(|h| {
+                let mut h = h.borrow_mut();
+                let list = h.as_mut()?;
+                let i = list.iter().position(|e| e.time == entry.time)?;
+                list[i].font = Some(font);
+                history::save(list);
+                Some(i)
+            });
+            sync_history(&ui);
+            if let Some(i) = index {
+                ui.invoke_go(2);
+                ui.set_text_detail(-1);
+                ui.set_text_detail(i as i32);
+            }
+        });
+    });
 }
 
 /// Changes a font entry, saves the history and shows it.
@@ -715,22 +810,22 @@ pub(crate) fn update_font(ui: &AppWindow, id: u64, change: impl FnOnce(&mut hist
 }
 
 /// Every font entry's picture file (Settings: Saved pictures).
-pub(crate) fn font_pictures() -> Vec<String> {
-    HISTORY.with(|h| {
-        h.borrow()
-            .as_ref()
-            .map(|l| l.iter().filter_map(|e| e.font.as_ref()).map(|f| f.picture.clone()).filter(|p| !p.is_empty()).collect())
-            .unwrap_or_default()
-    })
+/// How many entries keep a picture (Settings: Saved pictures).
+pub(crate) fn picture_count() -> usize {
+    HISTORY.with(|h| h.borrow().as_ref().map(|l| l.iter().filter(|e| !picture_of(e).is_empty()).count()).unwrap_or(0))
 }
 
-/// Settings: Saved pictures deleted. The entries keep their fonts and guesses.
-pub(crate) fn forget_font_pictures(ui: &AppWindow) {
+/// Settings: Saved pictures deleted. The entries keep their text, fonts and guesses.
+pub(crate) fn forget_pictures(ui: &AppWindow) {
+    pictures::clear();
     HISTORY.with(|h| {
         let mut h = h.borrow_mut();
         if let Some(list) = h.as_mut() {
-            for font in list.iter_mut().filter_map(|e| e.font.as_mut()) {
-                font.picture.clear();
+            for e in list.iter_mut() {
+                e.picture.clear();
+                if let Some(f) = e.font.as_mut() {
+                    f.picture.clear();
+                }
             }
             history::save(list);
         }
@@ -751,10 +846,8 @@ pub(crate) fn delete(ui: &AppWindow, index: i32) {
             if index >= 0 && (index as usize) < list.len() {
                 let gone = list.remove(index as usize);
                 history::save(list);
-                // a font entry's picture goes with it
-                if let Some(picture) = gone.font.map(|f| f.picture).filter(|p| !p.is_empty()) {
-                    let _ = std::fs::remove_file(crate::fontfind::page::pictures_dir().join(picture));
-                }
+                // its picture goes with it
+                pictures::remove(picture_of(&gone));
             }
         }
     });
@@ -764,7 +857,7 @@ pub(crate) fn delete(ui: &AppWindow, index: i32) {
 pub(crate) fn clear(ui: &AppWindow) {
     HISTORY.with(|h| *h.borrow_mut() = Some(Vec::new()));
     history::save(&[]);
-    let _ = std::fs::remove_dir_all(crate::fontfind::page::pictures_dir());
+    pictures::clear();
     sync_history(ui);
     ui.set_text_detail(-1);
 }

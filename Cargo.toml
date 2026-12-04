@@ -37,6 +37,8 @@ zbus = "5.13.2"
 whatlang = "0.18"
 # local time for Awake (localtime_r, mktime); already built in for other crates
 libc = "0.2"
+# Text Extractor's history and pictures, encrypted on disk (v1.0.0)
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 
 [profile.release]
 # No symbol tables in the binary: 28% smaller (27.6 MB -> 19.8 MB) at no build

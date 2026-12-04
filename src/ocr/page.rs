@@ -33,6 +33,12 @@ pub(crate) fn wire(ui: &AppWindow) {
         }
     });
     let t_ui = ui_handle.clone();
+    ui.on_text_find_font(move |index| {
+        if let Some(ui) = t_ui.upgrade() {
+            ocr::find_font(&ui, index);
+        }
+    });
+    let t_ui = ui_handle.clone();
     ui.on_text_clear(move || {
         if let Some(ui) = t_ui.upgrade() {
             ocr::clear(&ui);
