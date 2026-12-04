@@ -100,6 +100,10 @@
           <li>CI: the checks click the Screenshot switch where Home has it now, and the saved window size is above v1.0.0's smallest</li>
           <li>Frozen screen: waits for GNOME on X11 to make the window full screen, instead of giving up while it's still under the top bar</li>
           <li>CI: the app runs without an input method, so a dead ibus can't swallow the close button's message</li>
+          <li>Release: the Flatpak sources job pushes to main with the deploy key, like the release commit does</li>
+          <li>Release: a failing Flatpak sources job opens an issue, and a test keeps every release job in the report</li>
+          <li>Color Picker: a quick Esc tap cancels a pick on X11 (it was missed, and the magnifier stayed on the screen)</li>
+          <li>CI: each click waits until the window is shown and stays put, and the input method setting is gone again</li>
         </ul>
       </description>
     </release>
