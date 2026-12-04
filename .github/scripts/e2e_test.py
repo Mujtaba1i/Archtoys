@@ -948,7 +948,7 @@ def main():
 AT = {
     "menu": (32, 34),  # the logo: opens or closes the sidebar
     "home_picker_card": (380, 155),  # the Color Picker row
-    "home_micro_switch": (921, 464),  # Screenshot to clipboard's switch
+    "home_micro_switch": (921, 528),  # Screenshot to clipboard's switch
     "side_awake": (72, 254),  # Awake in the open sidebar (Home)
     "pick": (890, 52),
     "history": [(446, 616), (490, 616), (534, 616), (578, 616)],
