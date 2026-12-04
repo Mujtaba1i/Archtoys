@@ -1,10 +1,11 @@
 //! The color editor (v0.6.0): the panel the pen on the middle shade opens.
-//! It edits a color, and with Compare on a second color shown on the right
-//! half of the card, and changes nothing until Use.
+//! It edits a color, and with Compare on a second color shown on the top
+//! half of the card ("Editing" says which of the two the panel changes), and
+//! changes nothing until Use.
 
 use crate::color::{contrast_ratio, format_bare, from_hsv, parse_color, to_hsv, wants_dark_text, ColorField, Rgb};
 use crate::config::{persist_config, HistoryStore};
-use crate::ui_state::{committed_rgb, copy_text_async, formats, push_history, show_input_error, sync_history_model, update_ui_colors};
+use crate::ui_state::{committed_rgb, formats, push_history, show_input_error, sync_history_model, update_ui_colors};
 use crate::{AppWindow, FieldRow};
 use serde::{Deserialize, Serialize};
 use slint::{Color, Model, ModelRc, VecModel};
@@ -84,7 +85,12 @@ fn name(ui: &AppWindow, rgb: Rgb) -> slint::SharedString {
     }
 }
 
-/// The color the panel works on: the second color with Compare on, else the edit.
+/// Whether the panel changes the second color: Compare on, and "Editing" set to it.
+fn editing_compare(ui: &AppWindow) -> bool {
+    ui.get_setting_editor_compare() && ui.get_editor_editing_compare()
+}
+
+/// The color the panel works on: the second color when editing it, else the edit.
 fn target(ed: &Editor, compare_on: bool) -> Hsv {
     let edit = ed.edit.unwrap_or_else(|| Hsv::of(committed_rgb()));
     if compare_on {
@@ -135,7 +141,7 @@ pub fn cancel(ui: &AppWindow, history: &HistoryStore) {
 pub fn use_color(ui: &AppWindow, history: &HistoryStore) {
     let rgb = EDITOR.with(|e| {
         let mut ed = e.borrow_mut();
-        let rgb = target(&ed, ui.get_setting_editor_compare()).rgb();
+        let rgb = target(&ed, editing_compare(ui)).rgb();
         ed.edit = None;
         rgb
     });
@@ -157,7 +163,7 @@ pub fn set_hue(ui: &AppWindow, h: f32) {
 }
 
 fn update(ui: &AppWindow, change: impl FnOnce(Hsv) -> Hsv) {
-    let compare_on = ui.get_setting_editor_compare();
+    let compare_on = editing_compare(ui);
     EDITOR.with(|e| {
         let mut ed = e.borrow_mut();
         let hsv = change(target(&ed, compare_on));
@@ -187,28 +193,30 @@ pub fn field_accepted(ui: &AppWindow, key: &str, text: &str) {
 }
 
 fn set_from(ui: &AppWindow, rgb: Rgb, typing_in: Option<ColorField>) {
-    let compare_on = ui.get_setting_editor_compare();
+    let compare_on = editing_compare(ui);
     EDITOR.with(|e| set_target(&mut e.borrow_mut(), compare_on, Hsv::of(rgb)));
     refresh(ui, typing_in);
 }
 
-/// The copy icon of a field: the full form, like the boxes.
-pub fn copy(ui: &AppWindow, key: &str) {
-    let Some(field) = ColorField::from_ui_label(key) else { return };
-    let rgb = EDITOR.with(|e| target(&e.borrow(), ui.get_setting_editor_compare()).rgb());
-    copy_text_async(crate::color::copy_text(field, rgb));
+/// "Editing": which of the two colors the panel changes (Compare on).
+pub fn set_editing(ui: &AppWindow, compare: bool) {
+    ui.set_editor_editing_compare(compare);
+    refresh(ui, None);
 }
 
-/// The Compare button. The first time, the second color starts as the edit.
+/// The Compare button. The first time, the second color starts as #1B1C1F
+/// (the dark gray the page's Compare card uses); the panel starts on the
+/// selected color.
 pub fn toggle_compare(ui: &AppWindow, history: &HistoryStore) {
     let on = !ui.get_setting_editor_compare();
     EDITOR.with(|e| {
         let mut ed = e.borrow_mut();
         if on && ed.compare.is_none() {
-            ed.compare = Some(target(&ed, false));
+            ed.compare = Some(Hsv::of((0x1b, 0x1c, 0x1f)));
         }
     });
     ui.set_setting_editor_compare(on);
+    ui.set_editor_editing_compare(false);
     refresh(ui, None);
     persist_config(ui, history);
 }
@@ -302,7 +310,7 @@ fn show_compare(ui: &AppWindow, c: Color, i: Color, n: slint::SharedString, valu
 /// Pushes the editor's state into the window. `typing_in` is the field the
 /// user is typing in: its text is left alone.
 pub fn refresh(ui: &AppWindow, typing_in: Option<ColorField>) {
-    let compare_on = ui.get_setting_editor_compare();
+    let compare_on = editing_compare(ui);
     let first = formats().auto_copy_field();
     let (edit, compare, work, revision) = EDITOR.with(|e| {
         let mut ed = e.borrow_mut();
@@ -317,7 +325,7 @@ pub fn refresh(ui: &AppWindow, typing_in: Option<ColorField>) {
     ui.set_editor_name(name(ui, edit_rgb));
     ui.set_editor_value(format_bare(first, edit_rgb).into());
     show_compare(ui, color(compare_rgb), ink(compare_rgb), name(ui, compare_rgb), format_bare(first, compare_rgb).into());
-    ui.set_editor_ratio(format!("{:.2} : 1", contrast_ratio(committed_rgb(), compare_rgb)).into());
+    ui.set_editor_ratio(format!("{:.2} : 1", contrast_ratio(edit_rgb, compare_rgb)).into());
 
     ui.set_editor_h(work.h);
     ui.set_editor_s(work.s);
@@ -325,7 +333,7 @@ pub fn refresh(ui: &AppWindow, typing_in: Option<ColorField>) {
     ui.set_editor_hue_color(color(from_hsv(work.h, 1.0, 1.0)));
     ui.set_editor_use_color(color(work_rgb));
     ui.set_editor_use_ink(ink(work_rgb));
-    ui.set_editor_use_label(format!("Use {}", format_bare(first, work_rgb)).into());
+    ui.set_editor_use_value(format_bare(first, work_rgb).into());
 
     // the first two formats, or one when only one is on
     let rows: Vec<FieldRow> = formats()

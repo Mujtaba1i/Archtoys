@@ -43,8 +43,9 @@ thread_local! {
 /// Cards added to the search grid at a time (about 10 are on screen).
 const SEARCH_PAGE: usize = 30;
 
-/// The shades, lightest to darkest; the middle one is the color itself.
-const SHADE_FACTORS: [f32; 5] = [1.5, 1.2, 1.0, 0.7, 0.5];
+/// The shades' steps, darkest to lightest (v1.0.0, as in the mockups); the
+/// middle one is the color itself. A click applies its step (shade_rgb).
+const SHADE_FACTORS: [f32; 5] = [-0.55, -0.25, 0.0, 0.35, 0.65];
 
 /// The last color that was fully applied (see `COMMITTED`).
 pub fn committed_rgb() -> Rgb {
@@ -140,13 +141,7 @@ fn rebuild_rows(ui: &AppWindow) {
         }
     });
     update_shades(ui, rgb);
-    let options: Vec<FormatOption> =
-        list.items().iter().map(|(f, on)| FormatOption { key: f.label().into(), label: f.label().into(), enabled: *on }).collect();
-    OPTIONS.with(|o| {
-        if let Some(model) = o.borrow().as_ref() {
-            model.set_vec(options);
-        }
-    });
+    update_options(rgb);
     crate::editor::refresh(ui, None); // the panel shows the first two formats
 }
 
@@ -158,6 +153,7 @@ fn refresh_values(ui: &AppWindow, rgb: Rgb, skip: Option<ColorField>) {
         ui.set_card(make_row(first, rgb, revision));
     }
     update_shades(ui, rgb);
+    update_options(rgb);
     ROWS.with(|r| {
         let rows = r.borrow();
         let Some(model) = rows.as_ref() else { return };
@@ -172,13 +168,27 @@ fn refresh_values(ui: &AppWindow, rgb: Rgb, skip: Option<ColorField>) {
     });
 }
 
+/// The "Customize formats" list: every format, on or off, with the color in it.
+fn update_options(rgb: Rgb) {
+    let options: Vec<FormatOption> = formats()
+        .items()
+        .iter()
+        .map(|(f, on)| FormatOption { key: f.label().into(), label: f.label().into(), enabled: *on, value: format_bare(*f, rgb).into() })
+        .collect();
+    OPTIONS.with(|o| {
+        if let Some(model) = o.borrow().as_ref() {
+            model.set_vec(options);
+        }
+    });
+}
+
 /// The shades strip: each shade with its own name (when names are on), and its
 /// value in the first format, in text that reads on it.
 fn update_shades(ui: &AppWindow, rgb: Rgb) {
     let first = formats().auto_copy_field();
     let names = ui.get_setting_show_name();
-    let (l2, l1, d1, d2) = calculate_shades(rgb);
-    let cells: Vec<ShadeCell> = [l2, l1, rgb, d1, d2]
+    let (d2, d1, l1, l2) = calculate_shades(rgb);
+    let cells: Vec<ShadeCell> = [d2, d1, rgb, l1, l2]
         .into_iter()
         .zip(SHADE_FACTORS)
         .enumerate()
@@ -309,13 +319,8 @@ pub fn window_size(ui: &AppWindow) -> Option<(u32, u32)> {
 
 /// The size saved last time, kept within the window's limits.
 pub fn set_window_size(size: Option<[u32; 2]>) {
-    let fit = |[w, h]: [u32; 2]| {
-        (
-            // (with the pinned sidebar the window is wider by its width)
-            w.clamp(crate::WINDOW_MIN_WIDTH as u32, (crate::WINDOW_MAX_WIDTH + crate::window::SIDEBAR_WIDTH) as u32),
-            h.clamp(crate::WINDOW_MIN_HEIGHT as u32, crate::WINDOW_MAX_HEIGHT as u32),
-        )
-    };
+    // a size from before v1.0.0 (smaller limits) grows to the new smallest one
+    let fit = |[w, h]: [u32; 2]| (w.max(crate::WINDOW_MIN_WIDTH as u32), h.max(crate::WINDOW_MIN_HEIGHT as u32));
     WINDOW_SIZE.with(|s| s.set(size.map(fit)));
 }
 
@@ -333,6 +338,7 @@ pub fn show_window(ui: &AppWindow) {
         window.set_position(position); // X11 only; Wayland ignores it
     }
     restore_size(ui);
+    crate::zones::refresh_when_shown(ui);
 }
 
 /// Gives the window its saved size (from before it was hidden, or from the
@@ -426,20 +432,36 @@ pub fn show_search(ui: &AppWindow, query: &str) {
     ui.set_search_generation(ui.get_search_generation().wrapping_add(1)); // scrolls back to the top
 }
 
-/// "5,351 colors · 0.84 ms" (µs below a tenth of a millisecond).
+/// "5,351 colors in 0.84 ms" (µs below a tenth of a millisecond, whole ms from 1 ms).
 fn search_summary(count: usize, took: Duration) -> String {
-    let digits = count.to_string();
-    let mut grouped = String::new();
-    for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(ch);
-    }
     let noun = if count == 1 { "color" } else { "colors" };
     let micros = took.as_micros();
-    let time = if micros < 100 { format!("{micros} µs") } else { format!("{:.2} ms", took.as_secs_f64() * 1000.0) };
-    format!("{grouped} {noun} · {time}")
+    let time = if micros < 100 {
+        format!("{micros} µs")
+    } else if micros < 1000 {
+        format!("{:.2} ms", took.as_secs_f64() * 1000.0)
+    } else {
+        format!("{} ms", (micros + 500) / 1000)
+    };
+    format!("{} {noun} in {time}", grouped(count))
+}
+
+/// 31917 -> "31,917"
+fn grouped(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// What the search field says it knows, the real count: "31,917 names".
+pub fn search_names() -> String {
+    format!("{} names", grouped(crate::name_index::name_count()))
 }
 
 /// Adds the next page of results to the grid (it scrolled near the end).
@@ -597,8 +619,9 @@ mod tests {
 
     #[test]
     fn search_summary_reads_well() {
-        assert_eq!(search_summary(5351, Duration::from_micros(840)), "5,351 colors · 0.84 ms");
-        assert_eq!(search_summary(1, Duration::from_micros(42)), "1 color · 42 µs");
-        assert_eq!(search_summary(1_234_567, Duration::from_millis(2)), "1,234,567 colors · 2.00 ms");
+        assert_eq!(search_summary(5351, Duration::from_micros(840)), "5,351 colors in 0.84 ms");
+        assert_eq!(search_summary(1, Duration::from_micros(42)), "1 color in 42 µs");
+        assert_eq!(search_summary(48, Duration::from_micros(2400)), "48 colors in 2 ms");
+        assert_eq!(search_summary(1_234_567, Duration::from_millis(2)), "1,234,567 colors in 2 ms");
     }
 }

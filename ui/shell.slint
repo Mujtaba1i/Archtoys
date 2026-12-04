@@ -1,228 +1,452 @@
-// The app's frame (v0.7.0): the bar with the menu, the sidebar and the Home page.
+// The app's frame: the sidebar, the page header and the Home page.
+import { ZonesHint } from "zones.slint";
 import { ScrollView } from "std-widgets.slint";
-import { Skin, Switch, Keycaps } from "common.slint";
+import { Skin, Switch, Keycaps, SectionLabel, ActionButton } from "common.slint";
 import { Awake, AwakeCup } from "awake.slint";
 import { Resizer } from "resize.slint";
+import { Updater } from "update.slint";
 
-// A button in the bar (the menu).
+// A window button (GNOME on Wayland, where Archtoys draws its own frame).
 component BarButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
-    in property <bool> active;
-    out property <bool> hovered: touch.has-hover;
     callback clicked;
-    // as wide as the sidebar's items and with their 20 px icons (v0.7.3)
-    width: 44px;
-    height: 34px;
-    border-radius: 9px;
-    background: root.active ? Skin.surface
-        : touch.pressed ? Skin.border
+    width: 38px;
+    height: 32px;
+    border-radius: 8px;
+    background: touch.pressed ? Skin.border-strong
         : touch.has-hover ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
-    border-width: root.active ? 1px : 0px;
-    border-color: Skin.border;
     animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     Image {
         source: root.icon;
-        width: 20px;
-        height: 20px;
-        colorize: root.active ? Skin.accent : Skin.icon-tint;
+        width: 18px;
+        height: 18px;
+        colorize: Skin.icon-tint;
     }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// The bar at the top: the menu (click: keep the sidebar open; rest on it:
-// open it over the toy), the logo and the page's name. Drag it to move the
-// window (for desktops without a title bar on it, issue #11).
-export component TitleBar inherits Rectangle {
-    in property <string> title;
-    in property <bool> menu-active;
-    // where the page's content starts (the pinned sidebar's width + its padding)
-    in property <length> title-x;
-    out property <bool> menu-hovered: menu.hovered;
-    callback menu-clicked();
+// A press that moves a few pixels drags the window (a click stays a click),
+// for desktops without a title bar on it (issue #11).
+component DragArea inherits TouchArea {
     callback start-move();
-    height: 40px;
-
-    // a press that moves a few pixels is a drag (a click stays a click)
-    TouchArea {
-        property <length> press-x;
-        property <length> press-y;
-        property <bool> moving;
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                self.press-x = self.mouse-x;
-                self.press-y = self.mouse-y;
-                self.moving = false;
-            }
-        }
-        moved => {
-            if !self.moving && (Math.abs(self.mouse-x - self.press-x) > 3px || Math.abs(self.mouse-y - self.press-y) > 3px) {
-                self.moving = true;
-                root.start-move();
-            }
+    property <length> press-x;
+    property <length> press-y;
+    property <bool> moving;
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            self.press-x = self.mouse-x;
+            self.press-y = self.mouse-y;
+            self.moving = false;
         }
     }
-
-    // the menu sits on the sidebar's icon column (centered 30 px in)
-    menu := BarButton {
-        x: 8px;
-        y: (root.height - self.height) / 2;
-        icon: @image-url("menu.svg");
-        label: "Menu";
-        active: root.menu-active;
-        clicked => { root.menu-clicked(); }
-    }
-    // the logo and the page's name start where the page does (after the
-    // pinned sidebar), or right after the menu when no sidebar is pinned
-    HorizontalLayout {
-        x: max(menu.x + menu.width + 8px, root.title-x);
-        width: root.width - self.x - 6px;
-        spacing: 7px;
-        animate x { duration: 160ms; easing: ease-out; }
-        VerticalLayout {
-            alignment: center;
-            Image {
-                source: @image-url("../packaging/archtoys-64.png");
-                width: 18px;
-                height: 18px;
-            }
-        }
-        Text {
-            text: root.title;
-            color: Skin.text-main;
-            font-size: 14px;
-            font-weight: 600;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
+    moved => {
+        if !self.moving && (Math.abs(self.mouse-x - self.press-x) > 3px || Math.abs(self.mouse-y - self.press-y) > 3px) {
+            self.moving = true;
+            root.start-move();
         }
     }
 }
 
-// One row in the sidebar.
+// The page's name, big, over the page (v1.0.0: no bar above the pages), and
+// at its right the toy's hotkey and main button (Pick a color, Extract text,
+// Measure). Drag it to move the window. With Archtoys' own frame (GNOME on
+// Wayland) the window buttons sit at its top right, and a double-click maximizes.
+export component PageHeader inherits Rectangle {
+    in property <string> title;
+    // where the page's content starts
+    in property <length> pad;
+    in property <bool> window-buttons;
+    // the main button ("": none), its icon and what a screen reader says
+    in property <string> action;
+    in property <image> action-icon;
+    in property <string> action-label: root.action;
+    // the toy's hotkey, as keys ("": none)
+    in property <string> hotkey;
+    // FancyZones: "Hold [Shift] while you drag…" under the title, the button beside both
+    in property <bool> zones-hint;
+    // the room the window buttons take at the right
+    out property <length> buttons-w: root.window-buttons ? buttons.preferred-width + 8px : 0px;
+    // and the room the hotkey and the main button take
+    out property <length> actions-w: root.action == "" ? 0px : actions.preferred-width + 16px;
+    // the title and the buttons fade out while the color search takes their place
+    in property <float> content-opacity: 1;
+    // where the page starts: dragging the window stops there, so the header
+    // never covers the page (an opened Text Extractor entry starts at 32)
+    in property <length> page-top: 96px;
+    callback act();
+    callback start-move();
+    callback minimize();
+    callback maximize();
+    callback close();
+    // padding 32 above the 40 high row, 24 between it and the page (the mockups' main)
+    height: 96px;
+
+    DragArea {
+        y: 0;
+        height: min(root.height, root.page-top);
+        start-move => { root.start-move(); }
+        double-clicked => {
+            if root.window-buttons {
+                root.maximize();
+            }
+        }
+    }
+    Text {
+        x: root.pad;
+        y: 32px;
+        height: root.action != "" && !root.zones-hint ? 40px : 34px;
+        width: max(0px, root.width - 2 * root.pad - root.buttons-w - root.actions-w);
+        text: root.title;
+        color: Skin.text-main;
+        font-size: 26px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.content-opacity;
+    }
+    if root.zones-hint : ZonesHint {
+        x: root.pad;
+        y: 70px;
+        height: 20px;
+    }
+    actions := HorizontalLayout {
+        visible: root.action != "" && root.content-opacity > 0.01;
+        opacity: root.content-opacity;
+        width: self.preferred-width;
+        x: root.width - self.preferred-width - root.pad - root.buttons-w;
+        // beside the title and the line under it (mockup 04), else beside the title
+        y: root.zones-hint ? 42px : 32px;
+        height: 40px;
+        spacing: 16px;
+        if root.hotkey != "" : VerticalLayout {
+            alignment: center;
+            Keycaps { hotkey: root.hotkey; }
+        }
+        ActionButton {
+            primary: true;
+            icon: root.action-icon;
+            text: root.action;
+            label: root.action-label;
+            clicked => { root.act(); }
+        }
+    }
+    buttons := HorizontalLayout {
+        visible: root.window-buttons;
+        width: self.preferred-width;
+        x: root.width - self.preferred-width - 8px;
+        y: 8px;
+        height: 32px;
+        spacing: 2px;
+        BarButton { icon: @image-url("minimize.svg"); label: "Minimize"; clicked => { root.minimize(); } }
+        BarButton { icon: @image-url("maximize.svg"); label: "Maximize"; clicked => { root.maximize(); } }
+        BarButton { icon: @image-url("close.svg"); label: "Close"; clicked => { root.close(); } }
+    }
+}
+
+// The window's edges and corners, for resizing it where the desktop draws no
+// frame (GNOME on Wayland, v1.0.0): a press hands the drag to the desktop.
+// 0 top, 1 bottom, 2 left, 3 right, 4 top left, 5 top right, 6 bottom left, 7 bottom right.
+export component ResizeEdges inherits Rectangle {
+    callback resize(int);
+    property <length> edge: 5px;
+    property <length> corner: 12px;
+    TouchArea { x: root.corner; y: 0; width: root.width - 2 * root.corner; height: root.edge; mouse-cursor: ns-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(0); } } }
+    TouchArea { x: root.corner; y: root.height - root.edge; width: root.width - 2 * root.corner; height: root.edge; mouse-cursor: ns-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(1); } } }
+    TouchArea { x: 0; y: root.corner; width: root.edge; height: root.height - 2 * root.corner; mouse-cursor: ew-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(2); } } }
+    TouchArea { x: root.width - root.edge; y: root.corner; width: root.edge; height: root.height - 2 * root.corner; mouse-cursor: ew-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(3); } } }
+    TouchArea { x: 0; y: 0; width: root.corner; height: root.corner; mouse-cursor: nwse-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(4); } } }
+    TouchArea { x: root.width - root.corner; y: 0; width: root.corner; height: root.corner; mouse-cursor: nesw-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(5); } } }
+    TouchArea { x: 0; y: root.height - root.corner; width: root.corner; height: root.corner; mouse-cursor: nesw-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(6); } } }
+    TouchArea { x: root.width - root.corner; y: root.height - root.corner; width: root.corner; height: root.corner; mouse-cursor: nwse-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.resize(7); } } }
+}
+
+// One row in the sidebar (the mockups' nav): 36 high, radius 8, the icon 18.
+// In the rail it is a 40 wide tile; as the sidebar opens it widens and its
+// name shows.
 component NavItem inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <bool> active;
+    // a chip like the active one with a dot, not a page (mockup 23's "Update available")
+    in property <bool> flagged;
+    // updating (mockup 23b): a ring of the progress for the icon (0 to 1, -1 none) and "54%" for the dot
+    in property <float> ring: -1;
+    in property <string> note;
     // Awake's coffee cup instead of the icon: steam while it's on, and its
     // brief puff (the easter egg)
     in property <bool> cup;
-    // only the icon (the sidebar pinned as icons)
-    in property <bool> compact;
-    out property <bool> hovered: touch.has-hover;
+    // how far the sidebar is open: 0 the rail (icons), 1 all of it
+    in property <float> open;
     callback clicked;
-    height: 40px;
-    border-radius: 10px;
-    background: root.active ? Skin.surface : touch.has-hover ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
-    border-width: root.active ? 1px : 0px;
-    border-color: Skin.border;
+    height: 36px;
+    border-radius: 8px;
+    // (light: a white chip, as in mockup 02)
+    background: root.active || root.flagged ? Skin.pick(Skin.control, #ffffff) : touch.has-hover ? Skin.control.transparentize(0.5) : Skin.control.transparentize(1);
     animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
-    HorizontalLayout {
-        padding-left: root.compact ? 0px : 11px;
-        padding-right: root.compact ? 0px : 9px;
-        spacing: 11px;
-        alignment: root.compact ? LayoutAlignment.center : LayoutAlignment.stretch;
-        VerticalLayout {
-            alignment: center;
-            if !root.cup : Image {
-                source: root.icon;
-                width: 20px;
-                height: 20px;
-                colorize: root.active ? Skin.accent : Skin.icon-tint;
-            }
-            if root.cup : AwakeCup {
-                size: 20px;
-                ink: root.active ? Skin.accent : Skin.icon-tint;
-                hot: Awake.running;
-                puff: Awake.running && Awake.puff;
-            }
+    // the active item's faint ring
+    if root.active || root.flagged : Rectangle {
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Skin.pick(#ecedf00f, #16171a0f);
+    }
+    // centered in the rail's 40 wide tile, 10 from the left once open
+    property <length> icon-x: 11px - 1px * root.open;
+    if root.ring >= 0 : Rectangle {
+        x: root.icon-x - 1px;
+        y: 8px;
+        width: 20px;
+        height: 20px;
+        property <float> a: Math.clamp(root.ring, 0.01, 0.999) * 2 * 3.14159265;
+        // a Path fits its stroke inside its box: grown by it (2)
+        Path {
+            x: -1px;
+            y: -1px;
+            width: 22px;
+            height: 22px;
+            viewbox-width: 20;
+            viewbox-height: 20;
+            stroke: Skin.track;
+            stroke-width: 2px;
+            commands: "M 10 2 A 8 8 0 1 1 9.99 2";
         }
-        if !root.compact : Text {
-            text: root.label;
-            color: root.active ? Skin.accent : Skin.text-main;
-            font-size: 14px;
-            font-weight: root.active ? 600 : 400;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
+        Path {
+            x: -1px;
+            y: -1px;
+            width: 22px;
+            height: 22px;
+            viewbox-width: 20;
+            viewbox-height: 20;
+            stroke: Skin.aurora-accent;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            commands: "M 10 2 A 8 8 0 \{parent.a > 3.14159265 ? 1 : 0} 1 \{10 + 8 * Math.sin(parent.a * 1rad)} \{10 - 8 * Math.cos(parent.a * 1rad)}";
         }
+        // the download arrow inside
+        Path {
+            x: 0.25px;
+            y: 0.25px;
+            width: 19.5px;
+            height: 19.5px;
+            viewbox-width: 20;
+            viewbox-height: 20;
+            stroke: Skin.text-main;
+            stroke-width: 1.5px;
+            stroke-line-cap: round;
+            commands: "M 10 6.5 L 10 13 M 7.5 10.5 L 10 13 L 12.5 10.5";
+        }
+    }
+    if !root.cup && root.ring < 0 : Image {
+        x: root.icon-x;
+        y: 9px;
+        source: root.icon;
+        width: 18px;
+        height: 18px;
+        colorize: root.active || root.flagged ? Skin.text-main : Skin.text-muted;
+    }
+    if root.cup : AwakeCup {
+        x: root.icon-x;
+        y: 9px;
+        size: 18px;
+        ink: root.active ? Skin.text-main : Skin.text-muted;
+        puff: Awake.running && Awake.puff;
+    }
+    Text {
+        x: root.icon-x + 28px + (root.ring >= 0 ? 2px : 0px);
+        width: max(0px, root.width - self.x - 30px);
+        text: root.label;
+        color: root.active || root.flagged ? Skin.text-main : Skin.text-muted;
+        font-size: 15px;
+        vertical-alignment: center;
+        overflow: clip;
+        opacity: root.open;
+    }
+    // the page shown: a dot in the picked color, at the rail tile's corner;
+    // open, it sits in a small box at the right
+    if root.active : Rectangle {
+        x: root.width - 20px;
+        y: 13px;
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        border-width: 1.5px;
+        border-color: Skin.text-faint;
+        opacity: root.open;
+    }
+    if root.active : Rectangle {
+        width: 4px;
+        height: 4px;
+        border-radius: 1px;
+        background: Skin.aurora-accent;
+        x: root.width - 8px - 9px * root.open;
+        y: 4px + 12px * root.open;
+    }
+    if root.note != "" : Text {
+        x: root.width - self.width - 10px;
+        height: root.height;
+        text: root.note;
+        color: Skin.text-muted;
+        font-family: Skin.mono;
+        font-size: 12px;
+        vertical-alignment: center;
+        opacity: root.open;
+    }
+    // flagged: a 6 dot 10 from the right, in the rail's corner
+    if root.flagged && root.note == "" : Rectangle {
+        width: 4px + 2px * root.open;
+        height: self.width;
+        border-radius: 1px + 1px * root.open;
+        background: Skin.aurora-accent;
+        x: root.width - 8px - 8px * root.open;
+        y: 4px + 11px * root.open;
     }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// The sidebar: the toys, and Settings at the bottom. Pages: 0 Home,
-// 1 Color Picker, 2 Text Extractor, 3 Screen Ruler.
+// The sidebar (v1.0.0): all of it on Home, its icons (the rail) on the other
+// pages, sliding between the two. A click on the logo opens or closes it.
+// Pages: 0 Home, 1 Color Picker, 2 Text Extractor, 3 Screen Ruler, 4 Awake.
 export component Sidebar inherits Rectangle {
     in property <int> page;
     // the ruler's icon (its teeth follow the last measurement)
     in property <image> ruler-icon: @image-url("ruler.svg");
     in property <bool> settings-open;
-    // only the icons
-    in property <bool> compact;
-    // the mouse is over it (its buttons take the hover from the area below them)
-    out property <bool> hovered: hover.has-hover || home.hovered || picker.hovered || text.hovered || ruler.hovered || awake.hovered || settings.hovered;
+    in property <length> rail-w;
+    in property <length> full-w;
+    // 0 the rail, 1 all of it, in between while it slides
+    out property <float> open: Math.clamp((root.width - root.rail-w) / (root.full-w - root.rail-w), 0, 1);
     callback navigate(int);
     callback open-settings();
-    hover := TouchArea { }
+    callback toggle();
+    callback start-move();
+    // with the aurora on, the glow shows through (the mockup's 78% sidebar)
+    // 0 solid, 1 see-through (the aurora under it), fading between
+    in property <float> see-through;
+    background: Skin.nav-bg.transparentize(0.22 * root.see-through);
+    clip: true;
+    // the line between it and the page
+    Rectangle {
+        x: root.width - 1px;
+        width: 1px;
+        background: Skin.border;
+    }
+    // the logo (and the name): a click opens or closes the sidebar, a drag moves the window
+    DragArea {
+        y: 0;
+        height: 64px;
+        start-move => { root.start-move(); }
+        clicked => { root.toggle(); }
+        accessible-role: button;
+        accessible-label: root.open > 0.5 ? "Show only the icons" : "Show the sidebar";
+        accessible-action-default => { root.toggle(); }
+    }
+    // rail: the logo centered at the top (padding 20); open: in a row with
+    // the name (padding 4 8 20)
+    logo := Image {
+        x: 18px + 2px * root.open;
+        y: 20px + 4px * root.open;
+        width: 28px;
+        height: 28px;
+        source: @image-url("logo.svg");
+    }
+    Text {
+        x: logo.x + 38px;
+        y: logo.y;
+        width: max(0px, root.width - self.x - 12px);
+        height: 28px;
+        text: "Archtoys";
+        color: Skin.text-main;
+        font-size: 17px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: clip;
+        opacity: root.open;
+    }
     VerticalLayout {
-        padding: 8px;
-        padding-top: 4px;
-        spacing: 6px;
-        home := NavItem {
-            compact: root.compact;
+        // the logo's 28 and 20 under it, and the nav's gap of 4
+        y: 72px + 4px * root.open;
+        height: self.preferred-height;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 4px;
+        NavItem {
+            open: root.open;
             icon: @image-url("home.svg");
             label: "Home";
             active: root.page == 0 && !root.settings-open;
             clicked => { root.navigate(0); }
         }
-        picker := NavItem {
-            compact: root.compact;
+        NavItem {
+            open: root.open;
             icon: @image-url("pick.svg");
             label: "Color Picker";
             active: root.page == 1 && !root.settings-open;
             clicked => { root.navigate(1); }
         }
-        text := NavItem {
-            compact: root.compact;
+        NavItem {
+            open: root.open;
             icon: @image-url("text.svg");
             label: "Text Extractor";
             active: root.page == 2 && !root.settings-open;
             clicked => { root.navigate(2); }
         }
-        ruler := NavItem {
-            compact: root.compact;
+        NavItem {
+            open: root.open;
             icon: root.ruler-icon;
             label: "Screen Ruler";
             active: root.page == 3 && !root.settings-open;
             clicked => { root.navigate(3); }
         }
-        awake := NavItem {
-            compact: root.compact;
+        NavItem {
+            open: root.open;
             cup: true;
             label: "Awake";
             active: root.page == 4 && !root.settings-open;
             clicked => { root.navigate(4); }
         }
-        Rectangle { vertical-stretch: 1; }
-        settings := NavItem {
-            compact: root.compact;
-            icon: @image-url("settings.svg");
-            label: "Settings";
-            active: root.settings-open;
-            clicked => { root.open-settings(); }
+        NavItem {
+            open: root.open;
+            icon: @image-url("zones.svg");
+            label: "FancyZones";
+            active: root.page == 5 && !root.settings-open;
+            clicked => { root.navigate(5); }
         }
+    }
+    // a new version, or the update's progress: opens the update dialog
+    if Updater.state > 0 : NavItem {
+        x: 12px;
+        y: root.height - 2 * self.height - 24px;
+        width: root.width - 24px;
+        open: root.open;
+        flagged: true;
+        icon: @image-url("download.svg");
+        ring: Updater.state == 2 ? Updater.progress : -1;
+        note: Updater.state == 2 ? "\{Math.round(Updater.progress * 100)}%" : "";
+        label: Updater.state == 2 ? Updater.step
+            : Updater.state == 3 ? "Restart to update" : "Update available";
+        clicked => { Updater.dialog-open = true; }
+    }
+    NavItem {
+        x: 12px;
+        y: root.height - self.height - 20px;
+        width: root.width - 24px;
+        open: root.open;
+        icon: @image-url("settings.svg");
+        label: "Settings";
+        active: root.settings-open;
+        clicked => { root.open-settings(); }
     }
 }
 
-// A toy on Home (v0.8.0): its icon in a soft tile, name, what it does and
-// its hotkey as keycaps (FancyZones-like toys can show other words after
-// them). The rows sit in one card, a line between them.
+// A toy on Home (mockup 01): its icon in a tile, name, what it does and its
+// hotkey as keycaps (or Awake's time left). The rows sit in one card, a line
+// between them.
 component ToyRow inherits Rectangle {
     in property <image> icon;
     in property <string> title;
@@ -230,12 +454,12 @@ component ToyRow inherits Rectangle {
     in property <string> hotkey;
     // a toy without a hotkey (Awake) shows no keys
     in property <bool> no-hotkey;
-    // a pill instead, like Awake's "1:25 left"
+    // instead, like Awake's "1:25 left"
     in property <string> badge;
     in property <bool> first;
     in property <bool> last;
     callback clicked;
-    height: 80px;
+    height: 64px;
     accessible-role: button;
     accessible-label: root.title;
     accessible-description: root.subtitle;
@@ -243,75 +467,71 @@ component ToyRow inherits Rectangle {
     // the hover, with the card's corners on the first and last row (the CPU
     // renderer clips only to rectangles)
     Rectangle {
-        border-top-left-radius: root.first ? 15px : 0;
-        border-top-right-radius: root.first ? 15px : 0;
-        border-bottom-left-radius: root.last ? 15px : 0;
-        border-bottom-right-radius: root.last ? 15px : 0;
-        background: touch.has-hover ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
+        border-top-left-radius: root.first ? 14px : 0;
+        border-top-right-radius: root.first ? 14px : 0;
+        border-bottom-left-radius: root.last ? 14px : 0;
+        border-bottom-right-radius: root.last ? 14px : 0;
+        background: touch.has-hover ? Skin.control.transparentize(0.5) : Skin.control.transparentize(1);
         animate background { duration: 120ms; }
     }
     if !root.first : Rectangle {
         y: 0;
         height: 1px;
-        background: Skin.border;
+        background: Skin.pick(#ecedf00f, #16171a12);
     }
     HorizontalLayout {
         padding-left: 18px;
         padding-right: 18px;
-        spacing: 16px;
-        alignment: stretch;
+        spacing: 14px;
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 48px;
-                height: 48px;
-                border-radius: 13px;
-                background: Skin.aurora-accent.mix(Skin.surface, 0.14);
-                border-width: 1px;
-                border-color: Skin.aurora-accent.mix(Skin.surface, 0.45);
+                width: 36px;
+                height: 36px;
+                border-radius: 9px;
+                background: Skin.control;
                 Image {
                     source: root.icon;
-                    width: 24px;
-                    height: 24px;
-                    colorize: Skin.aurora-accent;
+                    width: 18px;
+                    height: 18px;
+                    colorize: Skin.text-main;
                 }
             }
         }
         VerticalLayout {
             alignment: center;
-            spacing: 3px;
             horizontal-stretch: 1;
             Text {
                 text: root.title;
                 color: Skin.text-main;
-                font-size: 18px;
-                font-weight: 700;
+                font-size: 15px;
+                font-weight: 500;
                 overflow: elide;
             }
             Text {
                 text: root.subtitle;
                 color: Skin.text-muted;
-                font-size: 14px;
+                font-size: 13px;
                 overflow: elide;
             }
         }
-        if root.badge != "" : VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: badge-text.preferred-width + 24px;
-                height: 28px;
-                border-radius: 14px;
-                background: Skin.aurora-accent.mix(Skin.surface, 0.22);
-                border-width: 1px;
-                border-color: Skin.aurora-accent;
-                badge-text := Text {
-                    text: root.badge;
-                    color: Skin.text-main;
-                    font-size: 13px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+        if root.badge != "" : HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 2px;
+                    background: Skin.aurora-accent;
                 }
+            }
+            Text {
+                text: root.badge;
+                color: Skin.text-main;
+                font-family: Skin.mono;
+                font-size: 13px;
+                vertical-alignment: center;
             }
         }
         if !root.no-hotkey : VerticalLayout {
@@ -322,8 +542,8 @@ component ToyRow inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// A Micro-toy on Home (v0.8.0): one line, its name, what it does, its hotkey
-// and its switch. Off, all but the switch is grayed out.
+// A Micro-toy on Home (mockup 01): its name, what it does, its hotkey and
+// its switch.
 component MicroRow inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
@@ -333,43 +553,35 @@ component MicroRow inherits Rectangle {
     in property <bool> on;
     in property <bool> first;
     callback toggled(bool);
-    height: 60px;
+    height: 56px;
     if !root.first : Rectangle {
         y: 0;
         height: 1px;
-        background: Skin.border;
+        background: Skin.pick(#ecedf00f, #16171a12);
     }
     HorizontalLayout {
         padding-left: 18px;
         padding-right: 18px;
-        spacing: 16px;
-        HorizontalLayout {
-            spacing: 10px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
             horizontal-stretch: 1;
-            opacity: root.on ? 1 : 0.4;
-            animate opacity { duration: 120ms; }
             Text {
                 text: root.title;
                 color: Skin.text-main;
-                font-size: 16px;
-                font-weight: 600;
-                vertical-alignment: center;
+                font-size: 15px;
+                font-weight: 500;
+                overflow: elide;
             }
-            // shown when it fits (a wider window): a few letters and "…" say nothing
             Text {
                 text: root.subtitle;
                 color: Skin.text-muted;
-                font-size: 14px;
-                vertical-alignment: center;
+                font-size: 13px;
                 overflow: elide;
-                horizontal-stretch: 1;
-                opacity: self.width >= min(self.preferred-width, 120px) ? 1 : 0;
             }
         }
         if !root.no-hotkey : VerticalLayout {
             alignment: center;
-            opacity: root.on ? 1 : 0.4;
-            animate opacity { duration: 120ms; }
             Keycaps { hotkey: root.hotkey; }
         }
         VerticalLayout {
@@ -383,9 +595,6 @@ component MicroRow inherits Rectangle {
     }
 }
 
-// Home (v0.8.0): the toys, one row each in one card, and the Micro-toys,
-// a switch each (they have no page of their own). Recent is gone: each toy
-// keeps its own history.
 export component HomePage inherits Rectangle {
     in property <string> picker-hotkey;
     in property <string> text-hotkey;
@@ -401,22 +610,20 @@ export component HomePage inherits Rectangle {
         content-height: home-list.preferred-height;
         home-list := VerticalLayout {
             width: home-scroll.visible-width;
-            padding: 20px;
-            padding-top: 10px;
-            spacing: 14px;
+            // the mockups' main: padding 40 at the sides, 32 at the bottom, 28 between the sections
+            padding-left: 40px;
+            padding-right: 40px;
+            padding-bottom: 32px;
+            spacing: 28px;
             alignment: start;
-            Text {
-                text: "TOYS-BOX";
-                color: Skin.text-muted;
-                font-size: 12px;
-                font-weight: 700;
-                letter-spacing: 1px;
-            }
+          VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "Toys"; }
             Rectangle {
-                border-radius: 16px;
+                border-radius: 14px;
                 background: Skin.surface;
                 border-width: 1px;
-                border-color: Skin.border;
+                border-color: Skin.pick(#ecedf012, #16171a14);
                 VerticalLayout {
                     ToyRow {
                         first: true;
@@ -429,7 +636,7 @@ export component HomePage inherits Rectangle {
                     ToyRow {
                         icon: @image-url("text.svg");
                         title: "Text Extractor";
-                        subtitle: "Copy text from anywhere on screen";
+                        subtitle: "Copy text from anywhere on screen, and find its font";
                         hotkey: root.text-hotkey;
                         clicked => { root.open-toy(2); }
                     }
@@ -446,28 +653,32 @@ export component HomePage inherits Rectangle {
                         subtitle: "Keep the computer awake for a while";
                         no-hotkey: true;
                         badge: Awake.running ? Awake.left-short : "";
-                        last: true;
                         clicked => { root.open-toy(4); }
+                    }
+                    ToyRow {
+                        icon: @image-url("zones.svg");
+                        title: "FancyZones";
+                        subtitle: "Drop windows into zones on your screen";
+                        no-hotkey: true;
+                        last: true;
+                        clicked => { root.open-toy(5); }
                     }
                 }
             }
-            Text {
-                text: "MICRO-TOYS";
-                color: Skin.text-muted;
-                font-size: 12px;
-                font-weight: 700;
-                letter-spacing: 1px;
-            }
+          }
+          VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "Micro-toys"; }
             Rectangle {
-                border-radius: 16px;
+                border-radius: 14px;
                 background: Skin.surface;
                 border-width: 1px;
-                border-color: Skin.border;
+                border-color: Skin.pick(#ecedf012, #16171a14);
                 VerticalLayout {
                     MicroRow {
                         first: true;
                         title: "Screenshot to clipboard";
-                        subtitle: "Copy an area to the clipboard";
+                        subtitle: "Copy an area as a picture";
                         hotkey: root.screenshot-hotkey;
                         on: root.micro-screenshot;
                         toggled(on) => { root.micro-toggled(on); }
@@ -482,6 +693,7 @@ export component HomePage inherits Rectangle {
                     }
                 }
             }
+          }
         }
     }
 }

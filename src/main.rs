@@ -63,8 +63,10 @@ mod single_instance;
 mod tray;
 mod ui_state;
 mod update;
+mod vault;
 mod verify;
 mod window;
+mod zones;
 
 use config::{apply_config, load_config, persist_config, sync_autostart_entry, HistoryStore};
 use hotkey::{
@@ -79,10 +81,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ui_state::{show_message, sync_history_model, update_ui_colors};
 
-pub(crate) const WINDOW_MIN_WIDTH: f64 = 480.0;
-pub(crate) const WINDOW_MIN_HEIGHT: f64 = 420.0;
-pub(crate) const WINDOW_MAX_WIDTH: f64 = 900.0;
-pub(crate) const WINDOW_MAX_HEIGHT: f64 = 1000.0;
+pub(crate) const WINDOW_MIN_WIDTH: f64 = 760.0;
+pub(crate) const WINDOW_MIN_HEIGHT: f64 = 560.0;
 
 fn apply_hidden_startup_state(ui: &AppWindow) {
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -238,6 +238,14 @@ fn main() -> Result<(), slint::PlatformError> {
         println!("worst: {worst:.3} ms (budget {} ms)", search::SPEED_BUDGET_MS);
         std::process::exit(if worst < search::SPEED_BUDGET_MS { 0 } else { 1 });
     }
+    if args.iter().any(|a| a == "--ruler-speed") {
+        let (lines, worst) = ruler::logic::speed_report();
+        for (what, ms) in &lines {
+            println!("{ms:>8.3} ms  {what}");
+        }
+        println!("worst: {worst:.3} ms");
+        std::process::exit(0);
+    }
     if args.iter().any(|a| a == "--update") {
         std::process::exit(update::cli(args.iter().any(|a| a == "--dry-run")));
     }
@@ -310,6 +318,7 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::ModelRc::new(slint::VecModel::from(keys))
     });
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_search_names(ui_state::search_names().into());
     if start_hidden {
         apply_hidden_startup_state(&ui);
     }
@@ -337,6 +346,10 @@ fn main() -> Result<(), slint::PlatformError> {
             start_color = (r, g, b);
         }
     }
+    // the history key from the keyring, asked early and off the UI thread (vault.rs)
+    std::thread::spawn(|| {
+        vault::key();
+    });
     // GNOME: is the Archtoys helper running (gnome.rs)? Then captures can
     // leave the pointer out, the window keeps its place, and so on.
     gnome::startup();
@@ -358,7 +371,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if ui.get_setting_screenshot_hotkey().trim().is_empty() {
         ui.set_setting_screenshot_hotkey(DEFAULT_SCREENSHOT_HOTKEY_TEXT.into());
     }
-    // the size limits, with the sidebar's width if it was pinned
+    // the smallest size
     window::apply_constraints(&ui);
     // a Flatpak asks the desktop's Background portal, only when the switch changes
     if sandbox::flatpak_id().is_none() {
@@ -392,6 +405,12 @@ fn main() -> Result<(), slint::PlatformError> {
         resize::refresh_menus();
         let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
         awake::install(&ui, move || {
+            if let Some(ui) = save_ui.upgrade() {
+                persist_config(&ui, &save_history);
+            }
+        });
+        let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
+        zones::install(&ui, move || {
             if let Some(ui) = save_ui.upgrade() {
                 persist_config(&ui, &save_history);
             }
@@ -535,6 +554,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 "hello" => {
                     tray::resend();
+                    zones::sync_desktop();
                     if kwin::available() {
                         if let Err(err) = kwin::remember_main_window() {
                             eprintln!("window: the GNOME helper can't put the window back where it was ({err})");
@@ -554,6 +574,7 @@ fn main() -> Result<(), slint::PlatformError> {
         resize_trigger.clone(),
         tray_trigger,
     );
+    zones::sync_desktop();
     if let Some((action, files)) = resize_job {
         resize_trigger(action, files);
     }
@@ -682,11 +703,30 @@ fn main() -> Result<(), slint::PlatformError> {
             window::start_move(&ui);
         }
     });
-    let (w_ui, w_history) = (ui_handle.clone(), history_store.clone());
-    ui.on_sidebar_mode_changed(move |old, new| {
+    // GNOME on Wayland: Archtoys' own frame (window.rs)
+    ui.set_own_frame(window::own_frame());
+    let w_ui = ui_handle.clone();
+    ui.on_window_minimize(move || {
         if let Some(ui) = w_ui.upgrade() {
-            window::sidebar_mode_changed(&ui, old, new);
-            persist_config(&ui, &w_history);
+            window::minimize(&ui);
+        }
+    });
+    let w_ui = ui_handle.clone();
+    ui.on_window_maximize(move || {
+        if let Some(ui) = w_ui.upgrade() {
+            window::toggle_maximized(&ui);
+        }
+    });
+    let w_ui = ui_handle.clone();
+    ui.on_window_close(move || {
+        if let Some(ui) = w_ui.upgrade() {
+            window::close(&ui);
+        }
+    });
+    let w_ui = ui_handle.clone();
+    ui.on_window_resize(move |edge| {
+        if let Some(ui) = w_ui.upgrade() {
+            window::start_resize(&ui, edge);
         }
     });
     let (w_ui, w_history) = (ui_handle.clone(), history_store.clone());
@@ -770,6 +810,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if !start_hidden {
         ui.show()?;
         ui_state::restore_size(&ui);
+        zones::refresh_when_shown(&ui);
     }
 
     // reopened on Text Extractor (its history and engine) or Home (the latest

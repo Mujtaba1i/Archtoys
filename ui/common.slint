@@ -19,6 +19,8 @@ export struct FormatOption {
     key: string,
     label: string,
     enabled: bool,
+    // the color in it, without the wrapper
+    value: string,
 }
 
 // One color in the search results.
@@ -57,16 +59,30 @@ export global Skin {
         dark.mix(light, dark-t)
     }
 
-    out property <color> bg-color: pick(#111216, #f6f7f9);
-    out property <color> surface: pick(#1d1f25, #ffffff);
-    out property <color> surface-hover: pick(#262931, #eceef2);
-    out property <color> border: pick(#2c2f37, #dde1e8);
-    out property <color> text-main: pick(#f2f3f6, #16181d);
-    out property <color> text-muted: pick(#a3a7b3, #5d6270);
-    out property <color> icon-tint: pick(#c9ccd4, #3a3e48);
+    // v1.0.0: graphite, the color picked last as the accent (the mockups' tokens)
+    out property <color> bg-color: pick(#121315, #f3f3f1);
+    // the sidebar and the rail
+    out property <color> nav-bg: pick(#17181b, #ebebe8);
+    // panels and cards
+    out property <color> surface: pick(#1a1b1e, #ffffff);
+    // buttons, key caps, the active item in the sidebar
+    out property <color> control: pick(#232428, #f0f0ee);
+    out property <color> surface-hover: pick(#2a2b30, #ebebe8);
+    out property <color> border: pick(#ecedf0.with-alpha(0.07), #16171a.with-alpha(0.07));
+    out property <color> border-strong: pick(#ecedf0.with-alpha(0.12), #16171a.with-alpha(0.12));
+    out property <color> text-main: pick(#ecedf0, #16171a);
+    out property <color> text-muted: pick(#a9abb3, #55575f);
+    out property <color> text-faint: pick(#7c7f88, #7a7c84);
+    out property <color> icon-tint: pick(#c9cad0, #3a3c42);
     out property <color> accent: pick(#1e8ccf, #1a7fc1);
+    // the main button of a page: light on dark, dark on light
+    out property <color> primary-bg: pick(#ecedf0, #16171a);
+    out property <color> primary-ink: pick(#121315, #ffffff);
     // the track of a switch that is off, and of the segmented buttons
-    out property <color> track: pick(#2c2f37, #e3e6ec);
+    out property <color> track: pick(#34363c, #dedfdc);
+    // the fonts (ui/fonts, OFL): the text, and numbers and keys
+    out property <string> sans: "IBM Plex Sans";
+    out property <string> mono: "IBM Plex Mono";
     // how strong the aurora glow is
     out property <float> aurora-strength: 0.28 + 0.02 * dark-t;
     // the aurora's color (the selected one), copied in by AppWindow (v0.8.1)
@@ -74,13 +90,27 @@ export global Skin {
     // The aurora as an accent (switches, Home icons, the update bubble and
     // button): its hue, but always bright and colorful enough to see on the
     // background, so a black, white or gray pick still shows.
-    out property <color> aurora-accent: hsv(aurora.to-hsv().hue, max(aurora.to-hsv().saturation, 0.45), Math.clamp(aurora.to-hsv().value, 0.5, 0.7 + 0.15 * dark-t));
+    out property <color> aurora-accent: hsv(aurora.to-hsv().hue, max(aurora.to-hsv().saturation, 0.45), Math.clamp(aurora.to-hsv().value, 0.5, 0.85 + 0.15 * dark-t));
     // text on aurora-accent: dark on a light accent, else white
     out property <color> aurora-ink: (0.2126 * aurora-accent.red + 0.7152 * aurora-accent.green + 0.0722 * aurora-accent.blue) / 255 > 0.6 ? #16181d : #ffffff;
     // Blurred shadows and rounded clipping need OpenGL. Drawn on the CPU (the
     // `cpu` build), Rust sets this off: `RingGlow` stands in for the shadows,
     // and rounded parts get their own corners instead of being clipped.
     in property <bool> real-shadows: true;
+}
+
+// WCAG contrast between two colors (Compare on the Color Picker and in the editor).
+export global Contrast {
+    pure function lin(v: float) -> float {
+        let c = v / 255;
+        c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    pure function lum(c: color) -> float {
+        0.2126 * self.lin(c.red) + 0.7152 * self.lin(c.green) + 0.0722 * self.lin(c.blue)
+    }
+    public pure function ratio(a: color, b: color) -> float {
+        (Math.max(self.lum(a), self.lum(b)) + 0.05) / (Math.min(self.lum(a), self.lum(b)) + 0.05)
+    }
 }
 
 // The CPU stand-in for drop-shadow-blur, drawn the way OpenGL (femtovg) draws
@@ -286,32 +316,39 @@ export component HeaderButton inherits Rectangle {
 // The copy icon on the color card and on each format box. After a click it
 // turns into a check mark for a moment.
 export component CopyIcon inherits Rectangle {
-    in property <color> tint: Skin.icon-tint;
+    in property <color> tint: Skin.text-muted;
+    // its size, the icon's, and its background when not hovered (mockup 03:
+    // 36/16 on the format rows, 40/18 on the color card)
+    in property <length> size: 36px;
+    in property <length> icon-size: 16px;
+    in property <length> radius: 8px;
+    in property <color> rest: root.tint.transparentize(1);
+    in property <string> label: "Copy";
     callback clicked;
     property <bool> copied;
     property <float> copied-t: root.copied ? 1 : 0;
     animate copied-t { duration: 150ms; easing: ease-out; }
 
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    background: touch.pressed ? root.tint.transparentize(0.75) : touch.has-hover ? root.tint.transparentize(0.88) : root.tint.transparentize(1);
+    width: root.size;
+    height: root.size;
+    border-radius: root.radius;
+    background: touch.pressed ? root.tint.transparentize(0.75) : touch.has-hover ? root.tint.transparentize(0.88) : root.rest;
     animate background { duration: 120ms; }
     accessible-role: button;
-    accessible-label: root.copied ? "Copied" : "Copy";
+    accessible-label: root.copied ? "Copied" : root.label;
     accessible-action-default => { touch.clicked(); }
 
     Image {
         source: @image-url("copy.svg");
-        width: 17px;
-        height: 17px;
+        width: root.icon-size;
+        height: root.icon-size;
         colorize: root.tint;
         opacity: 1 - root.copied-t;
     }
     Image {
         source: @image-url("check.svg");
-        width: 18px;
-        height: 18px;
+        width: root.icon-size;
+        height: root.icon-size;
         colorize: root.tint;
         opacity: root.copied-t;
     }
@@ -335,15 +372,16 @@ export component PillButton inherits Rectangle {
     in property <bool> highlighted;
     callback clicked;
 
-    height: 34px;
-    min-width: label.preferred-width + 28px;
-    border-radius: 10px;
+    // the mockups' "Change": 32 high, radius 8, on the control color with a faint ring
+    height: 32px;
+    min-width: label.preferred-width + 24px;
+    border-radius: 8px;
     background: root.danger
         ? (touch.pressed ? #b02a2a : touch.has-hover ? #c43030 : #d93636)
-        : (touch.pressed ? Skin.border : touch.has-hover ? Skin.surface-hover : Skin.bg-color);
+        : (touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.surface-hover : Skin.control);
     animate background { duration: 120ms; }
-    border-width: root.danger ? 0px : 1px;
-    border-color: root.highlighted ? Skin.accent : Skin.border;
+    border-width: root.danger ? 0px : root.highlighted ? 1.5px : 1px;
+    border-color: root.highlighted ? Skin.aurora-accent : Skin.pick(#ecedf014, #16171a14);
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
@@ -353,8 +391,7 @@ export component PillButton inherits Rectangle {
         height: parent.height;
         text: root.text;
         color: root.danger ? #ffffff : Skin.text-main;
-        font-size: 13px;
-        font-weight: 600;
+        font-size: 14px;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -362,7 +399,7 @@ export component PillButton inherits Rectangle {
 }
 
 // A toy's main action, with its icon: Pick, Extract text, Turn on. `primary`
-// fills it with the accent color (an action that starts something new).
+// is the page's main button: light on dark, dark on light (v1.0.0).
 export component ActionButton inherits Rectangle {
     in property <image> icon;
     in property <string> text;
@@ -370,15 +407,15 @@ export component ActionButton inherits Rectangle {
     in property <bool> primary;
     callback clicked;
 
-    width: Math.max(96px, row.preferred-width + 40px);
+    width: row.preferred-width + 36px;
     height: 40px;
-    border-radius: 20px;
+    border-radius: 10px;
     background: root.primary
-        ? (touch.pressed ? Skin.accent.darker(0.2) : touch.has-hover ? Skin.accent.brighter(0.1) : Skin.accent)
-        : (touch.pressed ? Skin.border : touch.has-hover ? Skin.surface-hover : Skin.surface);
+        ? (touch.pressed ? Skin.primary-bg.darker(0.15) : touch.has-hover ? Skin.primary-bg.darker(0.07) : Skin.primary-bg)
+        : (touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.surface-hover : Skin.control);
     animate background { duration: 120ms; }
     border-width: root.primary ? 0px : 1px;
-    border-color: Skin.border;
+    border-color: Skin.border-strong;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -390,16 +427,16 @@ export component ActionButton inherits Rectangle {
             alignment: center;
             Image {
                 source: root.icon;
-                width: 18px;
-                height: 18px;
-                colorize: root.primary ? #ffffff : Skin.text-main;
+                width: 16px;
+                height: 16px;
+                colorize: root.primary ? Skin.primary-ink : Skin.text-main;
             }
         }
         Text {
             text: root.text;
-            color: root.primary ? #ffffff : Skin.text-main;
+            color: root.primary ? Skin.primary-ink : Skin.text-main;
             font-size: 15px;
-            font-weight: 700;
+            font-weight: 500;
             vertical-alignment: center;
         }
     }
@@ -410,12 +447,16 @@ export component ActionButton inherits Rectangle {
 export component Switch inherits Rectangle {
     in property <bool> checked;
     in property <string> label;
+    // off: Settings' colors, Awake's mockup has its own
+    in property <color> off-track: Skin.pick(#2c2e33, #dedfdc);
+    in property <color> off-knob: Skin.pick(#7c7f88, #ffffff);
     callback toggled(bool);
 
-    width: 44px;
-    height: 26px;
-    border-radius: 13px;
-    background: root.checked ? Skin.aurora-accent : Skin.track;
+    // the mockups' switch: 40x24, knob 18
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.checked ? Skin.aurora-accent : root.off-track;
     animate background { duration: 120ms; }
     accessible-role: checkbox;
     accessible-checked: root.checked;
@@ -425,11 +466,13 @@ export component Switch inherits Rectangle {
     Rectangle {
         x: root.checked ? root.width - self.width - 3px : 3px;
         y: 3px;
-        width: 20px;
-        height: 20px;
-        border-radius: 10px;
-        background: #ffffff;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        // dark on the picked color when on, gray when off (the mockups)
+        background: root.checked ? Skin.pick(#16171a, #ffffff) : root.off-knob;
         animate x { duration: 120ms; easing: ease-out; }
+        animate background { duration: 120ms; }
     }
     TouchArea { clicked => { root.toggled(!root.checked); } }
 }
@@ -443,20 +486,41 @@ export global Keys {
 // A hotkey as gray keycaps, one per key (Home, v0.8.0). "" shows "Not set".
 export component Keycaps inherits HorizontalLayout {
     in property <string> hotkey;
-    spacing: 5px;
+    spacing: 4px;
     alignment: end;
     // "or" between two shortcuts is a word, not a key
+    // (the mockups' kbd: padding 3px 7px, a dark line at the bottom, a faint ring)
     for key in (root.hotkey == "" ? ["Not set"] : Keys.split(root.hotkey)) : Rectangle {
-        width: key-text.preferred-width + (key == "or" ? 4px : 16px);
-        height: 24px;
+        width: key-text.preferred-width + (key == "or" ? 4px : 14px);
+        height: 22px;
         border-radius: 6px;
-        background: key == "or" ? transparent : Skin.pick(#262931, #eceef2);
-        border-width: key == "or" ? 0 : 1px;
-        border-color: Skin.pick(#383c46, #c9ced8);
+        // the mockups' inset shadows as solid layers, so the edges stay sharp
+        // on the CPU renderer: a faint ring (8% light, 10% dark) and under it
+        // a darker bottom line (50% black, 14% dark)
+        property <color> ring: Skin.pick(#333438, #e1e1df);
+        background: key == "or" ? transparent : Skin.pick(#1a1a1c, #c5c5c3);
+        if key != "or" : Rectangle {
+            y: 0;
+            height: parent.height - 1px;
+            border-radius: 6px;
+            background: ring;
+        }
+        if key != "or" : Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-radius: 5px;
+            background: Skin.pick(#232428, #f7f7f5);
+        }
         key-text := Text {
             text: key;
-            color: Skin.icon-tint;
+            // the mockups' keys: #a9abb3 dark, #3a3c42 light, a bit heavier at
+            // 1x so they read like the 2x mockups
+            color: Skin.pick(#a9abb3, #3a3c42);
+            font-family: Skin.mono;
             font-size: 12px;
+            font-weight: 500;
             vertical-alignment: center;
             horizontal-alignment: center;
         }
@@ -467,69 +531,95 @@ export component Keycaps inherits HorizontalLayout {
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in property <int> selected;
+    // a small swatch before each option (the Color card's Solid and Gradient)
+    in property <[brush]> swatches;
+    // the resizer's (mockup 24): options share the room, 32 high, mono units, a red option
+    in property <bool> fill;
+    in property <length> tall: 36px;
+    in property <bool> mono;
+    in property <int> danger: -1;
     callback picked(int);
 
-    height: 36px;
+    // the mockups' segmented control: 30 high options in a 3px padded track
+    height: root.tall;
     border-radius: 10px;
-    background: Skin.track;
+    background: Skin.control;
 
     HorizontalLayout {
         padding: 3px;
         spacing: 2px;
         for option[i] in root.options : Rectangle {
-            min-width: option-text.preferred-width + 24px;
+            horizontal-stretch: root.fill ? 1 : 0;
             border-radius: 8px;
-            background: i == root.selected ? Skin.accent : option-touch.has-hover ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
+            background: i == root.selected ? Skin.pick(#34363c, #ffffff) : option-touch.has-hover ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
             animate background { duration: 150ms; easing: ease-out; }
             accessible-role: button;
             accessible-label: option;
             accessible-action-default => { root.picked(i); }
-            option-text := Text {
-                width: parent.width;
-                height: parent.height;
-                text: option;
-                color: i == root.selected ? #ffffff : Skin.text-main;
-                font-size: 13px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 8px;
+                if i < root.swatches.length : VerticalLayout {
+                    alignment: center;
+                    // RoundGradient: the CPU renderer draws a gradient square
+                    RoundGradient {
+                        width: 14px;
+                        height: 14px;
+                        radius: 4px;
+                        fill: root.swatches[i];
+                    }
+                }
+                Text {
+                    text: option;
+                    color: i == root.danger ? #ff7a7a : i == root.selected ? Skin.text-main : Skin.text-muted;
+                    font-family: root.mono ? Skin.mono : Skin.sans;
+                    font-size: 14px;
+                    font-weight: i == root.selected && (root.mono || !root.fill) ? 500 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
             }
             option-touch := TouchArea { clicked => { root.picked(i); } }
         }
     }
 }
 
-// One card on the settings page: a title, a line about it, and its control.
+// One row of a settings card (mockup 09): a title, a line about it, and its
+// control. The rows of a section sit in one SettingGroup, a line between them.
 export component SettingCard inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
+    // the first row of its card has no line above it
+    in property <bool> first;
 
-    border-radius: 16px;
-    background: Skin.surface;
-    border-width: 1px;
-    border-color: Skin.border;
-
+    min-height: root.subtitle != "" ? 64px : 56px;
+    if !root.first : Rectangle {
+        y: 0;
+        height: 1px;
+        background: Skin.pick(#ecedf00f, #16171a12);
+    }
     HorizontalLayout {
         padding-left: 18px;
-        padding-right: 14px;
+        padding-right: 18px;
         padding-top: 12px;
         padding-bottom: 12px;
-        spacing: 12px;
+        spacing: 14px;
         VerticalLayout {
             alignment: center;
-            spacing: 2px;
             horizontal-stretch: 1;
             Text {
                 text: root.title;
                 color: Skin.text-main;
                 font-size: 15px;
-                font-weight: 700;
             }
             if root.subtitle != "" : Text {
-                // the width it really gets (the card minus its padding, gap and controls):
+                // the width it really gets (the row minus its padding, gap and controls):
                 // Slint 1.18 measures a wrapped text's height at a wider width, so two-line
                 // subtitles counted as one line and Settings couldn't scroll to its end
-                width: root.width - 18px - 14px - 12px - controls.preferred-width;
+                width: root.width - 18px - 18px - 14px - controls.preferred-width;
                 text: root.subtitle;
                 color: Skin.text-muted;
                 font-size: 13px;
@@ -543,11 +633,140 @@ export component SettingCard inherits Rectangle {
     }
 }
 
+// A section's card on the settings page: its rows, one under the other.
+export component SettingGroup inherits Rectangle {
+    border-radius: 14px;
+    background: Skin.surface;
+    border-width: 1px;
+    border-color: Skin.pick(#ecedf012, #16171a14);
+    VerticalLayout { @children }
+}
+
+// A dashed outline (the mockups' "1.5px dashed" empty areas): 3px dashes,
+// 1.5px gaps, radius 16. The CPU renderer has no dashed borders, so the
+// straight edges are rows of small rectangles and the corners fixed arcs.
+export component DashedBox inherits Rectangle {
+    in property <color> line: Skin.pick(#ecedf024, #16171a24);
+    property <length> step: 4.5px;
+    property <int> across: Math.max(0, Math.floor((root.width - 32px + 1.5px) / root.step));
+    property <int> down: Math.max(0, Math.floor((root.height - 32px + 1.5px) / root.step));
+    property <length> across-x: 16px + (root.width - 32px - (root.across * root.step - 1.5px)) / 2;
+    property <length> down-y: 16px + (root.height - 32px - (root.down * root.step - 1.5px)) / 2;
+    for i in root.across : Rectangle { x: root.across-x + i * root.step; y: 0; width: 3px; height: 1.5px; background: root.line; }
+    for i in root.across : Rectangle { x: root.across-x + i * root.step; y: root.height - 1.5px; width: 3px; height: 1.5px; background: root.line; }
+    for i in root.down : Rectangle { x: 0; y: root.down-y + i * root.step; width: 1.5px; height: 3px; background: root.line; }
+    for i in root.down : Rectangle { x: root.width - 1.5px; y: root.down-y + i * root.step; width: 1.5px; height: 3px; background: root.line; }
+    Path { x: 0; y: 0; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16; stroke: root.line; stroke-width: 1.5px; commands: "M 0.78 15.11 A 15.25 15.25 0 0 1 1.24 12.15 M 1.80 10.44 A 15.25 15.25 0 0 1 3.16 7.78 M 4.21 6.33 A 15.25 15.25 0 0 1 6.33 4.21 M 7.78 3.16 A 15.25 15.25 0 0 1 10.44 1.80 M 12.15 1.24 A 15.25 15.25 0 0 1 15.11 0.78"; }
+    Path { x: root.width - 16px; y: 0; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16; stroke: root.line; stroke-width: 1.5px; commands: "M 0.89 0.78 A 15.25 15.25 0 0 1 3.85 1.24 M 5.56 1.80 A 15.25 15.25 0 0 1 8.22 3.16 M 9.67 4.21 A 15.25 15.25 0 0 1 11.79 6.33 M 12.84 7.78 A 15.25 15.25 0 0 1 14.20 10.44 M 14.76 12.15 A 15.25 15.25 0 0 1 15.22 15.11"; }
+    Path { x: root.width - 16px; y: root.height - 16px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16; stroke: root.line; stroke-width: 1.5px; commands: "M 15.22 0.89 A 15.25 15.25 0 0 1 14.76 3.85 M 14.20 5.56 A 15.25 15.25 0 0 1 12.84 8.22 M 11.79 9.67 A 15.25 15.25 0 0 1 9.67 11.79 M 8.22 12.84 A 15.25 15.25 0 0 1 5.56 14.20 M 3.85 14.76 A 15.25 15.25 0 0 1 0.89 15.22"; }
+    Path { x: 0; y: root.height - 16px; width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16; stroke: root.line; stroke-width: 1.5px; commands: "M 15.11 15.22 A 15.25 15.25 0 0 1 12.15 14.76 M 10.44 14.20 A 15.25 15.25 0 0 1 7.78 12.84 M 6.33 11.79 A 15.25 15.25 0 0 1 4.21 9.67 M 3.16 8.22 A 15.25 15.25 0 0 1 1.80 5.56 M 1.24 3.85 A 15.25 15.25 0 0 1 0.78 0.89"; }
+    @children
+}
+
+// The mockups' buttons: the main one (light on dark) and a quiet one, 40 high
+// in a card or 36 in a page's header (`compact`), with an optional icon.
+export component CardButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> compact;
+    in property <image> icon;
+    // space left and right of the label (the mockups: 14, 18 for a big primary, 16 in GNOME's card)
+    in property <length> pad: root.primary && !root.compact ? 18px : 14px;
+    callback clicked;
+    width: row.preferred-width + 2 * root.pad;
+    height: root.compact ? 36px : 40px;
+    border-radius: root.primary ? 10px : 9px;
+    background: root.primary
+        ? (touch.pressed ? Skin.primary-bg.darker(0.15) : touch.has-hover ? Skin.primary-bg.darker(0.07) : Skin.primary-bg)
+        : (touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.surface-hover : Skin.control);
+    border-width: root.primary ? 0px : 1px;
+    border-color: Skin.pick(#ecedf01a, #16171a1a);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        x: (parent.width - self.preferred-width) / 2;
+        spacing: 8px;
+        if root.icon.width > 0 : VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                colorize: root.primary ? Skin.pick(#121315, #ffffff) : Skin.text-main;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.primary ? Skin.pick(#121315, #ffffff) : Skin.text-main;
+            font-size: root.primary && !root.compact ? 15px : 14px;
+            font-weight: root.primary ? 500 : 400;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// A page with nothing yet (mockups 28 and 28b): a dashed area, the toy's
+// icon, what to do and its hotkey.
+export component EmptyState inherits DashedBox {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> body;
+    in property <string> hotkey;
+    VerticalLayout {
+        padding: 40px;
+        spacing: 14px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 64px;
+                height: 64px;
+                border-radius: 16px;
+                background: Skin.surface;
+                border-width: 1px;
+                border-color: Skin.pick(#ecedf014, #16171a14);
+                Image {
+                    source: root.icon;
+                    width: 28px;
+                    height: 28px;
+                    colorize: Skin.text-muted;
+                }
+            }
+        }
+        Text {
+            text: root.title;
+            color: Skin.text-main;
+            font-size: 20px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Text {
+                width: Math.min(520px, root.width - 80px);
+                text: root.body;
+                color: Skin.icon-tint;
+                font-size: 15px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            Text { text: "or press"; color: Skin.text-muted; font-size: 13px; vertical-alignment: center; }
+            Keycaps { hotkey: root.hotkey; }
+            Text { text: "from anywhere"; color: Skin.text-muted; font-size: 13px; vertical-alignment: center; }
+        }
+    }
+}
+
 export component SectionLabel inherits Text {
     color: Skin.text-muted;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 1.2px;
+    font-size: 14px;
+    font-weight: 500;
 }
 
 

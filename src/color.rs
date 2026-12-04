@@ -42,7 +42,7 @@ impl ColorField {
 
     /// Enabled until the user changes it.
     pub fn on_by_default(self) -> bool {
-        matches!(self, Self::Hex | Self::Rgb | Self::Hsl | Self::Hsv)
+        matches!(self, Self::Hex | Self::Rgb | Self::Hsl | Self::Cmyk)
     }
 
     /// An example of the format, for error messages.
@@ -319,15 +319,21 @@ pub fn from_hsv(h: f32, s: f32, v: f32) -> Rgb {
 }
 
 /// Multiplies each channel by `factor`, clamped to 0..=255.
-pub fn scale_rgb(rgb: Rgb, factor: f32) -> Rgb {
-    let scale = |c: u8| (c as f32 * factor).clamp(0.0, 255.0) as u8;
-    (scale(rgb.0), scale(rgb.1), scale(rgb.2))
+/// A shade (v1.0.0): `step` < 0 mixes toward black by that much, > 0 toward white.
+pub fn shade_rgb(rgb: Rgb, step: f32) -> Rgb {
+    let step = if step.is_finite() { step.clamp(-1.0, 1.0) } else { 0.0 };
+    let to = if step < 0.0 { 0.0 } else { 255.0 };
+    let mix = |c: u8| (c as f32 + (to - c as f32) * step.abs()).round().clamp(0.0, 255.0) as u8;
+    (mix(rgb.0), mix(rgb.1), mix(rgb.2))
 }
 
-/// The four shades shown in the bar on the left:
-/// (lighter 2, lighter 1, darker 1, darker 2).
+/// The steps of the four shades beside the color, as in the mockups.
+pub const SHADE_STEPS: [f32; 4] = [-0.55, -0.25, 0.35, 0.65];
+
+/// The four shades shown beside the color: (darker 2, darker 1, lighter 1, lighter 2).
 pub fn calculate_shades(rgb: Rgb) -> (Rgb, Rgb, Rgb, Rgb) {
-    (scale_rgb(rgb, 1.5), scale_rgb(rgb, 1.2), scale_rgb(rgb, 0.7), scale_rgb(rgb, 0.5))
+    let [d2, d1, l1, l2] = SHADE_STEPS.map(|step| shade_rgb(rgb, step));
+    (d2, d1, l1, l2)
 }
 
 pub fn parse_hex_flexible(value: &str) -> Option<Rgb> {
@@ -650,12 +656,14 @@ mod tests {
     }
 
     #[test]
-    fn shades_clamp_and_scale() {
-        let (l2, l1, d1, d2) = calculate_shades((200, 100, 0));
-        assert_eq!(l2, (255, 150, 0));
-        assert_eq!(l1, (240, 120, 0));
-        assert_eq!(d1, (140, 70, 0));
-        assert_eq!(d2, (100, 50, 0));
+    fn shades_mix_toward_black_and_white() {
+        // the mockups' Flamingo Pink: Wine, Cerise, Carnation, Pale Pink
+        let (d2, d1, l1, l2) = calculate_shades((0xff, 0x5c, 0x8a));
+        assert_eq!(d2, (0x73, 0x29, 0x3e));
+        assert_eq!(d1, (0xbf, 0x45, 0x68));
+        assert_eq!(l1, (0xff, 0x95, 0xb3));
+        assert_eq!(l2, (0xff, 0xc6, 0xd6));
+        assert_eq!(shade_rgb((10, 20, 30), 0.0), (10, 20, 30));
     }
 
     #[test]
@@ -762,8 +770,8 @@ mod hunt_tests {
                 let _ = from_hsv(h, s, s);
             }
         }
-        for factor in [f32::NAN, -1.0, 0.0, 0.5, 1.0, 1e30] {
-            let _ = scale_rgb((255, 0, 128), factor);
+        for step in [f32::NAN, -1e30, -1.0, 0.0, 0.5, 1.0, 1e30] {
+            let _ = shade_rgb((255, 0, 128), step);
         }
     }
 }

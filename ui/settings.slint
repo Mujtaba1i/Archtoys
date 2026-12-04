@@ -1,13 +1,30 @@
-// Settings and About (v0.7.4: moved out of app.slint): the App's settings and
-// those of the toy they were opened from (opened from Home: every toy's).
+// Settings and About (v0.7.4: moved out of app.slint): every toy's settings
+// and the App's, wherever Settings is opened from (v1.0.0).
 // Everything it shows and changes belongs to AppWindow, bound below.
 import { ScrollView, AboutSlint } from "std-widgets.slint";
 import { Resizer } from "resize.slint";
 import { ComboBox } from "std-widgets.slint";
-import { Skin, HeaderButton, PillButton, Switch, Segmented, SettingCard, SectionLabel } from "common.slint";
+import { Skin, HeaderButton, PillButton, Switch, Segmented, SettingCard, SettingGroup, SectionLabel, Keycaps } from "common.slint";
 import { FontFinder } from "text.slint";
 import { Updater } from "update.slint";
 import { Desktop } from "gnome.slint";
+
+// A hotkey's keys and its Change button (mockup 09)
+component HotkeyControl inherits HorizontalLayout {
+    in property <string> keys;
+    in property <bool> recording;
+    callback clicked;
+    spacing: 14px;
+    VerticalLayout {
+        alignment: center;
+        Keycaps { hotkey: root.keys; }
+    }
+    PillButton {
+        text: root.recording ? "Press keys…" : "Change";
+        highlighted: root.recording;
+        clicked => { root.clicked(); }
+    }
+}
 
 export component SettingsPage inherits ScrollView {
     in-out property <bool> about-open;
@@ -30,12 +47,12 @@ export component SettingsPage inherits ScrollView {
     in-out property <bool> setting-editor-cancel-forgets;
     in-out property <bool> setting-editor-keep;
     in-out property <bool> setting-editor-reset;
-    in-out property <bool> setting-formats-button;
     in-out property <string> setting-hotkey;
     in-out property <bool> setting-hotkey-recording;
     in-out property <bool> setting-minimize;
     in-out property <bool> setting-minimize-tray;
     in-out property <bool> setting-reduce-motion;
+    in-out property <bool> setting-aurora;
     // the font finder's "Delete downloaded fonts?" card
     property <bool> confirm-fonts;
     in-out property <bool> setting-show-name;
@@ -44,7 +61,6 @@ export component SettingsPage inherits ScrollView {
     in-out property <bool> setting-text-stay-minimized;
     in-out property <bool> setting-text-tools;
     callback settings-changed();
-    in-out property <int> settings-scope;
     in-out property <float> settings-t;
     callback text-clear();
     callback text-delete-languages();
@@ -54,8 +70,7 @@ export component SettingsPage inherits ScrollView {
     in property <int> text-state;
     callback text-turn-on();
     in property <int> text-update;
-    // app.slint's function and the hotkey recorder (outside this page)
-    callback close-settings();
+    // the hotkey recorder (outside this page)
     callback focus-hotkey-recorder();
     // the Screen Ruler (v0.7.4)
     in-out property <string> setting-ruler-hotkey;
@@ -78,46 +93,87 @@ export component SettingsPage inherits ScrollView {
         padding-left: root.pad;
         padding-right: root.pad;
         padding-top: root.picker-top;
-        padding-bottom: root.pad;
-        spacing: 10px;
+        padding-bottom: 32px;
+        // the mockup's main: 24 between the sections
+        spacing: 24px;
 
-        HorizontalLayout {
+        // the header has the page's name (v1.0.0): only About needs a way back
+        if root.about-open : HorizontalLayout {
             spacing: 6px;
+            alignment: start;
             HeaderButton {
                 icon: @image-url("chevron-left.svg");
-                label: "Back";
+                label: "Back to Settings";
                 clicked => {
-                    if root.about-open {
-                        root.about-open = false;
-                        root.content-y = 0;
-                    } else {
-                        root.close-settings();
-                    }
+                    root.about-open = false;
+                    root.content-y = 0;
                 }
             }
             Text {
-                text: root.about-open ? "About Archtoys" : "Settings";
-                color: Skin.text-main;
-                font-size: 22px;
-                font-weight: 700;
+                text: "Settings";
+                color: Skin.text-muted;
+                font-size: 15px;
                 vertical-alignment: center;
             }
         }
 
-        // GNOME: the helper, at the top while it isn't running (v0.9.4)
-        if !root.about-open && (Desktop.helper == 1 || Desktop.helper == 2) : SettingCard {
-            title: Desktop.helper == 1 ? "The GNOME helper is off" : "The GNOME helper starts when you log in again";
-            subtitle: Desktop.message != "" ? Desktop.message
-                : Desktop.helper == 1 ? "It leaves the mouse pointer out of captures, puts the window back where you left it and shows the tray icon. GNOME logs you out once to start it."
-                : "Log out and in again to start it";
-            PillButton {
-                text: Desktop.helper == 1 ? "Turn on" : "Log out";
-                highlighted: true;
-                clicked => {
-                    if Desktop.helper == 1 {
-                        Desktop.turn-on();
-                    } else {
-                        Desktop.log-out();
+        // GNOME: the helper, at the top while it isn't running (v0.9.4), in a
+        // card with an accent ring (mockup 09)
+        if !root.about-open && (Desktop.helper == 1 || Desktop.helper == 2) : Rectangle {
+            border-radius: 14px;
+            background: Skin.pick(#1d1e22, #ffffff);
+            border-width: 1px;
+            border-color: Skin.aurora-accent.transparentize(0.6);
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 18px;
+                padding-bottom: 18px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: Desktop.helper == 1 ? "The GNOME helper is off" : "The GNOME helper starts when you log in again";
+                        color: Skin.text-main;
+                        font-size: 15px;
+                        font-weight: 500;
+                    }
+                    Text {
+                        text: Desktop.message != "" ? Desktop.message
+                            : Desktop.helper == 1 ? "FancyZones, captures without the pointer and the window's place need it. Turning it on logs you out once"
+                            : "Log out and in again to start it";
+                        color: Skin.text-muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: helper-label.preferred-width + 32px;
+                        height: 40px;
+                        border-radius: 10px;
+                        background: helper-touch.pressed ? Skin.primary-bg.darker(0.15) : helper-touch.has-hover ? Skin.primary-bg.darker(0.07) : Skin.primary-bg;
+                        accessible-role: button;
+                        accessible-label: helper-label.text;
+                        accessible-action-default => { helper-touch.clicked(); }
+                        helper-label := Text {
+                            text: Desktop.helper == 1 ? "Turn on" : "Log out";
+                            color: Skin.pick(#121315, #ffffff);
+                            font-size: 15px;
+                            font-weight: 500;
+                        }
+                        helper-touch := TouchArea {
+                            clicked => {
+                                if Desktop.helper == 1 {
+                                    Desktop.turn-on();
+                                } else {
+                                    Desktop.log-out();
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -126,337 +182,340 @@ export component SettingsPage inherits ScrollView {
         // only where captures would have the pointer in them and it can be left out
         if !root.about-open && Desktop.no-cursor-possible : VerticalLayout {
             spacing: 10px;
-            SectionLabel { text: "CAPTURES"; }
-
-            SettingCard {
-                title: "Hide the mouse pointer";
-                subtitle: "The color picker, Text Extractor, Screen Ruler and Screenshot to clipboard capture the screen without it";
-                Switch {
-                    label: "Hide the mouse pointer";
-                    checked: Desktop.no-cursor;
-                    toggled(on) => { Desktop.no-cursor = on; root.settings-changed(); }
+            SectionLabel { text: "Captures"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Hide the mouse pointer in captures";
+                    subtitle: "The frozen screen is taken without it, then you pick as usual";
+                    Switch {
+                        label: "Hide the mouse pointer in captures";
+                        checked: Desktop.no-cursor;
+                        toggled(on) => { Desktop.no-cursor = on; root.settings-changed(); }
+                    }
                 }
             }
         }
 
-        if !root.about-open && (root.settings-scope == 0 || root.settings-scope == 1) : VerticalLayout {
+        if !root.about-open : VerticalLayout {
             spacing: 10px;
-            SectionLabel { text: "COLOR PICKER"; }
-
-            SettingCard {
-                title: "Hotkey";
-                subtitle: root.hotkey-system-managed ? "Your desktop manages it. Click to change it in System Settings."
-                    : root.setting-hotkey-recording && root.hotkey-target == 0 ? "Press the new keys, or Esc to cancel"
-                    : "Click to record a new one";
-                PillButton {
-                    text: root.hotkey-system-managed ? (root.hotkey-display == "" ? "Not set" : root.hotkey-display)
-                        : root.setting-hotkey-recording && root.hotkey-target == 0 ? "Press keys…" : root.setting-hotkey;
-                    highlighted: root.setting-hotkey-recording && root.hotkey-target == 0;
-                    clicked => {
-                        if root.hotkey-system-managed {
-                            root.open-hotkey-settings();
-                        } else {
-                            root.hotkey-target = 0;
-                            root.setting-hotkey-recording = true;
-                            root.focus-hotkey-recorder();
+            SectionLabel { text: "Color Picker"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Color card";
+                    subtitle: "How the picked color fills the big card";
+                    Segmented {
+                        options: ["Solid", "Gradient"];
+                        swatches: [Skin.aurora, @linear-gradient(180deg, Skin.aurora.mix(#000000, 0.2) 0%, Skin.aurora 45%)];
+                        selected: root.setting-card-gradient ? 1 : 0;
+                        picked(i) => { root.setting-card-gradient = i == 1; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Hotkey";
+                    subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
+                    HotkeyControl {
+                        keys: root.hotkey-system-managed ? root.hotkey-display : root.setting-hotkey;
+                        recording: root.setting-hotkey-recording && root.hotkey-target == 0;
+                        clicked => {
+                            if root.hotkey-system-managed {
+                                root.open-hotkey-settings();
+                            } else {
+                                root.hotkey-target = 0;
+                                root.setting-hotkey-recording = true;
+                                root.focus-hotkey-recorder();
+                            }
                         }
                     }
                 }
-            }
-            SettingCard {
-                title: "Auto copy";
-                subtitle: "Copy the first format as soon as you pick";
-                Switch {
-                    label: "Auto copy";
-                    checked: root.setting-autocopy;
-                    toggled(on) => { root.setting-autocopy = on; root.settings-changed(); }
+                SettingCard {
+                    title: "Auto copy";
+                    subtitle: "Copy the first format as soon as you pick";
+                    Switch {
+                        label: "Auto copy";
+                        checked: root.setting-autocopy;
+                        toggled(on) => { root.setting-autocopy = on; root.settings-changed(); }
+                    }
                 }
-            }
-            SettingCard {
-                title: "Minimize on pick";
-                subtitle: "Hide the window while you pick";
-                Switch {
-                    label: "Minimize on pick";
-                    checked: root.setting-minimize;
-                    toggled(on) => { root.setting-minimize = on; root.settings-changed(); }
+                SettingCard {
+                    title: "Minimize on pick";
+                    subtitle: "Hide the window while you pick";
+                    Switch {
+                        label: "Minimize on pick";
+                        checked: root.setting-minimize;
+                        toggled(on) => { root.setting-minimize = on; root.settings-changed(); }
+                    }
                 }
-            }
-            SettingCard {
-                title: "Show color name";
-                subtitle: "On the color card and the shades";
-                Switch {
-                    label: "Show color name";
-                    checked: root.setting-show-name;
-                    toggled(on) => { root.setting-show-name = on; root.settings-changed(); }
+                SettingCard {
+                    title: "Show color name";
+                    subtitle: "On the color card and the shades";
+                    Switch {
+                        label: "Show color name";
+                        checked: root.setting-show-name;
+                        toggled(on) => { root.setting-show-name = on; root.settings-changed(); }
+                    }
                 }
-            }
-            SettingCard {
-                title: "Color card style";
-                subtitle: "Solid shows the exact color. Gradient adds a sheen.";
-                Segmented {
-                    options: ["Solid", "Gradient"];
-                    selected: root.setting-card-gradient ? 1 : 0;
-                    picked(i) => { root.setting-card-gradient = i == 1; root.settings-changed(); }
+                SettingCard {
+                    title: "Formats";
+                    subtitle: "Choose the formats and their order";
+                    PillButton {
+                        text: "Customize";
+                        clicked => { root.formats-open = true; }
+                    }
                 }
-            }
-            SettingCard {
-                title: "Formats button";
-                subtitle: "Show the formats button in the header";
-                Switch {
-                    label: "Formats button";
-                    checked: root.setting-formats-button;
-                    toggled(on) => { root.setting-formats-button = on; root.settings-changed(); }
-                }
-            }
-            if !root.setting-formats-button : SettingCard {
-                title: "Formats";
-                subtitle: "Choose the formats and their order";
-                PillButton {
-                    text: "Customize";
-                    clicked => { root.formats-open = true; }
-                }
-            }
-            SettingCard {
-                title: "History";
-                subtitle: "The last 500 colors. Clear keeps only the current one.";
-                PillButton {
-                    text: "Clear";
-                    clicked => { root.clear-history(); }
-                }
-            }
-
-            SectionLabel { text: "COLOR EDITOR"; }
-
-            SettingCard {
-                title: "Cancel forgets the edit";
-                subtitle: "Off: Cancel keeps it, like clicking outside";
-                Switch {
-                    label: "Cancel forgets the edit";
-                    checked: root.setting-editor-cancel-forgets;
-                    toggled(on) => { root.setting-editor-cancel-forgets = on; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Keep the edit after a restart";
-                subtitle: "Reopen the editor where you left it";
-                Switch {
-                    label: "Keep the edit after a restart";
-                    checked: root.setting-editor-keep;
-                    toggled(on) => { root.setting-editor-keep = on; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Start fresh when the color changes";
-                subtitle: "A new pick, a history color or a search result resets the edit";
-                Switch {
-                    label: "Start fresh when the color changes";
-                    checked: root.setting-editor-reset;
-                    toggled(on) => { root.setting-editor-reset = on; root.settings-changed(); }
+                SettingCard {
+                    title: "History";
+                    subtitle: "The last 500 colors. Clear keeps only the current one.";
+                    PillButton {
+                        text: "Clear";
+                        clicked => { root.clear-history(); }
+                    }
                 }
             }
         }
 
-        if !root.about-open && (root.settings-scope == 0 || root.settings-scope == 2) : VerticalLayout {
+        if !root.about-open : VerticalLayout {
             spacing: 10px;
-            SectionLabel { text: "TEXT EXTRACTOR"; }
+            SectionLabel { text: "Color editor"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Cancel forgets the edit";
+                    subtitle: "Off: Cancel keeps it, like clicking outside";
+                    Switch {
+                        label: "Cancel forgets the edit";
+                        checked: root.setting-editor-cancel-forgets;
+                        toggled(on) => { root.setting-editor-cancel-forgets = on; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Keep the edit after a restart";
+                    subtitle: "Reopen the editor where you left it";
+                    Switch {
+                        label: "Keep the edit after a restart";
+                        checked: root.setting-editor-keep;
+                        toggled(on) => { root.setting-editor-keep = on; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Start fresh when the color changes";
+                    subtitle: "A new pick, a history color or a search result resets the edit";
+                    Switch {
+                        label: "Start fresh when the color changes";
+                        checked: root.setting-editor-reset;
+                        toggled(on) => { root.setting-editor-reset = on; root.settings-changed(); }
+                    }
+                }
+            }
+        }
 
-            SettingCard {
-                title: "Hotkey";
-                subtitle: root.hotkey-system-managed ? "Your desktop manages it. Click to change it in System Settings."
-                    : root.setting-hotkey-recording && root.hotkey-target == 1 ? "Press the new keys, or Esc to cancel"
-                    : "Starts a capture from anywhere";
-                PillButton {
-                    text: root.hotkey-system-managed ? (root.text-hotkey-display == "" ? "Not set" : root.text-hotkey-display)
-                        : root.setting-hotkey-recording && root.hotkey-target == 1 ? "Press keys…" : root.setting-text-hotkey;
-                    highlighted: root.setting-hotkey-recording && root.hotkey-target == 1;
-                    clicked => {
-                        if root.hotkey-system-managed {
-                            root.open-hotkey-settings();
-                        } else {
-                            root.hotkey-target = 1;
-                            root.setting-hotkey-recording = true;
-                            root.focus-hotkey-recorder();
+        if !root.about-open : VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "Text Extractor"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Hotkey";
+                    subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
+                    HotkeyControl {
+                        keys: root.hotkey-system-managed ? root.text-hotkey-display : root.setting-text-hotkey;
+                        recording: root.setting-hotkey-recording && root.hotkey-target == 1;
+                        clicked => {
+                            if root.hotkey-system-managed {
+                                root.open-hotkey-settings();
+                            } else {
+                                root.hotkey-target = 1;
+                                root.setting-hotkey-recording = true;
+                                root.focus-hotkey-recorder();
+                            }
                         }
                     }
                 }
-            }
-            SettingCard {
-                title: "After selecting text";
-                subtitle: root.setting-text-tools ? "Copy, Copy as one line, Open or Find font, on the selection (Enter copies)"
-                    : "The text is copied and the capture closes. Find font needs Show tools";
-                Segmented {
-                    options: ["Show tools", "Copy and close"];
-                    selected: root.setting-text-tools ? 0 : 1;
-                    picked(i) => { root.setting-text-tools = i == 0; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Stay minimized";
-                subtitle: "Minimize Archtoys for a capture, and keep it minimized afterwards";
-                Switch {
-                    label: "Stay minimized";
-                    checked: root.setting-text-stay-minimized;
-                    toggled(on) => { root.setting-text-stay-minimized = on; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Line breaks";
-                subtitle: "Keep them for code and lists, join them for paragraphs";
-                Segmented {
-                    options: ["Keep", "Join"];
-                    selected: root.setting-text-keep-lines ? 0 : 1;
-                    picked(i) => { root.setting-text-keep-lines = i == 0; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Engine";
-                subtitle: root.text-state != 2 ? root.text-engine-info
-                    : root.text-engine-info + (root.text-update == 0 ? " · checking for updates…"
-                        : root.text-update == 1 ? " · up to date"
-                        : root.text-update == 2 ? " · an update is available" : "");
-                // installed: "Update" only when there is one (or it couldn't tell)
-                if root.text-state != 2 || root.text-update >= 2 : PillButton {
-                    text: root.text-state == 2 ? "Update" : "Turn on";
-                    highlighted: root.text-state == 2 && root.text-update == 2;
-                    clicked => { root.text-turn-on(); }
-                }
-            }
-            SettingCard {
-                title: "Languages";
-                subtitle: root.text-languages-info;
-                PillButton {
-                    text: "Delete";
-                    clicked => { root.text-delete-languages(); }
-                }
-            }
-            SettingCard {
-                title: "History";
-                subtitle: "Text only, the last 500";
-                PillButton {
-                    text: "Clear";
-                    clicked => { root.text-clear(); }
-                }
-            }
-
-            SectionLabel { text: "FONT FINDER"; }
-            SettingCard {
-                title: "Find fonts online";
-                subtitle: "Download fonts from Google Fonts while searching. Off: only the fonts on your computer";
-                Switch {
-                    label: "Find fonts online";
-                    checked: FontFinder.online;
-                    toggled(on) => { FontFinder.online-changed(on); root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Downloaded fonts";
-                subtitle: FontFinder.fonts-info;
-                PillButton {
-                    text: "Delete";
-                    clicked => { root.confirm-fonts = true; }
-                }
-            }
-            if root.confirm-fonts : Rectangle {
-                border-radius: 14px;
-                background: Skin.surface;
-                border-width: 1px;
-                border-color: Skin.border;
-                height: confirm.preferred-height;
-                confirm := VerticalLayout {
-                    padding: 18px;
-                    spacing: 10px;
-                    Text { text: "Delete the downloaded fonts?"; color: Skin.text-main; font-size: 16px; font-weight: 700; }
-                    Text {
-                        text: "The next font searches will download them again, so they'll be slower. Your history and its answers stay.";
-                        color: Skin.text-muted;
-                        font-size: 13px;
-                        wrap: word-wrap;
+                SettingCard {
+                    title: "After selecting text";
+                    subtitle: root.setting-text-tools ? "Copy, Copy as one line, Open or Find font, on the selection (Enter copies)"
+                        : "The text is copied and the capture closes. Find font needs Show tools";
+                    Segmented {
+                        options: ["Show tools", "Copy and close"];
+                        selected: root.setting-text-tools ? 0 : 1;
+                        picked(i) => { root.setting-text-tools = i == 0; root.settings-changed(); }
                     }
-                    HorizontalLayout {
-                        alignment: end;
+                }
+                SettingCard {
+                    title: "Stay minimized";
+                    subtitle: "Minimize Archtoys for a capture, and keep it minimized afterwards";
+                    Switch {
+                        label: "Stay minimized";
+                        checked: root.setting-text-stay-minimized;
+                        toggled(on) => { root.setting-text-stay-minimized = on; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Line breaks";
+                    subtitle: "Keep them for code and lists, join them for paragraphs";
+                    Segmented {
+                        options: ["Keep", "Join"];
+                        selected: root.setting-text-keep-lines ? 0 : 1;
+                        picked(i) => { root.setting-text-keep-lines = i == 0; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Engine";
+                    subtitle: root.text-state != 2 ? root.text-engine-info
+                        : root.text-engine-info + (root.text-update == 0 ? " · checking for updates…"
+                            : root.text-update == 1 ? " · up to date"
+                            : root.text-update == 2 ? " · an update is available" : "");
+                    // installed: "Update" only when there is one (or it couldn't tell)
+                    if root.text-state != 2 || root.text-update >= 2 : PillButton {
+                        text: root.text-state == 2 ? "Update" : "Turn on";
+                        highlighted: root.text-state == 2 && root.text-update == 2;
+                        clicked => { root.text-turn-on(); }
+                    }
+                }
+                SettingCard {
+                    title: "Languages";
+                    subtitle: root.text-languages-info;
+                    PillButton {
+                        text: "Delete";
+                        clicked => { root.text-delete-languages(); }
+                    }
+                }
+                SettingCard {
+                    title: "History";
+                    subtitle: "Text only, the last 500";
+                    PillButton {
+                        text: "Clear";
+                        clicked => { root.text-clear(); }
+                    }
+                }
+            }
+        }
+
+        if !root.about-open : VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "Font finder"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Find fonts online";
+                    subtitle: "Download fonts from Google Fonts while searching. Off: only the fonts on your computer";
+                    Switch {
+                        label: "Find fonts online";
+                        checked: FontFinder.online;
+                        toggled(on) => { FontFinder.online-changed(on); root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Downloaded fonts";
+                    subtitle: FontFinder.fonts-info;
+                    PillButton {
+                        text: "Delete";
+                        clicked => { root.confirm-fonts = true; }
+                    }
+                }
+                if root.confirm-fonts : Rectangle {
+                    height: confirm.preferred-height;
+                    Rectangle {
+                        y: 0;
+                        height: 1px;
+                        background: Skin.pick(#ecedf00f, #16171a12);
+                    }
+                    confirm := VerticalLayout {
+                        padding: 18px;
                         spacing: 10px;
-                        PillButton { text: "Keep"; clicked => { root.confirm-fonts = false; } }
-                        PillButton { text: "Delete"; danger: true; clicked => { root.confirm-fonts = false; FontFinder.delete-fonts(); } }
+                        Text { text: "Delete the downloaded fonts?"; color: Skin.text-main; font-size: 15px; font-weight: 500; }
+                        Text {
+                            text: "The next font searches will download them again, so they'll be slower. Your history and its answers stay.";
+                            color: Skin.text-muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 10px;
+                            PillButton { text: "Keep"; clicked => { root.confirm-fonts = false; } }
+                            PillButton { text: "Delete"; danger: true; clicked => { root.confirm-fonts = false; FontFinder.delete-fonts(); } }
+                        }
                     }
                 }
-            }
-            SettingCard {
-                title: "Saved pictures";
-                subtitle: FontFinder.pictures-info;
-                PillButton {
-                    text: "Delete";
-                    clicked => { FontFinder.delete-pictures(); }
+                SettingCard {
+                    title: "Saved pictures";
+                    subtitle: FontFinder.pictures-info;
+                    PillButton {
+                        text: "Delete";
+                        clicked => { FontFinder.delete-pictures(); }
+                    }
                 }
             }
         }
 
-        if !root.about-open && (root.settings-scope == 0 || root.settings-scope == 3) : VerticalLayout {
+        if !root.about-open : VerticalLayout {
             spacing: 10px;
-            SectionLabel { text: "SCREEN RULER"; }
-
-            SettingCard {
-                title: "Hotkey";
-                subtitle: root.hotkey-system-managed ? "Your desktop manages it. Click to change it in System Settings."
-                    : root.setting-hotkey-recording && root.hotkey-target == 2 ? "Press the new keys, or Esc to cancel"
-                    : "Opens the ruler from anywhere";
-                PillButton {
-                    text: root.hotkey-system-managed ? (root.ruler-hotkey-display == "" ? "Not set" : root.ruler-hotkey-display)
-                        : root.setting-hotkey-recording && root.hotkey-target == 2 ? "Press keys…" : root.setting-ruler-hotkey;
-                    highlighted: root.setting-hotkey-recording && root.hotkey-target == 2;
-                    clicked => {
-                        if root.hotkey-system-managed {
-                            root.open-hotkey-settings();
-                        } else {
-                            root.hotkey-target = 2;
-                            root.setting-hotkey-recording = true;
-                            root.focus-hotkey-recorder();
+            SectionLabel { text: "Screen Ruler"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Hotkey";
+                    subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
+                    HotkeyControl {
+                        keys: root.hotkey-system-managed ? root.ruler-hotkey-display : root.setting-ruler-hotkey;
+                        recording: root.setting-hotkey-recording && root.hotkey-target == 2;
+                        clicked => {
+                            if root.hotkey-system-managed {
+                                root.open-hotkey-settings();
+                            } else {
+                                root.hotkey-target = 2;
+                                root.setting-hotkey-recording = true;
+                                root.focus-hotkey-recorder();
+                            }
                         }
                     }
                 }
-            }
-            SettingCard {
-                title: "Change the tolerance with";
-                subtitle: "How much a color must differ to be an edge";
-                Segmented {
-                    options: ["Scroll wheel", "− and + buttons"];
-                    selected: root.setting-ruler-buttons ? 1 : 0;
-                    picked(i) => { root.setting-ruler-buttons = i == 1; root.settings-changed(); }
+                SettingCard {
+                    title: "Change the tolerance with";
+                    subtitle: "How much a color must differ to be an edge";
+                    Segmented {
+                        options: ["Scroll wheel", "− and + buttons"];
+                        selected: root.setting-ruler-buttons ? 1 : 0;
+                        picked(i) => { root.setting-ruler-buttons = i == 1; root.settings-changed(); }
+                    }
                 }
-            }
-            SettingCard {
-                title: "Mode when it opens";
-                subtitle: "The last one you used, or always one";
-                ComboBox {
-                    model: ["Last used", "Bounds", "Spacing", "Horizontal", "Vertical"];
-                    current-index: root.setting-ruler-start;
-                    selected => { root.setting-ruler-start = self.current-index; root.settings-changed(); }
+                SettingCard {
+                    title: "Mode when it opens";
+                    subtitle: "The last one you used, or always one";
+                    ComboBox {
+                        model: ["Last used", "Bounds", "Spacing", "Horizontal", "Vertical"];
+                        current-index: root.setting-ruler-start;
+                        selected => { root.setting-ruler-start = self.current-index; root.settings-changed(); }
+                    }
                 }
-            }
-            SettingCard {
-                title: "Units";
-                subtitle: "cm and inches when the screen reports its size";
-                Segmented {
-                    options: ["px", "cm", "in"];
-                    selected: root.setting-ruler-units;
-                    picked(i) => { root.setting-ruler-units = i; root.settings-changed(); }
+                SettingCard {
+                    title: "Units";
+                    subtitle: "cm and inches when the screen reports its size";
+                    Segmented {
+                        options: ["px", "cm", "in"];
+                        selected: root.setting-ruler-units;
+                        picked(i) => { root.setting-ruler-units = i; root.settings-changed(); }
+                    }
                 }
-            }
-            if root.several-screens : SettingCard {
-                title: "Across screens";
-                subtitle: root.setting-ruler-cross ? "A measure can go on to the next screen"
-                    : "A measure stops at the edge of its screen";
-                Switch {
-                    label: "Across screens";
-                    checked: root.setting-ruler-cross;
-                    toggled(on) => { root.setting-ruler-cross = on; root.settings-changed(); }
+                if root.several-screens : SettingCard {
+                    title: "Across screens";
+                    subtitle: root.setting-ruler-cross ? "A measure can go on to the next screen"
+                        : "A measure stops at the edge of its screen";
+                    Switch {
+                        label: "Across screens";
+                        checked: root.setting-ruler-cross;
+                        toggled(on) => { root.setting-ruler-cross = on; root.settings-changed(); }
+                    }
                 }
-            }
-            SettingCard {
-                title: "History";
-                subtitle: "Sizes only, the last 500";
-                PillButton {
-                    text: "Clear";
-                    clicked => { root.ruler-clear(); }
+                SettingCard {
+                    title: "History";
+                    subtitle: "Sizes only, the last 500";
+                    PillButton {
+                        text: "Clear";
+                        clicked => { root.ruler-clear(); }
+                    }
                 }
             }
         }
@@ -466,36 +525,34 @@ export component SettingsPage inherits ScrollView {
         // on Home (one place for it).
         if !root.about-open : VerticalLayout {
             spacing: 10px;
-            SectionLabel { text: "MICRO-TOYS"; }
-
-            SettingCard {
-                title: "Image Resizer: a notification when it's done";
-                subtitle: "How many pictures were resized, and where they were saved";
-                Switch {
-                    label: "Image Resizer notification";
-                    checked: Resizer.notify;
-                    toggled(on) => { Resizer.notify = on; root.settings-changed(); }
-                }
-            }
-
-            SettingCard {
-                title: "Screenshot to clipboard hotkey";
-                subtitle: root.hotkey-system-managed ? "Your desktop manages it. Click to change it in System Settings."
-                    : root.setting-hotkey-recording && root.hotkey-target == 3 ? "Press the new keys, or Esc to cancel"
-                    : "Starts a screenshot from anywhere";
-                PillButton {
-                    // off on Wayland, the desktop holds nothing for it yet: what it asks for
-                    text: root.hotkey-system-managed && root.screenshot-hotkey-display != "" ? root.screenshot-hotkey-display
-                        : root.setting-hotkey-recording && root.hotkey-target == 3 ? "Press keys…" : root.setting-screenshot-hotkey;
-                    highlighted: root.setting-hotkey-recording && root.hotkey-target == 3;
-                    clicked => {
-                        if root.hotkey-system-managed {
-                            root.open-hotkey-settings();
-                        } else {
-                            root.hotkey-target = 3;
-                            root.setting-hotkey-recording = true;
-                            root.focus-hotkey-recorder();
+            SectionLabel { text: "Micro-toys"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Screenshot to clipboard hotkey";
+                    subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
+                    HotkeyControl {
+                        // off on Wayland, the desktop holds nothing for it yet: what it asks for
+                        keys: root.hotkey-system-managed && root.screenshot-hotkey-display != "" ? root.screenshot-hotkey-display : root.setting-screenshot-hotkey;
+                        recording: root.setting-hotkey-recording && root.hotkey-target == 3;
+                        clicked => {
+                            if root.hotkey-system-managed {
+                                root.open-hotkey-settings();
+                            } else {
+                                root.hotkey-target = 3;
+                                root.setting-hotkey-recording = true;
+                                root.focus-hotkey-recorder();
+                            }
                         }
+                    }
+                }
+                SettingCard {
+                    title: "Image Resizer: a notification when it's done";
+                    subtitle: "How many pictures were resized, and where they were saved";
+                    Switch {
+                        label: "Image Resizer notification";
+                        checked: Resizer.notify;
+                        toggled(on) => { Resizer.notify = on; root.settings-changed(); }
                     }
                 }
             }
@@ -503,88 +560,98 @@ export component SettingsPage inherits ScrollView {
 
         if !root.about-open : VerticalLayout {
             spacing: 10px;
-            SectionLabel { text: "APP"; }
-
-            SettingCard {
-                title: "Reduce motion";
-                subtitle: "Fewer moving things: the font search shows its best guess instead of changing fonts";
-                Switch {
-                    label: "Reduce motion";
-                    checked: root.setting-reduce-motion;
-                    toggled(on) => { root.setting-reduce-motion = on; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Check for updates";
-                subtitle: Updater.check-status != "" ? Updater.check-status : "Once a day, after Archtoys starts";
-                HorizontalLayout {
-                    spacing: 10px;
-                    PillButton {
-                        text: "Check now";
-                        clicked => { Updater.check-now(); }
+            SectionLabel { text: "App"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Theme";
+                    Segmented {
+                        options: ["Light", "Dark", "Desktop"];
+                        selected: Skin.theme;
+                        picked(i) => { Skin.theme = i; root.settings-changed(); }
                     }
-                    VerticalLayout {
-                        alignment: center;
-                        Switch {
-                            label: "Check for updates";
-                            checked: Updater.check;
-                            toggled(on) => { Updater.check = on; root.settings-changed(); }
+                }
+                SettingCard {
+                    title: "Aurora glow";
+                    subtitle: "A soft glow behind the window in the color you picked last";
+                    Switch {
+                        label: "Aurora glow";
+                        checked: root.setting-aurora;
+                        toggled(on) => { root.setting-aurora = on; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Start on login";
+                    Switch {
+                        label: "Start on login";
+                        checked: root.setting-autostart;
+                        toggled(on) => { root.setting-autostart = on; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Minimize to tray on close";
+                    subtitle: "Keep running in the tray when you close the window";
+                    Switch {
+                        label: "Minimize to tray on close";
+                        checked: root.setting-minimize-tray;
+                        toggled(on) => { root.setting-minimize-tray = on; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Reduce motion";
+                    subtitle: "Fewer moving things: the font search shows its best guess instead of changing fonts";
+                    Switch {
+                        label: "Reduce motion";
+                        checked: root.setting-reduce-motion;
+                        toggled(on) => { root.setting-reduce-motion = on; root.settings-changed(); }
+                    }
+                }
+                SettingCard {
+                    title: "Check for updates";
+                    subtitle: Updater.check-status != "" ? Updater.check-status : "Once a day, after Archtoys starts";
+                    HorizontalLayout {
+                        spacing: 14px;
+                        PillButton {
+                            text: "Check now";
+                            clicked => { Updater.check-now(); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Switch {
+                                label: "Check for updates";
+                                checked: Updater.check;
+                                toggled(on) => { Updater.check = on; root.settings-changed(); }
+                            }
                         }
                     }
                 }
-            }
-            SettingCard {
-                title: "Start on login";
-                subtitle: "Launch Archtoys in the tray";
-                Switch {
-                    label: "Start on login";
-                    checked: root.setting-autostart;
-                    toggled(on) => { root.setting-autostart = on; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Minimize to tray on close";
-                subtitle: "Keep running in the tray when you close the window";
-                Switch {
-                    label: "Minimize to tray on close";
-                    checked: root.setting-minimize-tray;
-                    toggled(on) => { root.setting-minimize-tray = on; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "Theme";
-                Segmented {
-                    options: ["Light", "Dark", "System"];
-                    selected: Skin.theme;
-                    picked(i) => { Skin.theme = i; root.settings-changed(); }
-                }
-            }
-            SettingCard {
-                title: "About Archtoys";
-                subtitle: "Version, credits and licences";
-                PillButton {
-                    text: "Open";
-                    clicked => {
-                        root.about-open = true;
-                        root.content-y = 0;
+                SettingCard {
+                    title: "About Archtoys";
+                    subtitle: "Version, credits and licences";
+                    PillButton {
+                        text: "Open";
+                        clicked => {
+                            root.about-open = true;
+                            root.content-y = 0;
+                        }
                     }
                 }
-            }
-            SettingCard {
-                title: "Buy me a coffee";
-                subtitle: "If Archtoys saves you time, a one-time tip helps keep it going";
-                PillButton {
-                    text: "Support";
-                    clicked => { root.buy-coffee(); }
+                SettingCard {
+                    title: "Buy me a coffee";
+                    subtitle: "If Archtoys saves you time, a one-time tip helps keep it going";
+                    PillButton {
+                        text: "Support";
+                        clicked => { root.buy-coffee(); }
+                    }
                 }
-            }
-            SettingCard {
-                title: "Report a problem";
-                subtitle: "Opens a GitHub issue with the app and system details filled in";
-                PillButton {
-                    text: "Report";
-                    danger: true;
-                    clicked => { root.report-problem(); }
+                SettingCard {
+                    title: "Report a problem";
+                    subtitle: "Opens a GitHub issue with the app and system details filled in";
+                    PillButton {
+                        text: "Report";
+                        danger: true;
+                        clicked => { root.report-problem(); }
+                    }
                 }
             }
         }
@@ -604,7 +671,7 @@ export component SettingsPage inherits ScrollView {
                 font-size: 12px;
                 wrap: word-wrap;
             }
-            SectionLabel { text: "MADE WITH"; }
+            SectionLabel { text: "Made with"; }
             Rectangle {
                 border-radius: 14px;
                 background: Skin.surface;
@@ -616,56 +683,59 @@ export component SettingsPage inherits ScrollView {
                     AboutSlint { }
                 }
             }
-            SectionLabel { text: "CREDITS"; }
-            SettingCard {
-                title: "Tesseract OCR";
-                subtitle: "Reads the text · Apache-2.0 · installed from your system's packages";
-                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/tesseract-ocr/tesseract"); } }
-            }
-            SettingCard {
-                title: "Tesseract language data";
-                subtitle: "Downloaded when a language is first needed · Apache-2.0";
-                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/tesseract-ocr/tessdata_fast"); } }
-            }
-            SettingCard {
-                title: "whatlang";
-                subtitle: "Tells which language a text is in · MIT";
-                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/greyblake/whatlang-rs"); } }
-            }
-            SettingCard {
-                title: "Color names by David Aerne";
-                subtitle: "The 32,000 color names (meodai/color-names) · MIT";
-                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/meodai/color-names"); } }
-            }
-            SettingCard {
-                title: "PixelKit by Kuucheen";
-                subtitle: "The idea for the Screen Ruler · MIT";
-                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/Kuucheen/PixelKit"); } }
-            }
-            SettingCard {
-                title: "Vorssaint";
-                subtitle: "The idea for Awake (vorssaint-utils)";
-                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/vorssaint/vorssaint-utils"); } }
-            }
-            SettingCard {
-                title: "Tiling Shell and Linux-PowerToys by domferr";
-                subtitle: "Ideas for the GNOME helper (written for Archtoys, no code copied) · GPL";
-                PillButton { text: "Website"; clicked => { root.open-link("https://github.com/domferr/tilingshell"); } }
-            }
-            SettingCard {
-                title: "ImageMagick";
-                subtitle: "Resizes the pictures for Image Resizer, from your system's packages · ImageMagick License";
-                PillButton { text: "Website"; clicked => { root.open-link("https://imagemagick.org"); } }
-            }
-            SettingCard {
-                title: "Slint";
-                subtitle: "The user interface toolkit · Royalty-free license 2.0";
-                PillButton { text: "Website"; clicked => { root.open-link("https://slint.dev"); } }
-            }
-            SettingCard {
-                title: "Open-source licences";
-                subtitle: "Every library Archtoys is built from, with its licence";
-                PillButton { text: "Show"; clicked => { root.open-licenses(); } }
+            SectionLabel { text: "Credits"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Tesseract OCR";
+                    subtitle: "Reads the text · Apache-2.0 · installed from your system's packages";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/tesseract-ocr/tesseract"); } }
+                }
+                SettingCard {
+                    title: "Tesseract language data";
+                    subtitle: "Downloaded when a language is first needed · Apache-2.0";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/tesseract-ocr/tessdata_fast"); } }
+                }
+                SettingCard {
+                    title: "whatlang";
+                    subtitle: "Tells which language a text is in · MIT";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/greyblake/whatlang-rs"); } }
+                }
+                SettingCard {
+                    title: "Color names by David Aerne";
+                    subtitle: "The color names (meodai/color-names) · MIT";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/meodai/color-names"); } }
+                }
+                SettingCard {
+                    title: "PixelKit by Kuucheen";
+                    subtitle: "The idea for the Screen Ruler · MIT";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/Kuucheen/PixelKit"); } }
+                }
+                SettingCard {
+                    title: "Vorssaint";
+                    subtitle: "The idea for Awake (vorssaint-utils)";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/vorssaint/vorssaint-utils"); } }
+                }
+                SettingCard {
+                    title: "Tiling Shell and Linux-PowerToys by domferr";
+                    subtitle: "Ideas for the GNOME helper (written for Archtoys, no code copied) · GPL";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/domferr/tilingshell"); } }
+                }
+                SettingCard {
+                    title: "ImageMagick";
+                    subtitle: "Resizes the pictures for Image Resizer, from your system's packages · ImageMagick License";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://imagemagick.org"); } }
+                }
+                SettingCard {
+                    title: "Slint";
+                    subtitle: "The user interface toolkit · Royalty-free license 2.0";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://slint.dev"); } }
+                }
+                SettingCard {
+                    title: "Open-source licences";
+                    subtitle: "Every library Archtoys is built from, with its licence";
+                    PillButton { text: "Show"; clicked => { root.open-licenses(); } }
+                }
             }
         }
     }

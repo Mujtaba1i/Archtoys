@@ -3,12 +3,14 @@
 // its "Until..." dialog and the tray panel all read it. Each window has its
 // own copy of a global, so Rust fills the panel's too.
 import { ScrollView } from "std-widgets.slint";
-import { Skin, PillButton, Switch } from "common.slint";
+import { Skin, PillButton, Switch, CardButton, SectionLabel } from "common.slint";
 
 export global Awake {
     in-out property <bool> running;
-    // "1:25:40"
+    // "14:59", "1:25:00"
     in property <string> left;
+    // "35 min of 2 h gone"
+    in property <string> gone;
     // "1:25 left" (Home's badge)
     in property <string> left-short;
     // "Awake until 4:30 PM", "Until you turn it off"
@@ -43,95 +45,131 @@ export global Awake {
 }
 
 // The coffee cup. `steaming`: the steam rises the whole time. `puff`: it
-// rises for a moment (the sidebar's easter egg). Neither: still steam when
-// `hot`, none when off.
+// rises for a moment (the sidebar's easter egg). Neither: no steam (mockups 14, 29b).
 export component AwakeCup inherits Rectangle {
     in property <length> size: 24px;
     in property <color> ink: Skin.icon-tint;
-    in property <bool> hot;
     in property <bool> steaming;
     in property <bool> puff;
-    in property <length> stroke: 2px;
+    // the middle wisp's top in the 24 box: 2 for the sidebar's puff, 3.5 in the ring (mockup 14)
+    in property <float> steam-top: 2;
+    // the mockups' icons: 1.5 in a 24 box
+    in property <length> stroke: root.size * 1.5 / 24;
     width: root.size;
     height: root.size;
     property <bool> moving: root.steaming || root.puff;
+    // a Path fits its stroke inside its box, an svg doesn't: grow it by the stroke
     Path {
-        width: 100%;
-        height: 100%;
+        x: -root.stroke / 2;
+        y: -root.stroke / 2;
+        width: root.size + root.stroke;
+        height: root.size + root.stroke;
         viewbox-width: 24;
         viewbox-height: 24;
         stroke: root.ink;
         stroke-width: root.stroke;
-        commands: "M 5 9 L 16 9 L 16 14 A 5 5 0 0 1 11 19 L 10 19 A 5 5 0 0 1 5 14 Z M 16 10 L 17.5 10 A 2.5 2.5 0 0 1 17.5 15 L 16 15";
+        commands: "M 5 10 L 17 10 L 17 15 A 5 5 0 0 1 12 20 L 10 20 A 5 5 0 0 1 5 15 Z M 17 11 L 18.5 11 A 2.5 2.5 0 0 1 18.5 16 L 17 16";
     }
-    // the three wisps of steam, each rising and fading a little after the one before
+    // the three wisps of steam (the middle one higher), rising and fading one
+    // a little after the other while it steams
     for i in [0, 1, 2] : Rectangle {
-        property <float> phase: root.moving ? Math.mod(animation-tick() / 2000ms + i * 0.3, 1) : 0.5;
-        visible: root.hot || root.moving;
+        // 2 s each, the next one 0.6 s later (mockup 14)
+        property <float> phase: root.moving ? Math.mod(animation-tick() / 2000ms + 1 - i * 0.3, 1) : 0.5;
         x: root.size * (8 + 3 * i) / 24 - root.stroke / 2;
-        y: root.size * (2.5 + (root.moving ? 2 - 6 * self.phase : 0)) / 24;
+        y: root.size * ((i == 1 ? root.steam-top : root.steam-top + 1) + (root.moving ? 2 - 6 * self.phase : 0)) / 24 - root.stroke / 2;
         width: root.stroke;
-        height: root.size * 3 / 24;
+        height: root.size * 3 / 24 + root.stroke;
         border-radius: root.stroke / 2;
         background: root.ink;
-        opacity: !root.moving ? 1 : self.phase < 0.4 ? self.phase / 0.4 : (1 - self.phase) / 0.6;
+        opacity: !root.moving ? 0 : self.phase < 0.4 ? self.phase / 0.4 : (1 - self.phase) / 0.6;
     }
 }
 
-// A ring that empties as the time runs out.
+// The time left (mockup 14): a 180 ring in a 100 box, r 44, 3.5 wide. The
+// arc is the time left, from a dot where the time gone ends round to the top.
 component TimeRing inherits Rectangle {
     in property <float> fraction;
-    in property <length> size: 96px;
+    in property <length> size: 180px;
+    // in the 100 box: the ring's width, the cup's place and scale (the panel: 5, 29, 1.75)
+    in property <float> stroke: 3.5;
+    in property <float> cup-at: 31;
+    in property <float> cup-scale: 1.6;
+    in property <bool> dot: true;
     width: root.size;
     height: root.size;
+    property <float> k: self.width / 100px;
+    // a Path fits its stroke inside its box, an svg doesn't: the Paths grow by it
+    property <length> line: root.stroke * 1px * root.k;
     property <float> f: Math.clamp(root.fraction, 0.001, 0.999);
-    property <float> angle: root.f * 2 * 3.14159265;
+    // where the time gone ends, clockwise from the top
+    property <float> a: (1 - root.f) * 2 * 3.14159265;
+    property <float> dot-x: 50 + 44 * Math.sin(root.a * 1rad);
+    property <float> dot-y: 50 - 44 * Math.cos(root.a * 1rad);
     Path {
-        width: 100%;
-        height: 100%;
+        x: -root.line / 2;
+        y: -root.line / 2;
+        width: root.width + root.line;
+        height: root.height + root.line;
         viewbox-width: 100;
         viewbox-height: 100;
-        stroke: Skin.track;
-        stroke-width: 7px;
+        stroke: Skin.pick(#26272b, #e6e6e3);
+        stroke-width: root.line;
         commands: "M 50 6 A 44 44 0 1 1 49.99 6";
     }
     Path {
-        width: 100%;
-        height: 100%;
+        x: -root.line / 2;
+        y: -root.line / 2;
+        width: root.width + root.line;
+        height: root.height + root.line;
         viewbox-width: 100;
         viewbox-height: 100;
         stroke: Skin.aurora-accent;
-        stroke-width: 7px;
-        commands: "M 50 6 A 44 44 0 \{root.angle > 3.14159265 ? 1 : 0} 1 \{50 + 44 * Math.sin(root.angle * 1rad)} \{50 - 44 * Math.cos(root.angle * 1rad)}";
+        stroke-width: root.line;
+        stroke-line-cap: round;
+        commands: "M \{root.dot-x} \{root.dot-y} A 44 44 0 \{root.f > 0.5 ? 1 : 0} 1 50 6";
     }
+    // the dot: r 3.6 in the page's color, a 1.6 ring
+    if root.dot : Rectangle {
+        width: (3.6 + 0.8) * 2px * root.k;
+        height: self.width;
+        x: root.dot-x * 1px * root.k - self.width / 2;
+        y: root.dot-y * 1px * root.k - self.height / 2;
+        border-radius: self.width / 2;
+        background: Skin.bg-color;
+        border-width: 1.6px * root.k;
+        border-color: Skin.aurora-accent;
+    }
+    // the cup: the 24 box at 31, 31, scaled 1.6
     AwakeCup {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        size: root.size * 0.38;
+        x: root.cup-at * 1px * root.k;
+        y: root.cup-at * 1px * root.k;
+        size: 24px * root.cup-scale * root.k;
         ink: Skin.aurora-accent;
-        hot: true;
         steaming: true;
-        stroke: 2px;
+        steam-top: 3.5;
     }
 }
 
-// One length to choose (15m, ..., ∞, Until...).
+// One length to choose (15m, ..., ∞, Until…): mockup 14's 56 high, r 10.
 component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
-    in property <length> font: 20px;
-    in property <length> tall: 64px;
+    in property <length> font: 15px;
+    in property <string> family: Skin.mono;
+    in property <length> tall: 56px;
+    // the tray panel's are r 9 on the control color
+    in property <length> radius: 10px;
+    in property <color> base: Skin.surface;
     callback clicked;
     height: root.tall;
     // equal columns, whatever the label
     min-width: 0;
     preferred-width: 0;
     horizontal-stretch: 1;
-    border-radius: 14px;
-    background: root.selected ? Skin.aurora-accent.mix(Skin.surface, 0.2)
-        : touch.has-hover ? Skin.surface-hover : Skin.surface;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Skin.aurora-accent : Skin.border;
+    border-radius: root.radius;
+    background: root.selected ? Skin.pick(#26272b, #ffffff) : touch.has-hover ? Skin.surface-hover : root.base;
+    border-width: root.selected ? 1.5px : 1px;
+    border-color: root.selected ? Skin.aurora-accent : Skin.pick(#ecedf014, #16171a14);
     animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.text == "∞" ? "Until turned off" : root.text;
@@ -141,35 +179,30 @@ component Chip inherits Rectangle {
         text: root.text;
         color: Skin.text-main;
         font-size: root.font;
-        font-weight: 700;
+        font-family: root.family;
+        font-weight: 500;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-component SectionTitle inherits Text {
-    color: Skin.text-muted;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 1px;
-}
-
-// A number field of the "Until..." dialog.
+// A number field of the "Until…" dialog (mockup 25: 92x72, mono 40).
 component TimeField inherits Rectangle {
     in property <string> label;
     in-out property <string> value;
     callback edited();
-    width: 104px;
-    height: 80px;
-    border-radius: 14px;
+    width: 92px;
+    height: 72px;
+    border-radius: 12px;
     background: Skin.bg-color;
-    border-width: input.has-focus ? 2px : 1px;
-    border-color: input.has-focus ? Skin.aurora-accent : Skin.border;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Skin.aurora-accent : Skin.border-strong;
     input := TextInput {
         text <=> root.value;
+        font-family: Skin.mono;
         font-size: 40px;
-        font-weight: 700;
+        font-weight: 500;
         color: Skin.text-main;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -179,9 +212,35 @@ component TimeField inherits Rectangle {
     }
 }
 
-// The "Until..." dialog: hour and minute (and AM or PM on a 12-hour clock).
-component UntilDialog inherits Rectangle {
-    background: #05060899;
+// AM or PM in the dialog.
+component HalfDay inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    width: 56px;
+    height: 34px;
+    border-radius: 9px;
+    background: root.selected ? Skin.track : touch.has-hover ? Skin.surface-hover : Skin.control;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: root.selected ? Skin.text-main : Skin.text-muted;
+        font-family: Skin.mono;
+        font-size: 14px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The "Until…" dialog (mockup 25), over the whole window: hour and minute,
+// and AM or PM on a 12-hour clock.
+export component UntilDialog inherits Rectangle {
+    background: #08090a9e;
     TouchArea { clicked => { Awake.until-open = false; } }
     // Esc closes it, also while typing in a field (the key comes up to here)
     keys := FocusScope {
@@ -193,27 +252,30 @@ component UntilDialog inherits Rectangle {
             reject
         }
         card := Rectangle {
-            width: Math.min(500px, root.width - 32px);
+            width: Math.min(440px, root.width - 32px);
             height: body.preferred-height;
             x: (root.width - self.width) / 2;
-            y: Math.max(16px, (root.height - self.height) / 2 - 20px);
+            y: Math.max(16px, (root.height - self.height) / 2);
             background: Skin.surface;
             border-radius: 18px;
             border-width: 1px;
-            border-color: Skin.border;
+            border-color: Skin.pick(#ecedf01a, #16171a1a);
+            drop-shadow-blur: Skin.real-shadows ? 60px : 0px;
+            drop-shadow-offset-y: 24px;
+            drop-shadow-color: #00000099;
             TouchArea { }
             body := VerticalLayout {
-                padding: 26px;
-                spacing: 18px;
+                padding: 28px;
+                spacing: 20px;
                 Text {
                     text: "Keep awake until";
                     color: Skin.text-main;
                     font-size: 21px;
-                    font-weight: 700;
+                    font-weight: 500;
                 }
                 HorizontalLayout {
                     alignment: center;
-                    spacing: 12px;
+                    spacing: 10px;
                     VerticalLayout {
                         spacing: 6px;
                         Text { text: "Hour"; color: Skin.text-muted; font-size: 13px; horizontal-alignment: center; }
@@ -223,11 +285,11 @@ component UntilDialog inherits Rectangle {
                             edited => { Awake.until-changed(); }
                         }
                     }
-                    // the colon sits halfway down the fields, under an empty label
+                    // the colon sits on the fields' line, 10 up from their bottom
                     VerticalLayout {
-                        spacing: 6px;
-                        Text { text: " "; font-size: 13px; }
-                        Text { text: ":"; color: Skin.text-main; font-size: 40px; font-weight: 700; vertical-alignment: center; }
+                        alignment: end;
+                        padding-bottom: 10px;
+                        Text { text: ":"; color: Skin.text-main; font-family: Skin.mono; font-size: 40px; font-weight: 500; }
                     }
                     VerticalLayout {
                         spacing: 6px;
@@ -240,20 +302,15 @@ component UntilDialog inherits Rectangle {
                     }
                     if Awake.twelve-hour : VerticalLayout {
                         alignment: end;
-                        spacing: 6px;
-                        Chip {
+                        spacing: 4px;
+                        padding-left: 6px;
+                        HalfDay {
                             text: "AM";
-                            font: 15px;
-                            tall: 37px;
-                            width: 64px;
                             selected: !Awake.until-pm;
                             clicked => { Awake.until-pm = false; Awake.until-changed(); }
                         }
-                        Chip {
+                        HalfDay {
                             text: "PM";
-                            font: 15px;
-                            tall: 37px;
-                            width: 64px;
                             selected: Awake.until-pm;
                             clicked => { Awake.until-pm = true; Awake.until-changed(); }
                         }
@@ -261,35 +318,21 @@ component UntilDialog inherits Rectangle {
                 }
                 Text {
                     text: Awake.until-preview;
-                    color: Skin.text-muted;
+                    color: Skin.icon-tint;
                     font-size: 15px;
                     horizontal-alignment: center;
                 }
                 HorizontalLayout {
                     alignment: end;
                     spacing: 10px;
-                    PillButton {
+                    CardButton {
                         text: "Cancel";
-                        height: 38px;
                         clicked => { Awake.until-open = false; }
                     }
-                    Rectangle {
-                        width: start-text.preferred-width + 40px;
-                        height: 38px;
-                        border-radius: 10px;
-                        background: start-touch.has-hover ? Skin.aurora-accent.brighter(0.08) : Skin.aurora-accent;
-                        accessible-role: button;
-                        accessible-label: "Start";
-                        accessible-action-default => { Awake.start-until(); }
-                        start-text := Text {
-                            text: "Start";
-                            color: Skin.aurora-ink;
-                            font-size: 14px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        start-touch := TouchArea { clicked => { Awake.start-until(); } }
+                    CardButton {
+                        text: "Start";
+                        primary: true;
+                        clicked => { Awake.start-until(); }
                     }
                 }
             }
@@ -298,164 +341,251 @@ component UntilDialog inherits Rectangle {
     init => { keys.focus(); }
 }
 
-// The toy's page.
+// The toy's page (mockups 14, 25, 29b, light-14).
 export component AwakePage inherits Rectangle {
     ScrollView {
         content-width: self.visible-width;
         content-height: list.preferred-height;
         list := VerticalLayout {
             width: parent.visible-width;
-            padding: 20px;
-            padding-top: 10px;
-            spacing: 14px;
+            // the mockup's main: 40 at the sides, 32 at the bottom
+            padding-left: 40px;
+            padding-right: 40px;
+            padding-bottom: 32px;
+            spacing: 24px;
 
             // what it's doing now
             Rectangle {
-                border-radius: 16px;
-                background: Skin.surface;
-                border-width: 1px;
-                border-color: Awake.running ? Skin.aurora-accent.mix(Skin.border, 0.45) : Skin.border;
-                height: status.preferred-height;
-                status := HorizontalLayout {
-                    padding: 22px;
-                    spacing: 20px;
-                    if Awake.running : TimeRing {
-                        fraction: Awake.fraction;
-                        size: 96px;
-                    }
-                    if !Awake.running : VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 72px;
-                            height: 72px;
-                            border-radius: 18px;
-                            background: Skin.pick(#24262d, #f1f2f5);
-                            border-width: 1px;
-                            border-color: Skin.border;
-                            AwakeCup {
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                size: 38px;
-                                ink: Skin.text-muted;
-                                stroke: 2px;
-                            }
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 4px;
-                        horizontal-stretch: 1;
-                        Text {
-                            text: Awake.running ? Awake.left : "Awake is off";
-                            color: Skin.text-main;
-                            font-size: Awake.running && Awake.choice != 6 ? 38px : 24px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: Awake.running ? Awake.until : "Your computer sleeps as usual. Choose how long to keep it awake.";
-                            color: Skin.text-muted;
-                            font-size: 15px;
-                            wrap: word-wrap;
-                        }
-                        if Awake.error != "" : Text {
-                            text: Awake.error;
-                            color: #e2554b;
-                            font-size: 14px;
-                            wrap: word-wrap;
-                        }
-                    }
-                    if Awake.running : VerticalLayout {
-                        alignment: center;
-                        PillButton {
-                            text: "Stop";
-                            height: 42px;
-                            clicked => { Awake.stop(); }
-                        }
-                    }
-                }
-            }
-
-            // add or take time (a set length only: until turned off has no end)
-            if Awake.running && Awake.choice != 6 : SectionTitle { text: "ADD OR TAKE TIME"; }
-            if Awake.running && Awake.choice != 6 : HorizontalLayout {
-                spacing: 10px;
-                Chip { text: "−15m"; font: 17px; tall: 48px; clicked => { Awake.add(-15); } }
-                Chip { text: "+15m"; font: 17px; tall: 48px; clicked => { Awake.add(15); } }
-                Chip { text: "+30m"; font: 17px; tall: 48px; clicked => { Awake.add(30); } }
-                Chip { text: "+1h"; font: 17px; tall: 48px; clicked => { Awake.add(60); } }
-            }
-
-            SectionTitle { text: "HOW LONG"; }
-            GridLayout {
-                spacing: 10px;
-                Row {
-                    Chip { text: "15m"; selected: Awake.running && Awake.choice == 0; clicked => { Awake.start(0); } }
-                    Chip { text: "30m"; selected: Awake.running && Awake.choice == 1; clicked => { Awake.start(1); } }
-                    Chip { text: "1h"; selected: Awake.running && Awake.choice == 2; clicked => { Awake.start(2); } }
-                    Chip { text: "2h"; selected: Awake.running && Awake.choice == 3; clicked => { Awake.start(3); } }
-                }
-                Row {
-                    Chip { text: "4h"; selected: Awake.running && Awake.choice == 4; clicked => { Awake.start(4); } }
-                    Chip { text: "8h"; selected: Awake.running && Awake.choice == 5; clicked => { Awake.start(5); } }
-                    Chip { text: "∞"; font: 26px; selected: Awake.running && Awake.choice == 6; clicked => { Awake.start(6); } }
-                    Chip { text: "Until..."; font: 18px; selected: Awake.running && Awake.choice == 7; clicked => { Awake.start(7); } }
-                }
-            }
-
-            SectionTitle { text: "OPTIONS"; }
-            Rectangle {
-                border-radius: 16px;
+                border-radius: 14px;
                 background: Skin.surface;
                 border-width: 1px;
                 border-color: Skin.border;
-                height: option.preferred-height;
-                option := HorizontalLayout {
-                    padding-left: 18px;
-                    padding-right: 14px;
-                    padding-top: 12px;
-                    padding-bottom: 12px;
-                    spacing: 12px;
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 2px;
-                        horizontal-stretch: 1;
-                        Text { text: "Keep the screen on"; color: Skin.text-main; font-size: 15px; font-weight: 700; }
-                        Text {
-                            text: "Off: the screen can sleep, the computer keeps going (downloads, music)";
-                            color: Skin.text-muted;
-                            font-size: 13px;
-                            wrap: word-wrap;
+                height: status.preferred-height;
+                status := VerticalLayout {
+                    padding-top: 24px;
+                    padding-bottom: 24px;
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    spacing: 18px;
+                    if Awake.running : HorizontalLayout {
+                        spacing: 32px;
+                        TimeRing { fraction: Awake.fraction; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            horizontal-stretch: 1;
+                            // until turned off has no clock: words instead
+                            Text {
+                                text: Awake.left;
+                                color: Skin.text-main;
+                                font-family: Awake.choice != 6 ? Skin.mono : Skin.sans;
+                                font-size: Awake.choice != 6 ? 44px : 24px;
+                                font-weight: 500;
+                                // the mockup's line-height 1.05
+                                height: Awake.choice != 6 ? 46.2px : self.preferred-height;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: Awake.until;
+                                color: Skin.text-main;
+                                font-size: 18px;
+                                font-weight: 500;
+                                wrap: word-wrap;
+                            }
+                            if Awake.gone != "" : Text {
+                                text: Awake.gone;
+                                color: Skin.text-muted;
+                                font-size: 15px;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            CardButton {
+                                text: "Stop";
+                                primary: true;
+                                // the mockup's padding 28
+                                width: 88px;
+                                clicked => { Awake.stop(); }
+                            }
                         }
                     }
-                    VerticalLayout {
-                        alignment: center;
-                        Switch {
-                            label: "Keep the screen on";
-                            checked: Awake.screen-on;
-                            toggled(on) => { Awake.screen-on = on; Awake.screen-changed(); }
+                    if !Awake.running : HorizontalLayout {
+                        spacing: 24px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 96px;
+                                height: 96px;
+                                border-radius: 24px;
+                                background: Skin.control;
+                                border-width: 1px;
+                                border-color: Skin.pick(#ecedf014, #16171a14);
+                                AwakeCup {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    size: 44px;
+                                    ink: Skin.text-faint;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            horizontal-stretch: 1;
+                            Text { text: "Awake is off"; color: Skin.text-main; font-size: 24px; font-weight: 500; }
+                            Text {
+                                text: "Your computer sleeps as usual. Choose how long to keep it awake";
+                                color: Skin.text-muted;
+                                font-size: 15px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    // the desktop said no (mockup 29b)
+                    if Awake.error != "" : Rectangle {
+                        border-radius: 10px;
+                        background: #ff6b6b1a;
+                        border-width: 1px;
+                        border-color: #ff6b6b59;
+                        height: banner.preferred-height;
+                        banner := HorizontalLayout {
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            Image { source: @image-url("warn.svg"); width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                            Text {
+                                text: Awake.error;
+                                color: Skin.text-main;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                            Text { text: "Report a problem includes why"; color: Skin.text-muted; font-size: 13px; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 24px;
+                VerticalLayout {
+                    spacing: 10px;
+                    horizontal-stretch: 1;
+                    SectionLabel { text: "How long"; }
+                    GridLayout {
+                        spacing: 10px;
+                        Row {
+                            Chip { text: "15m"; selected: Awake.running && Awake.choice == 0; clicked => { Awake.start(0); } }
+                            Chip { text: "30m"; selected: Awake.running && Awake.choice == 1; clicked => { Awake.start(1); } }
+                            Chip { text: "1h"; selected: Awake.running && Awake.choice == 2; clicked => { Awake.start(2); } }
+                            Chip { text: "2h"; selected: Awake.running && Awake.choice == 3; clicked => { Awake.start(3); } }
+                        }
+                        Row {
+                            Chip { text: "4h"; selected: Awake.running && Awake.choice == 4; clicked => { Awake.start(4); } }
+                            Chip { text: "8h"; selected: Awake.running && Awake.choice == 5; clicked => { Awake.start(5); } }
+                            Chip { text: "∞"; font: 22px; selected: Awake.running && Awake.choice == 6; clicked => { Awake.start(6); } }
+                            Chip { text: "Until…"; family: Skin.sans; selected: Awake.running && Awake.choice == 7; clicked => { Awake.start(7); } }
+                        }
+                    }
+                }
+                // add or take time: a set length only, until turned off has no end
+                if Awake.running && Awake.choice != 6 : VerticalLayout {
+                    width: 260px;
+                    spacing: 10px;
+                    SectionLabel { text: "Add or take time"; }
+                    GridLayout {
+                        spacing: 10px;
+                        Row {
+                            Chip { text: "−15m"; clicked => { Awake.add(-15); } }
+                            Chip { text: "+15m"; clicked => { Awake.add(15); } }
+                        }
+                        Row {
+                            Chip { text: "+30m"; clicked => { Awake.add(30); } }
+                            Chip { text: "+1h"; clicked => { Awake.add(60); } }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "Options"; }
+                Rectangle {
+                    border-radius: 14px;
+                    background: Skin.surface;
+                    border-width: 1px;
+                    border-color: Skin.border;
+                    height: 72px;
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text { text: "Keep the screen on"; color: Skin.text-main; font-size: 15px; }
+                            Text {
+                                text: "Off: the screen can sleep, the computer keeps going (downloads, music)";
+                                color: Skin.text-muted;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Switch {
+                                label: "Keep the screen on";
+                                checked: Awake.screen-on;
+                                off-track: Skin.track;
+                                off-knob: Skin.pick(#a9abb3, #55575f);
+                                toggled(on) => { Awake.screen-on = on; Awake.screen-changed(); }
+                            }
                         }
                     }
                 }
             }
         }
     }
-    if Awake.until-open : UntilDialog {
-        width: parent.width;
-        height: parent.height;
-    }
 }
 
-// The tray panel: Archtoys' own small window, opened by a click on the tray
-// icon, so Awake works without opening Archtoys. Square corners: rounded
-// see-through corners show black with the CPU renderer on Wayland.
+// The tray panel (mockup 16): Archtoys' own small window, opened by a click
+// on the tray icon, so Awake works without opening Archtoys. Square corners:
+// rounded see-through corners show black with the CPU renderer on Wayland.
+component PanelChip inherits Chip {
+    tall: 40px;
+    radius: 9px;
+    base: Skin.control;
+    font: 14px;
+}
+
 export component AwakePanel inherits Window {
     title: "Archtoys Awake";
-    width: 380px;
+    width: 340px;
     height: body.preferred-height;
     no-frame: true;
     always-on-top: true;
     background: Skin.surface;
+    default-font-family: Skin.sans;
     callback closed();
+    // KDE Wayland: when the window grows (a timer started), the new strip at
+    // the bottom stayed black, only what changed was drawn again. A few
+    // whole-window repaints after each size change fill it in.
+    property <length> shown-height: body.preferred-height;
+    property <int> repaints;
+    property <bool> repaint-flip;
+    changed shown-height => { self.repaints = 3; }
+    Timer {
+        interval: 150ms;
+        running: root.repaints > 0;
+        triggered => {
+            root.repaint-flip = !root.repaint-flip;
+            root.repaints -= 1;
+        }
+    }
     // Esc or a click elsewhere (losing focus) closes it
     FocusScope {
         key-pressed(event) => {
@@ -467,81 +597,105 @@ export component AwakePanel inherits Window {
         }
     }
     Rectangle {
+        // the repaint above: a change no one can see, over the whole window
+        background: root.repaint-flip ? #00000001 : #00000000;
         border-width: 1px;
-        border-color: Skin.border;
+        border-color: Skin.pick(#ecedf01a, #16171a1a);
     }
     body := VerticalLayout {
         padding: 18px;
         spacing: 14px;
         HorizontalLayout {
-            spacing: 12px;
-            VerticalLayout {
+            spacing: 14px;
+            if Awake.running : TimeRing {
+                fraction: Awake.fraction;
+                size: 72px;
+                stroke: 5;
+                cup-at: 29;
+                cup-scale: 1.75;
+                dot: false;
+            }
+            if !Awake.running : VerticalLayout {
                 alignment: center;
-                AwakeCup {
-                    size: 28px;
-                    ink: Awake.running ? Skin.aurora-accent : Skin.text-muted;
-                    hot: Awake.running;
-                    steaming: Awake.running;
-                }
+                AwakeCup { size: 40px; ink: Skin.text-faint; }
             }
             VerticalLayout {
                 alignment: center;
+                spacing: 2px;
                 horizontal-stretch: 1;
                 Text {
                     text: Awake.running ? Awake.left : "Awake is off";
                     color: Skin.text-main;
-                    font-size: Awake.running && Awake.choice != 6 ? 24px : 18px;
-                    font-weight: 700;
+                    font-family: Awake.running && Awake.choice != 6 ? Skin.mono : Skin.sans;
+                    font-size: Awake.running && Awake.choice != 6 ? 26px : 18px;
+                    font-weight: 500;
                 }
                 if Awake.running : Text { text: Awake.until; color: Skin.text-muted; font-size: 13px; }
             }
             if Awake.running : VerticalLayout {
                 alignment: center;
-                PillButton { text: "Stop"; clicked => { Awake.stop(); } }
+                CardButton {
+                    text: "Stop";
+                    primary: true;
+                    compact: true;
+                    height: 34px;
+                    border-radius: 9px;
+                    clicked => { Awake.stop(); }
+                }
             }
         }
         GridLayout {
             spacing: 8px;
             Row {
-                Chip { text: "15m"; font: 15px; tall: 40px; selected: Awake.running && Awake.choice == 0; clicked => { Awake.start(0); } }
-                Chip { text: "30m"; font: 15px; tall: 40px; selected: Awake.running && Awake.choice == 1; clicked => { Awake.start(1); } }
-                Chip { text: "1h"; font: 15px; tall: 40px; selected: Awake.running && Awake.choice == 2; clicked => { Awake.start(2); } }
-                Chip { text: "2h"; font: 15px; tall: 40px; selected: Awake.running && Awake.choice == 3; clicked => { Awake.start(3); } }
+                PanelChip { text: "15m"; selected: Awake.running && Awake.choice == 0; clicked => { Awake.start(0); } }
+                PanelChip { text: "30m"; selected: Awake.running && Awake.choice == 1; clicked => { Awake.start(1); } }
+                PanelChip { text: "1h"; selected: Awake.running && Awake.choice == 2; clicked => { Awake.start(2); } }
+                PanelChip { text: "2h"; selected: Awake.running && Awake.choice == 3; clicked => { Awake.start(3); } }
             }
             Row {
-                Chip { text: "4h"; font: 15px; tall: 40px; selected: Awake.running && Awake.choice == 4; clicked => { Awake.start(4); } }
-                Chip { text: "8h"; font: 15px; tall: 40px; selected: Awake.running && Awake.choice == 5; clicked => { Awake.start(5); } }
-                Chip { text: "∞"; font: 19px; tall: 40px; selected: Awake.running && Awake.choice == 6; clicked => { Awake.start(6); } }
-                Chip { text: "Until..."; font: 13px; tall: 40px; selected: Awake.running && Awake.choice == 7; clicked => { Awake.open-app(); Awake.start(7); } }
+                PanelChip { text: "4h"; selected: Awake.running && Awake.choice == 4; clicked => { Awake.start(4); } }
+                PanelChip { text: "8h"; selected: Awake.running && Awake.choice == 5; clicked => { Awake.start(5); } }
+                PanelChip { text: "∞"; font: 19px; selected: Awake.running && Awake.choice == 6; clicked => { Awake.start(6); } }
+                PanelChip { text: "Until…"; family: Skin.sans; selected: Awake.running && Awake.choice == 7; clicked => { Awake.open-app(); Awake.start(7); } }
             }
         }
         if Awake.running && Awake.choice != 6 : HorizontalLayout {
             spacing: 8px;
-            Chip { text: "−15m"; font: 14px; tall: 38px; clicked => { Awake.add(-15); } }
-            Chip { text: "+15m"; font: 14px; tall: 38px; clicked => { Awake.add(15); } }
-            Chip { text: "+1h"; font: 14px; tall: 38px; clicked => { Awake.add(60); } }
+            PanelChip { text: "−15m"; clicked => { Awake.add(-15); } }
+            PanelChip { text: "+15m"; clicked => { Awake.add(15); } }
+            PanelChip { text: "+1h"; clicked => { Awake.add(60); } }
         }
-        HorizontalLayout {
+        VerticalLayout {
             spacing: 12px;
-            Text {
-                text: "Keep the screen on";
-                color: Skin.text-main;
-                font-size: 14px;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            Switch {
-                label: "Keep the screen on";
-                checked: Awake.screen-on;
-                toggled(on) => { Awake.screen-on = on; Awake.screen-changed(); }
+            Rectangle { height: 1px; background: Skin.border; }
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: "Keep the screen on";
+                    color: Skin.text-main;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Switch {
+                    label: "Keep the screen on";
+                    checked: Awake.screen-on;
+                    off-track: Skin.track;
+                    off-knob: Skin.pick(#a9abb3, #55575f);
+                    toggled(on) => { Awake.screen-on = on; Awake.screen-changed(); }
+                }
             }
         }
-        Text {
-            text: "Open Archtoys";
-            color: open-touch.has-hover ? Skin.text-main : Skin.text-muted;
-            font-size: 13px;
+        Rectangle {
+            height: 38px;
+            border-radius: 10px;
+            background: open-touch.has-hover ? Skin.surface-hover : Skin.control;
+            border-width: 1px;
+            border-color: Skin.pick(#ecedf01a, #16171a1a);
             accessible-role: button;
+            accessible-label: "Open Archtoys";
             accessible-action-default => { Awake.open-app(); }
+            Text { text: "Open Archtoys"; color: Skin.text-main; font-size: 14px; }
             open-touch := TouchArea { clicked => { Awake.open-app(); } }
         }
     }

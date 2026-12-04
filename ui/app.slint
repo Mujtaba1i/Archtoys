@@ -1,67 +1,84 @@
 import { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, RingGlow } from "common.slint";
-import { TitleBar, Sidebar, HomePage } from "shell.slint";
+// the new look's fonts (v1.0.0), built in: IBM Plex Sans and Mono, SIL Open Font License (ui/fonts/OFL.txt)
+import "fonts/IBMPlexSans-Regular.ttf";
+import "fonts/IBMPlexSans-Medium.ttf";
+import "fonts/IBMPlexSans-SemiBold.ttf";
+import "fonts/IBMPlexMono-Regular.ttf";
+import "fonts/IBMPlexMono-Medium.ttf";
+// and Source Serif 4 for extracted text (Text Extractor), SIL Open Font License (ui/fonts/OFL-SourceSerif4.txt)
+import "fonts/SourceSerif4-Regular.ttf";
+import "fonts/SourceSerif4-Semibold.ttf";
+import { PageHeader, Sidebar, HomePage, ResizeEdges } from "shell.slint";
 import { TextExtractorPage, TextEntry } from "text.slint";
 import { SettingsPage } from "settings.slint";
 import { RulerPage, RulerBar, RulerLabel, RulerFrame, RulerEntry } from "ruler.slint";
 import { FormatsPanel, ColorEditor, SearchBar, ColorPickerPage } from "picker.slint";
-import { Updater, UpdateBubble, UpdateDialog } from "update.slint";
-import { Awake, AwakePage } from "awake.slint";
+import { Updater, UpdateDialog } from "update.slint";
+import { Awake, AwakePage, UntilDialog } from "awake.slint";
+import { FancyZones, ZonesPage } from "zones.slint";
 import { Resizer, ResizerTurnOn } from "resize.slint";
 import { Desktop, GnomeCard } from "gnome.slint";
 // Rust reaches these through this file
-export { Updater } from "update.slint";
+export { Updater, ReleaseNotes } from "update.slint";
 export { Desktop } from "gnome.slint";
 export { Awake, AwakePanel } from "awake.slint";
 export { Resizer, ResizePanel, ResizeCustom, ResizeProgress } from "resize.slint";
 export { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, Keys } from "common.slint";
-export { TextEntry, FontFinder } from "text.slint";
+export { TextEntry, FontFinder, FontGuessRow } from "text.slint";
 export { RulerBar, RulerLabel, RulerFrame, RulerEntry } from "ruler.slint";
+export { FancyZones, ZoneRect, ZoneScreen, ZoneLayout, ZoneLine, ZoneEditorWindow, ZoneOverlayWindow } from "zones.slint";
 export { PickerOverlay, PickerShieldWindow, FreezePickerWindow, TextBox } from "freeze.slint";
 
 export component AppWindow inherits Window {
     title: "Archtoys";
+    default-font-family: "IBM Plex Sans";
+    // GNOME on Wayland: no frame from winit, the bar has the window buttons (v1.0.0)
+    in property <bool> own-frame;
+    no-frame: root.own-frame;
     // During a freeze-frame pick with "Minimize on Pick" off, the window
     // stays open above the screenshot (X11 needs always-on-top for that).
     always-on-top: root.keep-on-top;
     // Used on X11. On Wayland the desktop takes the icon from archtoys.desktop.
     icon: @image-url("../packaging/archtoys-256.png");
-    preferred-width: 520px;
-    // the card, two rows of boxes and the shades; more boxes scroll
-    preferred-height: 560px;
-    // the pinned sidebar adds its width (Rust sets the same limits on the window)
-    min-width: 480px + root.pinned-w;
-    min-height: 420px;
-    max-width: 900px + root.pinned-w;
-    max-height: 1000px;
+    preferred-width: 1000px;
+    preferred-height: 700px;
+    // the rail and a page beside it (Rust sets the same limits on the window)
+    min-width: 760px;
+    min-height: 560px;
     background: Skin.bg-color;
 
-    // --- The frame (v0.7.0): pages, the sidebar, the bar with the menu ---
-    // 0 Home, 1 Color Picker, 2 Text Extractor (a first start opens Home)
+    // --- The frame (v1.0.0): the sidebar, and the page with its header ---
+    // 0 Home, 1 Color Picker, 2 Text Extractor, 3 Screen Ruler, 4 Awake (a first start opens Home)
     in-out property <int> page: 0;
-    // the sidebar kept open: 0 no, 1 its icons (click the menu button), 2 all
-    // of it (double-click it)
-    in-out property <int> sidebar-mode: 0;
-    // opened over the toy by resting on the menu button
-    property <bool> sidebar-shown: false;
-    property <length> title-h: 40px;
-    property <length> side-w: 178px;
-    property <length> rail-w: 60px;
-    // the room the pinned sidebar takes beside the toy (window.rs has the same widths)
-    property <length> pinned-w: root.sidebar-mode == 2 ? root.side-w : root.sidebar-mode == 1 ? root.rail-w : 0px;
-    property <length> toy-x: root.pinned-w;
-    // when the menu button was last clicked: a second click soon after pins all of it
-    property <duration> menu-clicked-at: -1s;
-    property <length> toy-y: root.title-h;
+    // all of the sidebar (Home), or only its icons (the toys, Settings). It
+    // slides over 150 ms and the page beside it takes the room that's left:
+    // the window keeps its width.
+    property <bool> nav-open: root.page == 0;
+    changed page => { self.nav-open = self.page == 0; }
+    property <length> rail-w: 64px;
+    property <length> side-w: 232px;
+    property <length> nav-w: root.nav-open ? root.side-w : root.rail-w;
+    animate nav-w { duration: root.started ? 150ms : 0ms; easing: ease-out; }
+    // the mockups' main: padding 32 40, the 40 high header row, then 24
+    // (a page without a button: the 34 high title, then 28 on Home, 24 elsewhere)
+    // (an opened Text Extractor entry draws its own header: only the top margin here)
+    property <length> header-h: root.page == 2 && !root.settings-open && root.text-state == 2 && root.text-detail >= 0 ? 32px
+        : root.page == 5 && !root.settings-open ? 113px
+        : header.action != "" ? 96px : root.page == 0 && !root.settings-open ? 94px : 90px;
+    property <length> toy-x: root.nav-w;
+    property <length> toy-y: root.header-h;
     property <length> toy-w: root.width - root.toy-x;
     property <length> toy-h: root.height - root.toy-y;
     // the Color Picker's header starts this far below the bar
-    property <length> picker-top: 6px;
-    // which settings to show: the page they were opened from (0 Home: all)
-    property <int> settings-scope: 1;
+    property <length> picker-top: 0px;
     property <bool> about-open: false;
-    callback sidebar-mode-changed(int, int);
-    // the bar at the top is being dragged
+    // the header or the logo is being dragged
     callback window-move();
+    // the window buttons and edges, where Archtoys draws its own frame
+    callback window-minimize();
+    callback window-maximize();
+    callback window-close();
+    callback window-resize(int);
     callback page-changed(int);
     callback open-licenses();
     callback open-link(string);
@@ -101,6 +118,8 @@ export component AppWindow inherits Window {
     in-out property <bool> setting-ruler-cross: false;
     // fewer moving things (v0.7.5): the font search shows its best guess instead of every font
     in-out property <bool> setting-reduce-motion: false;
+    // the aurora glow in the top right corner (v1.0.0: off at first)
+    in-out property <bool> setting-aurora: false;
     // more than one screen: Settings offers the one above
     in property <bool> several-screens;
     in property <image> ruler-icon: @image-url("ruler.svg");
@@ -110,15 +129,18 @@ export component AppWindow inherits Window {
     in property <string> ruler-latest-big;
     in property <string> ruler-latest-physical;
     in property <bool> ruler-latest-wide;
-    in property <length> ruler-preview-w: 236px;
-    in property <length> ruler-preview-h: 99px;
-    in property <[RulerBar]> ruler-preview-bars;
+    in property <int> ruler-shown;
+    in property <int> ruler-latest-w;
+    in property <int> ruler-latest-h;
+    in property <length> ruler-preview-w;
+    in property <float> ruler-preview-scale: 1;
     in property <[RulerFrame]> ruler-preview-frames;
     in property <[RulerLabel]> ruler-preview-labels;
     in property <[RulerEntry]> ruler-history;
     callback ruler-measure();
     callback ruler-mode-picked(int);
     callback ruler-copy-latest();
+    callback ruler-copy(int);
     callback ruler-delete(int);
     callback ruler-select(int);
     callback ruler-clear();
@@ -139,6 +161,7 @@ export component AppWindow inherits Window {
     callback text-extract();
     callback text-copy(string);
     callback text-delete(int);
+    callback text-find-font(int);
     callback text-clear();
     callback text-delete-languages();
     // Start with the keyboard on the window itself, so Ctrl+F works at once.
@@ -180,7 +203,11 @@ export component AppWindow inherits Window {
     in property <color> editor-hue-color: #ff0000;
     in property <color> editor-use-color: #808080;
     in property <color> editor-use-ink: #ffffff;
-    in property <string> editor-use-label: "Use";
+    // the color Use applies, in the first format
+    in property <string> editor-use-value;
+    // "Editing" (Compare on): false the selected color, true the compare one
+    in-out property <bool> editor-editing-compare;
+    callback editor-editing(bool);
     // the first two formats (one when only one is on)
     in property <[FieldRow]> editor-fields;
     callback editor-open-requested();
@@ -191,7 +218,6 @@ export component AppWindow inherits Window {
     callback editor-hue(float);
     callback editor-field-edited(string, string);
     callback editor-field-accepted(string, string);
-    callback editor-copy(string);
     callback editor-compare-toggled();
     callback editor-pick();
     // the panel rises; the right half of the card grows in with Compare on
@@ -199,7 +225,7 @@ export component AppWindow inherits Window {
     animate editor-t { duration: 220ms; easing: ease-out; }
     property <float> compare-t: root.editor-open && root.setting-editor-compare ? 1 : 0;
     animate compare-t { duration: 200ms; easing: ease-out; }
-    property <length> card-w: root.toy-w - 2 * root.pad;
+    property <length> card-w: picker-page.card-w;
     // the pen's hint shows after the mouse rests on it for a moment
     property <bool> pen-hover: false;
     property <bool> pen-hint: false;
@@ -231,8 +257,6 @@ export component AppWindow inherits Window {
     in-out property <bool> setting-autostart: false;
     in-out property <bool> setting-card-gradient: false;
     in-out property <bool> setting-show-name: true;
-    // the sliders button in the header
-    in-out property <bool> setting-formats-button: true;
     in-out property <string> setting-hotkey: "Ctrl+Super+C";
     property <bool> setting-hotkey-recording: false;
     // True when the desktop (e.g. KDE) owns the shortcut; it must be changed
@@ -274,6 +298,8 @@ export component AppWindow inherits Window {
     in property <string> search-note;
     // "5,351 colors · 0.84 ms"
     in property <string> search-summary;
+    // how many names the search knows: "31,917 names" (the real count)
+    in property <string> search-names;
     // bumped by the app for every new search (the grid scrolls back to the top)
     in property <int> search-generation;
     // the card under the mouse or chosen with the arrow keys (-1: none)
@@ -295,7 +321,8 @@ export component AppWindow inherits Window {
     callback search-closed();
     callback search-load-more();
 
-    property <length> pad: 18px;
+    // the page's margin, the header's too (v1.0.0)
+    property <length> pad: 40px;
     // 0 = the picker, 1 = settings; animated
     property <float> settings-t: root.settings-open ? 1 : 0;
     animate settings-t { duration: 200ms; easing: ease-out; }
@@ -310,6 +337,9 @@ export component AppWindow inherits Window {
             root.toast-text = root.input-error;
         }
     }
+    // the aurora fades in and out with its switch
+    property <float> aurora-t: root.setting-aurora ? 1 : 0;
+    animate aurora-t { duration: root.started && !root.setting-reduce-motion ? 600ms : 0ms; easing: ease-in-out; }
     // the aurora follows the color smoothly
     property <color> aurora: root.current-color;
     animate aurora { duration: root.started ? 500ms : 0ms; easing: ease-in-out; }
@@ -366,13 +396,13 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Arrow keys: +-1 moves along a row, +-5 moves a row. Up from the first
-    // row goes back to the text.
+    // Arrow keys: +-1 moves along a row, +-cols moves a row. Up from the
+    // first row goes back to the text.
     function move-highlight(delta: int) {
         if root.search-results.length > 0 {
             root.search-keyboard = true;
             root.search-highlight = root.search-highlight < 0 ? (delta > 0 ? 0 : -1)
-                : root.search-highlight + delta < 0 ? (delta == -5 ? -1 : root.search-highlight)
+                : root.search-highlight + delta < 0 ? (delta < -1 ? -1 : root.search-highlight)
                 : Math.min(root.search-highlight + delta, root.search-results.length - 1);
             if root.search-highlight > root.search-results.length - 11 {
                 root.search-load-more();
@@ -387,19 +417,17 @@ export component AppWindow inherits Window {
         if root.editor-open {
             root.editor-close();
         }
-        root.settings-scope = root.page;
         root.about-open = false;
         root.settings-open = true;
+        root.nav-open = false;
         root.settings-opened();
-        if root.sidebar-mode == 0 {
-            root.sidebar-shown = false;
-        }
     }
 
     function close-settings() {
         root.settings-open = false;
         root.about-open = false;
         root.setting-hotkey-recording = false;
+        root.nav-open = root.page == 0;
         defocus-scope.focus();
     }
 
@@ -415,52 +443,48 @@ export component AppWindow inherits Window {
         }
         root.text-detail = -1;
         root.page = page;
+        root.nav-open = page == 0;
         root.page-changed(page);
-        if root.sidebar-mode == 0 {
-            root.sidebar-shown = false;
-        }
     }
 
     public function focus-pick-scope() {
         pick-scope.focus();
     }
 
-    // the menu button: closed -> icons; a second click soon after -> all of
-    // it; open (either way) -> closed
-    function menu-clicked() {
-        let old = root.sidebar-mode;
-        let quick = animation-tick() - root.menu-clicked-at < 400ms;
-        root.sidebar-mode = old == 1 && quick ? 2 : old == 0 ? 1 : 0;
-        root.menu-clicked-at = animation-tick();
-        root.sidebar-shown = false;
-        root.sidebar-mode-changed(old, root.sidebar-mode);
-    }
-
-    // rest on the menu button: open; leave it and the sidebar: close
-    Timer {
-        interval: 400ms;
-        running: root.sidebar-mode == 0 && !root.sidebar-shown && title-bar.menu-hovered;
-        triggered => { root.sidebar-shown = true; }
-    }
-    Timer {
-        interval: 300ms;
-        running: root.sidebar-shown && !title-bar.menu-hovered && !side.hovered;
-        triggered => { root.sidebar-shown = false; }
-    }
-
-    // --- The window (v0.7.0): the aurora, the toy, the bar with the menu
-    // and the sidebar ---
+    // --- The window: the aurora, the page with its header, the sidebar ---
     frame := Rectangle {
         background: Skin.bg-color;
         clip: true;
 
-        // The aurora: a faint glow in the top-right corner, in the selected color
-        Rectangle {
-            x: root.width - 300px;
-            y: -300px;
-            width: 600px;
-            height: 600px;
-            background: @radial-gradient(circle, root.aurora.transparentize(1 - Skin.aurora-strength) 0%, root.aurora.transparentize(1) 50%);
+        // The aurora (mockup 10): two soft glows in the selected color, one wide
+        // at the top right, a fainter one at the bottom left (under the see-through
+        // sidebar). Each is the mockup's elliptical radial gradient (fading out at
+        // 70%, blurred 30px), drawn from one soft mask stretched to the ellipse.
+        // The mask spans 0.8 of the ellipse's radius, so its size is 1.6 radii.
+        if root.aurora-t > 0.001 : Image {
+            property <length> rx: 0.55 * (root.width + 120px);
+            property <length> ry: 0.5 * (root.height + 120px);
+            x: 0.88 * (root.width + 120px) - 60px - 0.8 * self.rx;
+            y: 0.06 * (root.height + 120px) - 60px - 0.8 * self.ry;
+            width: 1.6 * self.rx;
+            height: 1.6 * self.ry;
+            source: @image-url("aurora.png");
+            image-fit: fill;
+            colorize: root.aurora;
+            opacity: root.aurora-t * 0.5 * Skin.aurora-strength / 0.3;
+        }
+        if root.aurora-t > 0.001 : Image {
+            // (it fades out at 72%, the mask at 70%)
+            property <length> rx: 0.45 * (root.width + 120px) * 72 / 70;
+            property <length> ry: 0.42 * (root.height + 120px) * 72 / 70;
+            x: 0.02 * (root.width + 120px) - 60px - 0.8 * self.rx;
+            y: 1.02 * (root.height + 120px) - 60px - 0.8 * self.ry;
+            width: 1.6 * self.rx;
+            height: 1.6 * self.ry;
+            source: @image-url("aurora.png");
+            image-fit: fill;
+            colorize: root.aurora;
+            opacity: root.aurora-t * 0.3 * Skin.aurora-strength / 0.3;
         }
 
         // the toy (or Home, or Settings), beside the pinned sidebar
@@ -570,25 +594,21 @@ export component AppWindow inherits Window {
 
                 // --- The Color Picker ---
                 picker-page := ColorPickerPage {
+                    card-covered: root.editor-t > 0.99;
                     apply-search(a0) => { root.apply-search(a0); }
                     card: root.card;
-                    card-ink: root.card-ink;
                     card-name: root.card-name;
                     close-search() => { root.close-search(); }
                     copy-value(a0) => { root.copy-value(a0); }
                     current-color: root.current-color;
                     editor-open-requested() => { root.editor-open-requested(); }
                     fields: root.fields;
-                    formats-open <=> root.formats-open;
                     history-clicked(a0) => { root.history-clicked(a0); }
                     history-model: root.history-model;
-                    open-search() => { root.open-search(); }
                     pad <=> root.pad;
                     page <=> root.page;
                     pen-hint <=> root.pen-hint;
                     pen-hover <=> root.pen-hover;
-                    pick-color() => { root.pick-color(); }
-                    picker-top <=> root.picker-top;
                     search-generation: root.search-generation;
                     search-highlight <=> root.search-highlight;
                     search-hovered(a0) => { root.search-hovered(a0); }
@@ -600,7 +620,6 @@ export component AppWindow inherits Window {
                     search-summary: root.search-summary;
                     search-t <=> root.search-t;
                     setting-card-gradient <=> root.setting-card-gradient;
-                    setting-formats-button <=> root.setting-formats-button;
                     settings-t <=> root.settings-t;
                     shade-clicked(a0) => { root.shade-clicked(a0); }
                     shades: root.shades;
@@ -624,6 +643,11 @@ export component AppWindow inherits Window {
                     micro-toggled(on) => { root.micro-toggled(on); }
                 }
 
+                // --- FancyZones (v1.0.0) ---
+                if root.page == 5 && root.settings-t < 0.99 : ZonesPage {
+                    opacity: 1 - root.settings-t;
+                }
+
                 // --- Awake (v0.9.0) ---
                 if root.page == 4 && root.settings-t < 0.99 : AwakePage {
                     opacity: 1 - root.settings-t;
@@ -640,9 +664,11 @@ export component AppWindow inherits Window {
                     latest-big: root.ruler-latest-big;
                     latest-physical: root.ruler-latest-physical;
                     latest-wide: root.ruler-latest-wide;
+                    shown: root.ruler-shown;
+                    latest-w: root.ruler-latest-w;
+                    latest-h: root.ruler-latest-h;
                     preview-w: root.ruler-preview-w;
-                    preview-h: root.ruler-preview-h;
-                    preview-bars: root.ruler-preview-bars;
+                    preview-scale: root.ruler-preview-scale;
                     preview-frames: root.ruler-preview-frames;
                     preview-labels: root.ruler-preview-labels;
                     line: root.ruler-line;
@@ -650,6 +676,7 @@ export component AppWindow inherits Window {
                     measure => { root.ruler-measure(); }
                     mode-picked(i) => { root.ruler-mode-picked(i); }
                     copy-latest => { root.ruler-copy-latest(); }
+                    copy-entry(i) => { root.ruler-copy(i); }
                     delete-entry(i) => { root.ruler-delete(i); }
                     select-entry(i) => { root.ruler-select(i); }
                     clear-history => { root.ruler-clear(); }
@@ -674,6 +701,7 @@ export component AppWindow inherits Window {
                     extract => { root.text-extract(); }
                     copy-text(t) => { root.text-copy(t); }
                     delete-entry(i) => { root.text-delete(i); }
+                    find-font(i) => { root.text-find-font(i); }
                     clear-history => { root.text-clear(); }
                 }
 
@@ -702,19 +730,18 @@ export component AppWindow inherits Window {
                     setting-editor-cancel-forgets <=> root.setting-editor-cancel-forgets;
                     setting-editor-keep <=> root.setting-editor-keep;
                     setting-editor-reset <=> root.setting-editor-reset;
-                    setting-formats-button <=> root.setting-formats-button;
                     setting-hotkey <=> root.setting-hotkey;
                     setting-hotkey-recording <=> root.setting-hotkey-recording;
                     setting-minimize <=> root.setting-minimize;
                     setting-minimize-tray <=> root.setting-minimize-tray;
                     setting-reduce-motion <=> root.setting-reduce-motion;
+                    setting-aurora <=> root.setting-aurora;
                     setting-show-name <=> root.setting-show-name;
                     setting-text-hotkey <=> root.setting-text-hotkey;
                     setting-text-keep-lines <=> root.setting-text-keep-lines;
                     setting-text-stay-minimized <=> root.setting-text-stay-minimized;
                     setting-text-tools <=> root.setting-text-tools;
                     settings-changed() => { root.settings-changed(); }
-                    settings-scope <=> root.settings-scope;
                     settings-t <=> root.settings-t;
                     text-clear() => { root.text-clear(); }
                     setting-ruler-hotkey <=> root.setting-ruler-hotkey;
@@ -734,98 +761,9 @@ export component AppWindow inherits Window {
                     text-state: root.text-state;
                     text-turn-on() => { root.text-turn-on(); }
                     text-update: root.text-update;
-                    close-settings => { root.close-settings(); }
                     focus-hotkey-recorder => { hotkey-record-scope.focus(); }
                 }
             } // defocus-scope
-
-            // its glow (CPU drawing), beside it: the bar clips what is inside
-            RingGlow {
-                visible: !Skin.real-shadows && search-bar.visible;
-                x: search-bar.x;
-                y: search-bar.y;
-                width: search-bar.width;
-                height: search-bar.height;
-                glow: Skin.accent.transparentize(0.6);
-                radius: search-bar.height / 2;
-                blur: 6px;
-            }
-            // The search bar grows out of the search button, over the history row.
-            search-bar := SearchBar {
-                property <length> right: picker-page.search-button-x - root.toy-x + picker-page.search-button-w;
-                full: self.right - (picker-page.pick-button-x - root.toy-x + picker-page.pick-button-w + 6px);
-                visible: root.search-open || root.search-t > 0.01;
-                y: picker-page.pick-button-y - root.toy-y;
-                height: picker-page.pick-button-h;
-                width: picker-page.search-button-w + (self.full - picker-page.search-button-w) * root.search-t;
-                x: self.right - self.width;
-                apply-search(a0) => { root.apply-search(a0); }
-                close-search() => { root.close-search(); }
-                move-highlight(a0) => { root.move-highlight(a0); }
-                search-changed(a0) => { root.search-changed(a0); }
-                search-highlight <=> root.search-highlight;
-                search-open <=> root.search-open;
-                search-t <=> root.search-t;
-                toy-x <=> root.toy-x;
-                toy-y <=> root.toy-y;
-            }
-
-            // --- The color editor. The card shows the edit live (with Compare: the
-            // selected color and the second color on the right half); a panel rises
-            // from the bottom. A click on the dimmed rest closes it and keeps the edit.
-            editor := ColorEditor {
-                card: root.card;
-                card-ink: root.card-ink;
-                card-name: root.card-name;
-                card-w <=> root.card-w;
-                compare-t <=> root.compare-t;
-                current-color: root.current-color;
-                editor-cancel() => { root.editor-cancel(); }
-                editor-close() => { root.editor-close(); }
-                editor-color: root.editor-color;
-                editor-compare-color: root.editor-compare-color;
-                editor-compare-ink: root.editor-compare-ink;
-                editor-compare-name: root.editor-compare-name;
-                editor-compare-toggled() => { root.editor-compare-toggled(); }
-                editor-compare-value: root.editor-compare-value;
-                editor-copy(a0) => { root.editor-copy(a0); }
-                editor-field-accepted(a0, a1) => { root.editor-field-accepted(a0, a1); }
-                editor-field-edited(a0, a1) => { root.editor-field-edited(a0, a1); }
-                editor-fields: root.editor-fields;
-                editor-h: root.editor-h;
-                editor-hue(a0) => { root.editor-hue(a0); }
-                editor-hue-color: root.editor-hue-color;
-                editor-ink: root.editor-ink;
-                editor-name: root.editor-name;
-                editor-open <=> root.editor-open;
-                editor-pick() => { root.editor-pick(); }
-                editor-ratio: root.editor-ratio;
-                editor-s: root.editor-s;
-                editor-sv(a0, a1) => { root.editor-sv(a0, a1); }
-                editor-t <=> root.editor-t;
-                editor-use() => { root.editor-use(); }
-                editor-use-color: root.editor-use-color;
-                editor-use-ink: root.editor-use-ink;
-                editor-use-label: root.editor-use-label;
-                editor-v: root.editor-v;
-                editor-value: root.editor-value;
-                pad <=> root.pad;
-                picker-top <=> root.picker-top;
-                setting-editor-compare <=> root.setting-editor-compare;
-                toy-h <=> root.toy-h;
-                toy-w <=> root.toy-w;
-            }
-
-            // The "Customize formats" panel (the sliders button, or Settings).
-            if root.formats-t > 0.01 : FormatsPanel {
-                format-moved(a0, a1) => { root.format-moved(a0, a1); }
-                format-options: root.format-options;
-                format-toggled(a0, a1) => { root.format-toggled(a0, a1); }
-                formats-open <=> root.formats-open;
-                formats-t <=> root.formats-t;
-                pad <=> root.pad;
-                picker-top <=> root.picker-top;
-            }
 
             // Error message (e.g. a color that can't be read), at the bottom of the
             // window: a pill like the format boxes, with a red outline.
@@ -889,90 +827,132 @@ export component AppWindow inherits Window {
             }
         }
 
-        title-bar := TitleBar {
+        header := PageHeader {
+            x: root.toy-x;
+            y: 0;
+            width: root.toy-w;
+            pad: root.pad;
+            title: root.settings-open ? (root.about-open ? "About Archtoys" : "Settings")
+                : root.page == 2 && root.text-state == 2 && root.text-detail >= 0 ? ""
+                : root.page == 0 ? "Home" : root.page == 1 ? "Color Picker" : root.page == 2 ? "Text Extractor" : root.page == 3 ? "Screen Ruler" : root.page == 4 ? "Awake" : "FancyZones";
+            // the toy's main button and hotkey (Text Extractor's once it's on)
+            property <int> toy: root.settings-open ? 0 : root.page == 2 && (root.text-state != 2 || root.text-detail >= 0) ? 0 : root.page;
+            action: self.toy == 1 ? "Pick a color" : self.toy == 2 ? "Extract text" : self.toy == 3 ? "Measure" : self.toy == 5 ? "Edit the layout" : "";
+            action-label: self.toy == 1 ? "Pick a color from the screen" : self.toy == 2 ? "Extract text from the screen" : self.toy == 3 ? "Measure on the screen" : self.toy == 5 ? "Edit the layout of the selected screen" : "";
+            action-icon: self.toy == 1 ? @image-url("pick-button.svg") : self.toy == 2 ? @image-url("text.svg") : self.toy == 5 ? @image-url("pen.svg") : root.ruler-icon;
+            zones-hint: self.toy == 5;
+            hotkey: self.toy == 1 ? (root.hotkey-system-managed ? root.hotkey-display : root.setting-hotkey)
+                : self.toy == 2 ? (root.hotkey-system-managed ? root.text-hotkey-display : root.setting-text-hotkey)
+                : self.toy == 3 ? (root.hotkey-system-managed ? root.ruler-hotkey-display : root.setting-ruler-hotkey) : "";
+            act => {
+                if self.toy == 1 {
+                    root.pick-color();
+                } else if self.toy == 2 {
+                    root.text-extract();
+                } else if self.toy == 3 {
+                    root.ruler-measure();
+                } else if self.toy == 5 {
+                    FancyZones.edit();
+                }
+            }
+            content-opacity: root.page == 1 ? 1 - root.search-t : 1;
+            page-top: root.toy-y;
+            start-move => { root.window-move(); }
+            window-buttons: root.own-frame;
+            minimize => { root.window-minimize(); }
+            maximize => { root.window-maximize(); }
+            close => { root.window-close(); }
+        }
+        // The color search (mockup 22) takes the header row's place.
+        search-bar := SearchBar {
+            x: root.toy-x + root.pad;
+            y: 32px;
+            width: root.toy-w - 2 * root.pad - header.buttons-w;
+            height: 48px;
+            visible: root.page == 1 && (root.search-open || root.search-t > 0.01);
+            opacity: root.search-t;
+            cols: picker-page.search-cols;
+            names: root.search-names;
+            apply-search(a0) => { root.apply-search(a0); }
+            close-search() => { root.close-search(); }
+            move-highlight(a0) => { root.move-highlight(a0); }
+            search-changed(a0) => { root.search-changed(a0); }
+            search-highlight <=> root.search-highlight;
+        }
+        // The color editor (mockups 3e, 3f): over the card and the page's right part
+        editor := ColorEditor {
             x: 0;
             y: 0;
-            width: parent.width;
-            title: root.settings-open ? (root.about-open ? "About Archtoys" : "Settings")
-                : root.page == 0 ? "Archtoys" : root.page == 1 ? "Color Picker" : root.page == 2 ? "Text Extractor" : root.page == 3 ? "Screen Ruler" : "Awake";
-            menu-active: root.sidebar-mode > 0;
-            // the pages start 18 px in from the pinned sidebar
-            title-x: root.toy-x + 18px;
-            menu-clicked => { root.menu-clicked(); }
-            start-move => { root.window-move(); }
+            width: root.width;
+            height: root.height;
+            card: root.card;
+            card-x: root.toy-x + root.pad;
+            card-y: root.toy-y;
+            card-w: picker-page.card-w;
+            card-h: picker-page.card-h;
+            panel-x: root.toy-x + root.pad + picker-page.card-w + 24px;
+            compare-t <=> root.compare-t;
+            editor-cancel() => { root.editor-cancel(); }
+            editor-close() => { root.editor-close(); }
+            editor-color: root.editor-color;
+            editor-compare-color: root.editor-compare-color;
+            editor-compare-ink: root.editor-compare-ink;
+            editor-compare-name: root.editor-compare-name;
+            editor-compare-toggled() => { root.editor-compare-toggled(); }
+            editor-compare-value: root.editor-compare-value;
+            editor-editing-compare: root.editor-editing-compare;
+            editor-editing(a0) => { root.editor-editing(a0); }
+            editor-field-accepted(a0, a1) => { root.editor-field-accepted(a0, a1); }
+            editor-field-edited(a0, a1) => { root.editor-field-edited(a0, a1); }
+            editor-fields: root.editor-fields;
+            editor-h: root.editor-h;
+            editor-hue(a0) => { root.editor-hue(a0); }
+            editor-hue-color: root.editor-hue-color;
+            editor-ink: root.editor-ink;
+            editor-name: root.editor-name;
+            editor-open <=> root.editor-open;
+            editor-pick() => { root.editor-pick(); }
+            editor-ratio: root.editor-ratio;
+            editor-s: root.editor-s;
+            editor-sv(a0, a1) => { root.editor-sv(a0, a1); }
+            editor-t <=> root.editor-t;
+            editor-use() => { root.editor-use(); }
+            editor-use-color: root.editor-use-color;
+            editor-use-ink: root.editor-use-ink;
+            editor-use-value: root.editor-use-value;
+            editor-v: root.editor-v;
+            editor-value: root.editor-value;
+            setting-editor-compare <=> root.setting-editor-compare;
         }
-        // a new version, or the update's progress (v0.8.1)
-        if Updater.state > 0 : UpdateBubble {
-            x: parent.width - self.width - 10px;
-            y: (root.title-h - self.height) / 2;
+        // Customize formats (mockup 21): over the page's right part, the whole height
+        if root.formats-t > 0.01 : FormatsPanel {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            panel-x: root.toy-x + root.pad + picker-page.card-w + 24px;
+            format-moved(a0, a1) => { root.format-moved(a0, a1); }
+            format-options: root.format-options;
+            format-toggled(a0, a1) => { root.format-toggled(a0, a1); }
+            formats-open <=> root.formats-open;
+            formats-t: root.formats-t;
         }
 
-        // the sidebar: pinned beside the toy, or opened over it
         side := Sidebar {
-            property <bool> open: root.sidebar-mode > 0 || root.sidebar-shown;
-            // only the icons: pinned that way, and not opened over the toy
-            compact: root.sidebar-mode == 1 && !root.sidebar-shown;
-            x: self.open ? 0px : -root.side-w - 2px;
-            animate x { duration: 160ms; easing: ease-out; }
-            visible: self.x > -root.side-w - 1px;
-            y: root.title-h;
-            width: self.compact ? root.rail-w : root.side-w;
-            height: root.height - root.title-h;
-            background: root.sidebar-mode > 0 && !root.sidebar-shown ? Skin.bg-color.transparentize(1) : Skin.bg-color;
+            x: 0;
+            y: 0;
+            width: root.nav-w;
+            height: root.height;
+            rail-w: root.rail-w;
+            full-w: root.side-w;
+            see-through: root.aurora-t;
             page: root.page;
             settings-open: root.settings-open;
             ruler-icon: root.ruler-icon;
             navigate(i) => { root.go(i); }
             open-settings => { root.open-settings(); }
-            // the line between it and the toy
-            Rectangle {
-                x: parent.width - 1px;
-                width: 1px;
-                background: Skin.border;
-            }
-        }
-
-        // The color editor and the formats panel dim the toy; the bar and the
-        // pinned sidebar beside it get the same shade, and a click there closes
-        // them too.
-        if root.page == 1 && (root.editor-t > 0.01 || root.formats-t > 0.01) : Rectangle {
-            property <float> shade: Math.max(0.45 * root.editor-t, 0.31 * root.formats-t);
-            Rectangle {
-                height: root.title-h;
-                background: #000000;
-                opacity: parent.shade;
-                y: 0;
-            }
-            Rectangle {
-                x: 0;
-                y: root.title-h;
-                width: root.toy-x;
-                height: root.height - root.title-h;
-                background: #000000;
-                opacity: parent.shade;
-            }
-            TouchArea {
-                height: root.title-h;
-                y: 0;
-                clicked => {
-                    if root.editor-open {
-                        root.editor-close();
-                    }
-                    root.formats-open = false;
-                }
-            }
-            TouchArea {
-                x: 0;
-                y: root.title-h;
-                width: root.toy-x;
-                height: root.height - root.title-h;
-                clicked => {
-                    if root.editor-open {
-                        root.editor-close();
-                    }
-                    root.formats-open = false;
-                }
-            }
+            toggle => { root.nav-open = !root.nav-open; }
+            start-move => { root.window-move(); }
         }
 
         // Image Resizer's Turn on (v0.9.0)
@@ -991,12 +971,29 @@ export component AppWindow inherits Window {
             height: parent.height;
         }
 
+        // Awake's "Until…" dialog, over the whole window (mockup 25)
+        if Awake.until-open : UntilDialog {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+        }
+
         // the update dialog, over everything
         if Updater.dialog-open && Updater.state > 0 : UpdateDialog {
             x: 0;
             y: 0;
             width: parent.width;
             height: parent.height;
+        }
+
+        // with Archtoys' own frame: its edges resize it
+        if root.own-frame : ResizeEdges {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            resize(edge) => { root.window-resize(edge); }
         }
     }
 }

@@ -37,9 +37,6 @@ pub struct AppConfig {
     /// Show color names (card and shades). None in configs from before v0.5.0,
     /// which had NAME as a format instead: then that format decides.
     pub show_name: Option<bool>,
-    /// The sliders button (Customize formats) in the header.
-    #[serde(default = "default_true")]
-    pub show_formats_button: bool,
     pub setting_minimize: bool,
     /// Minimize to system tray when the window's [X] close button is clicked.
     /// Defaults to `true` so the app lives in the tray by default.
@@ -73,9 +70,6 @@ pub struct AppConfig {
     /// The page shown last (0 Home, 1 Color Picker, 2 Text Extractor). None in
     /// configs from before v0.7.0: the first start of v0.7.0 opens Home.
     pub last_page: Option<i32>,
-    /// The sidebar kept open: 0 no, 1 its icons (a click on the menu button),
-    /// 2 all of it (a double-click).
-    pub sidebar_mode: i32,
     /// Text Extractor was turned on (Tesseract installed by Archtoys).
     pub text_enabled: bool,
     pub text_hotkey: String,
@@ -106,6 +100,8 @@ pub struct AppConfig {
     pub font_online: Option<bool>,
     /// fewer moving things (the font search shows its best guess instead of every font)
     pub reduce_motion: bool,
+    /// The aurora glow behind the window (v1.0.0, off at first).
+    pub aurora: bool,
     /// Micro-toys (v0.8.0, off until switched on): Screenshot to clipboard and its hotkey.
     pub micro_screenshot: bool,
     #[serde(default = "default_screenshot_hotkey")]
@@ -125,11 +121,20 @@ pub struct AppConfig {
     /// Image Resizer: a notification when a job is done (v0.9.3)
     #[serde(default = "default_true")]
     pub resize_notify: bool,
+    /// FancyZones (v1.0.0): the layouts, each screen's one, the key
+    pub zones: crate::zones::Settings,
     /// Captures leave the mouse pointer out where they can (v0.9.4)
     #[serde(default = "default_true")]
     pub capture_no_cursor: bool,
     /// GNOME's first-start card about the helper was shown (v0.9.4)
     pub gnome_card_shown: bool,
+    /// The color picker's magnifier: how many screen pixels one picked pixel takes (v1.0.0)
+    #[serde(default = "default_zoom")]
+    pub picker_zoom: i32,
+}
+
+fn default_zoom() -> i32 {
+    crate::picker::MAGNIFIER_ZOOM
 }
 
 fn default_screenshot_hotkey() -> String {
@@ -158,7 +163,6 @@ impl Default for AppConfig {
             theme: "system".to_string(),
             card_gradient: false,
             show_name: None,
-            show_formats_button: true,
             setting_minimize: false,
             setting_minimize_tray: true,
             setting_autocopy: false,
@@ -176,7 +180,6 @@ impl Default for AppConfig {
             window_geometry: None,
             last_picker: None,
             last_page: None,
-            sidebar_mode: 0,
             text_enabled: false,
             text_hotkey: crate::hotkey::DEFAULT_TEXT_HOTKEY_TEXT.to_string(),
             text_tools: true,
@@ -191,6 +194,7 @@ impl Default for AppConfig {
             ruler_cross: false,
             font_online: None,
             reduce_motion: false,
+            aurora: false,
             micro_screenshot: false,
             screenshot_hotkey: default_screenshot_hotkey(),
             update_check: true,
@@ -199,8 +203,10 @@ impl Default for AppConfig {
             resize_on: false,
             resize_presets: Vec::new(),
             resize_notify: true,
+            zones: crate::zones::Settings::default(),
             capture_no_cursor: true,
             gnome_card_shown: false,
+            picker_zoom: default_zoom(),
         }
     }
 }
@@ -317,7 +323,6 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         theme: ["light", "dark", "system"][skin.get_theme().clamp(0, 2) as usize].to_string(),
         card_gradient: ui.get_setting_card_gradient(),
         show_name: Some(ui.get_setting_show_name()),
-        show_formats_button: ui.get_setting_formats_button(),
         setting_minimize: ui.get_setting_minimize(),
         setting_minimize_tray: ui.get_setting_minimize_tray(),
         setting_autocopy: ui.get_setting_autocopy(),
@@ -338,7 +343,6 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         window_geometry: crate::kwin::geometry(),
         last_picker: crate::diagnostics::picker_to_save(),
         last_page: Some(ui.get_page()),
-        sidebar_mode: ui.get_sidebar_mode(),
         text_enabled: crate::ocr::enabled(),
         text_hotkey: ui.get_setting_text_hotkey().to_string(),
         text_tools: ui.get_setting_text_tools(),
@@ -356,6 +360,7 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
             g.get_asked().then(|| g.get_online())
         },
         reduce_motion: ui.get_setting_reduce_motion(),
+        aurora: ui.get_setting_aurora(),
         micro_screenshot: ui.get_setting_micro_screenshot(),
         screenshot_hotkey: ui.get_setting_screenshot_hotkey().to_string(),
         update_check: ui.global::<crate::Updater>().get_check(),
@@ -364,8 +369,10 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         resize_on: ui.global::<crate::Resizer>().get_on(),
         resize_presets: crate::resize::presets(),
         resize_notify: ui.global::<crate::Resizer>().get_notify(),
+        zones: crate::zones::settings(),
         capture_no_cursor: ui.global::<crate::Desktop>().get_no_cursor(),
         gnome_card_shown: crate::gnome::card_shown(),
+        picker_zoom: crate::picker::zoom(),
     }
 }
 
@@ -378,7 +385,6 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     });
     ui.set_setting_card_gradient(cfg.card_gradient);
     ui.set_setting_show_name(show_name(cfg));
-    ui.set_setting_formats_button(cfg.show_formats_button);
     ui.set_setting_minimize(cfg.setting_minimize);
     ui.set_setting_minimize_tray(cfg.setting_minimize_tray);
     ui.set_setting_autocopy(cfg.setting_autocopy);
@@ -396,8 +402,7 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
 
     crate::kwin::set_geometry(cfg.window_geometry);
     crate::diagnostics::set_last_picker(cfg.last_picker.clone());
-    ui.set_page(cfg.last_page.unwrap_or(0).clamp(0, 4));
-    ui.set_sidebar_mode(cfg.sidebar_mode.clamp(0, 2));
+    ui.set_page(cfg.last_page.unwrap_or(0).clamp(0, 5));
     crate::ocr::set_enabled(cfg.text_enabled);
     if !cfg.text_hotkey.trim().is_empty() {
         ui.set_setting_text_hotkey(cfg.text_hotkey.clone().into());
@@ -419,16 +424,19 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
         ui.global::<crate::FontFinder>().set_asked(true);
     }
     ui.set_setting_reduce_motion(cfg.reduce_motion);
+    ui.set_setting_aurora(cfg.aurora);
     ui.global::<crate::Updater>().set_check(cfg.update_check);
     set_update_skipped(&cfg.update_skipped);
     ui.global::<crate::Awake>().set_screen_on(cfg.awake_screen_on);
     crate::tray::set_awake_screen(cfg.awake_screen_on);
     ui.global::<crate::Resizer>().set_on(cfg.resize_on);
     crate::resize::set_presets(cfg.resize_presets.clone());
+    crate::zones::set_settings(cfg.zones.clone());
     ui.global::<crate::Resizer>().set_notify(cfg.resize_notify);
     ui.global::<crate::Desktop>().set_no_cursor(cfg.capture_no_cursor);
     crate::picker::NO_CURSOR.store(cfg.capture_no_cursor, std::sync::atomic::Ordering::Relaxed);
     crate::gnome::set_card_shown(cfg.gnome_card_shown);
+    crate::picker::set_zoom(cfg.picker_zoom);
     ui.set_setting_micro_screenshot(cfg.micro_screenshot);
     if !cfg.screenshot_hotkey.trim().is_empty() {
         ui.set_setting_screenshot_hotkey(cfg.screenshot_hotkey.clone().into());
@@ -483,14 +491,13 @@ mod tests {
         let named: AppConfig = serde_json::from_str(r#"{"formats":[{"key":"NAME","enabled":true}]}"#).unwrap();
         assert!(show_name(&named));
         assert!(show_name(&serde_json::from_str::<AppConfig>("{}").unwrap()));
-        assert!(serde_json::from_str::<AppConfig>("{}").unwrap().show_formats_button);
     }
 
     #[test]
     fn configs_from_before_v0_7_0_open_home_with_text_extractor_off() {
         let old: AppConfig = serde_json::from_str(r#"{"setting_autocopy":true}"#).unwrap();
         assert_eq!(old.last_page, None); // the first start of v0.7.0 opens Home
-        assert!(old.sidebar_mode == 0 && !old.text_enabled && !old.text_stay_minimized);
+        assert!(!old.text_enabled && !old.text_stay_minimized);
         assert!(old.text_tools && old.text_keep_lines);
         assert_eq!(old.text_hotkey, "Ctrl+Super+T");
     }
@@ -518,12 +525,22 @@ mod tests {
       "resize_notify": false
     }"#;
 
+    /// Settings a later version no longer has, on purpose: sidebar_mode (v1.0.0:
+    /// the sidebar follows the page, all of it on Home and its icons elsewhere),
+    /// show_formats_button (v1.0.0: the header has no formats button, Settings
+    /// has Customize).
+    const DROPPED: [&str; 2] = ["sidebar_mode", "show_formats_button"];
+
     #[test]
     fn an_update_keeps_every_setting_of_v0_9_3() {
         let old: serde_json::Value = serde_json::from_str(V0_9_3).unwrap();
         let cfg = parse_config(V0_9_3).expect("v0.9.3's config loads");
         let saved = serde_json::to_value(&cfg).unwrap();
         for (key, value) in old.as_object().unwrap() {
+            if DROPPED.contains(&key.as_str()) {
+                assert_eq!(saved.get(key), None, "{key} was dropped");
+                continue;
+            }
             assert_eq!(saved.get(key), Some(value), "the setting {key} changed or was lost");
         }
         // what v0.9.4 adds starts at its default
@@ -568,7 +585,6 @@ mod hunt_tests {
                 "window_size",
                 "window_geometry",
                 "last_page",
-                "sidebar_mode",
                 "ruler_tolerance",
                 "ruler_units",
                 "screenshot_hotkey",
@@ -578,7 +594,7 @@ mod hunt_tests {
             }
         }
         for n in ["-1", "1e309", "-9223372036854775809", "18446744073709551616", "null", "[]", "{}", "[[[[[[[[[[]]]]]]]]]]"] {
-            for field in ["last_color", "window_size", "last_page", "sidebar_mode", "ruler_tolerance", "ruler_units", "history"] {
+            for field in ["last_color", "window_size", "last_page", "ruler_tolerance", "ruler_units", "history"] {
                 let _ = serde_json::from_str::<super::AppConfig>(&format!("{{\"{field}\": {n}}}"));
             }
         }

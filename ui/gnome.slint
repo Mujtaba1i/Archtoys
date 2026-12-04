@@ -1,7 +1,6 @@
 // GNOME and captures (v0.9.4). Rust: src/gnome.rs (the helper extension)
 // and src/picker (captures without the mouse pointer).
-import { Skin } from "common.slint";
-import { Logo, Button } from "resize.slint";
+import { Skin, CardButton } from "common.slint";
 
 export global Desktop {
     // captures leave the mouse pointer out (shown only where it can be done)
@@ -18,9 +17,9 @@ export global Desktop {
     callback card-closed();
 }
 
-// Over the main window, the first time Archtoys starts on GNOME.
+// Over the main window, the first time Archtoys starts on GNOME (mockup 08).
 export component GnomeCard inherits Rectangle {
-    background: #05060899;
+    background: #08090a9e;
     TouchArea { }
     FocusScope {
         key-pressed(event) => {
@@ -34,57 +33,103 @@ export component GnomeCard inherits Rectangle {
             width: Math.min(560px, root.width - 32px);
             height: body.preferred-height;
             x: (root.width - self.width) / 2;
-            y: Math.max(16px, (root.height - self.height) / 2 - 30px);
+            y: Math.max(16px, (root.height - self.height) / 2);
             background: Skin.surface;
             border-radius: 18px;
             border-width: 1px;
-            border-color: Skin.pick(#3a3e48, #d3d7df);
+            border-color: Skin.pick(#ecedf01a, #16171a1a);
+            drop-shadow-blur: Skin.real-shadows ? 60px : 0px;
+            drop-shadow-color: #0000008c;
+            drop-shadow-offset-y: 24px;
             body := VerticalLayout {
                 padding: 28px;
-                spacing: 16px;
-                HorizontalLayout {
-                    spacing: 14px;
-                    Logo { width: 40px; height: 40px; }
+                spacing: 20px;
+                VerticalLayout {
+                    spacing: 6px;
                     Text {
                         text: "Archtoys works best on GNOME with its helper";
                         color: Skin.text-main;
-                        font-size: 20px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+                        font-size: 22px;
+                        font-weight: 500;
                         wrap: word-wrap;
                     }
-                }
-                Text {
-                    text: "A small GNOME extension that lets Archtoys do here what it does on KDE:";
-                    color: Skin.pick(#c9ccd4, #3a3e48);
-                    font-size: 16px;
-                    wrap: word-wrap;
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    for line in [
-                        "Captures without the mouse pointer in them",
-                        "The Archtoys window comes back where you left it",
-                        "The tray icon, also without the AppIndicator extension",
-                    ] : Text {
-                        text: "•  " + line;
-                        color: Skin.text-main;
+                    Text {
+                        text: "A small GNOME extension that lets Archtoys do here what it does on KDE";
+                        color: Skin.text-muted;
                         font-size: 15px;
                         wrap: word-wrap;
+                        // line-height 1.5
+                        min-height: 22.5px;
+                        vertical-alignment: center;
                     }
                 }
-                Text {
-                    text: Desktop.message != "" ? Desktop.message
-                        : "GNOME needs you to log out once to start it. Save your work first. Not now keeps Archtoys running with limited features.";
-                    color: Desktop.message != "" ? Skin.pick(#f0b4b4, #b42323) : Skin.text-muted;
-                    font-size: 14px;
-                    wrap: word-wrap;
+                VerticalLayout {
+                    spacing: 14px;
+                    for line in [
+                        { icon: @image-url("zones.svg"), text: "FancyZones and Snap Assistant" },
+                        { icon: @image-url("capture.svg"), text: "Captures without the mouse pointer in them" },
+                        { icon: @image-url("window.svg"), text: "The Archtoys window comes back where you left it" },
+                        { icon: @image-url("tray.svg"), text: "The tray icon, also without the AppIndicator extension" },
+                    ] : HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: start;
+                            padding-top: 2px;
+                            Image { source: line.icon; width: 18px; height: 18px; colorize: Skin.text-muted; }
+                        }
+                        Text { text: line.text; color: Skin.text-main; font-size: 15px; wrap: word-wrap; }
+                    }
+                }
+                // why Turn on didn't work, or the log out
+                Rectangle {
+                    border-radius: 10px;
+                    background: Desktop.message != "" ? #ff6b6b1a : Skin.control;
+                    border-width: Desktop.message != "" ? 1px : 0px;
+                    border-color: #ff6b6b59;
+                    HorizontalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: start;
+                            padding-top: 2px;
+                            Image {
+                                source: Desktop.message != "" ? @image-url("warn.svg") : @image-url("alert.svg");
+                                width: 18px;
+                                height: 18px;
+                                colorize: Desktop.message != "" ? #ff7a7a : Skin.text-muted;
+                            }
+                        }
+                        Text {
+                            text: Desktop.message != "" ? Desktop.message : "GNOME needs you to log out once to start it. Save your work first";
+                            color: Skin.text-main;
+                            font-size: 15px;
+                            wrap: word-wrap;
+                            min-height: 22.5px;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
                 HorizontalLayout {
-                    alignment: end;
                     spacing: 10px;
-                    Button { text: "Not now"; clicked => { Desktop.card-closed(); } }
-                    Button { text: "Turn on and log out"; primary: true; clicked => { Desktop.turn-on(); } }
+                    Text {
+                        text: "Not now keeps Archtoys running with limited features";
+                        color: Skin.text-muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CardButton { text: "Not now"; pad: 16px; clicked => { Desktop.card-closed(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CardButton { text: "Turn on and log out"; primary: true; pad: 16px; clicked => { Desktop.turn-on(); } }
+                    }
                 }
             }
         }

@@ -115,14 +115,21 @@ fn each_global(f: impl Fn(&Awake)) {
     });
 }
 
-/// "1:25:40", or "25:40" under an hour.
+/// The page's clock, counting down each second: "14:59", "1:25:00".
 pub fn clock_text(left: Duration) -> String {
-    let s = left.as_secs();
-    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
+    let s = left.as_millis().div_ceil(1000) as u64;
+    match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
+    }
+}
+
+/// A length in words: "35 min", "2 h", "2 h 4 min".
+fn span_text(mins: u64) -> String {
+    match (mins / 60, mins % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
     }
 }
 
@@ -146,20 +153,24 @@ fn render() {
                     let left = end.saturating_duration_since(now);
                     let total = end.saturating_duration_since(s.started).max(Duration::from_secs(1));
                     let until = s.end_wall.map(|w| format!("Awake until {}", clock::time_text(w))).unwrap_or_default();
-                    (s.choice, clock_text(left), short_text(left), until, left.as_secs_f32() / total.as_secs_f32())
+                    // gone + left = the whole length, both in whole minutes
+                    let whole = (total.as_secs() + 30) / 60;
+                    let gone = format!("{} of {} gone", span_text(whole.saturating_sub(left.as_secs().div_ceil(60))), span_text(whole));
+                    (s.choice, clock_text(left), short_text(left), until, gone, left.as_secs_f32() / total.as_secs_f32())
                 }
                 // no countdown: words, the size of "Awake is off"
-                None => (s.choice, "Staying awake".to_string(), "On".to_string(), "Until you turn it off".to_string(), 1.0),
+                None => (s.choice, "Staying awake".to_string(), "On".to_string(), "Until you turn it off".to_string(), String::new(), 1.0),
             }
         })
     });
     each_global(|g| match &state {
-        Some((choice, left, short, until, fraction)) => {
+        Some((choice, left, short, until, gone, fraction)) => {
             g.set_running(true);
             g.set_choice(*choice);
             g.set_left(left.as_str().into());
             g.set_left_short(short.as_str().into());
             g.set_until(until.as_str().into());
+            g.set_gone(gone.as_str().into());
             g.set_fraction(*fraction);
         }
         None => {
@@ -168,7 +179,7 @@ fn render() {
             g.set_puff(false);
         }
     });
-    crate::tray::set_awake(state.as_ref().map(|(_, _, short, _, _)| short.clone()));
+    crate::tray::set_awake(state.as_ref().map(|(_, _, short, _, _, _)| short.clone()));
 }
 
 fn screen_on() -> bool {
@@ -181,7 +192,7 @@ fn begin(choice: i32, end_wall: Option<SystemTime>) {
         Ok(i) => i,
         Err(e) => {
             eprintln!("awake: couldn't keep the computer awake: {e}");
-            each_global(|g| g.set_error("Your desktop didn't let Archtoys keep the computer awake.".into()));
+            each_global(|g| g.set_error("Your desktop didn't let Archtoys keep the computer awake".into()));
             return;
         }
     };
@@ -307,13 +318,9 @@ fn until_changed() {
     let text = match until_target() {
         Some(target) => {
             let mins = target.duration_since(SystemTime::now()).unwrap_or_default().as_secs().div_ceil(60);
-            match (mins / 60, mins % 60) {
-                (0, m) => format!("Awake for {m} min."),
-                (h, 0) => format!("Awake for {h} h."),
-                (h, m) => format!("Awake for {h} h {m} min."),
-            }
+            format!("Awake for {}", span_text(mins))
         }
-        None => "Type a time, like 18:30.".to_string(),
+        None => "Type a time, like 18:30".to_string(),
     };
     ui.global::<Awake>().set_until_preview(text.into());
 }
@@ -387,6 +394,11 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     PERSIST.with(|p| *p.borrow_mut() = Some(Box::new(persist)));
     wire(&ui.global::<Awake>(), false);
+    if crate::kwin::kde_wayland() {
+        if let Err(err) = place_panel() {
+            eprintln!("awake: KWin can't put the tray's small window by the mouse ({err})");
+        }
+    }
     // the clock's format, asked once (it starts a program)
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -397,6 +409,40 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
         });
     });
 }
+
+/// Wayland doesn't let an app place its window, so Awake's small window (a
+/// click on the tray icon) opened in the middle of the screen. This KWin
+/// script puts it by the mouse, which just clicked the tray icon: above it
+/// when the panel is at the bottom, below it when it's at the top, inside
+/// the screen's work area. Loaded once, at startup (KDE Plasma on Wayland).
+fn place_panel() -> Result<(), String> {
+    crate::kwin::run("archtoys-awake-panel", "awake-panel", PANEL_JS)
+}
+
+const PANEL_JS: &str = r#"// AwakePanel's size while a timer runs (340 x 367): room is kept for it from the
+// start, so starting or stopping a timer doesn't move the window under the mouse
+const WIDE = 340, TALL = 367;
+function place(w) {
+    if (w.caption !== "Archtoys Awake" || w.resourceClass !== "archtoys") return;
+    const c = workspace.cursorPos;
+    const a = workspace.clientArea(KWin.MaximizeArea, w);
+    const g = w.frameGeometry;
+    const tall = Math.max(TALL, g.height);
+    let x = c.x - Math.max(WIDE, g.width) / 2;
+    let y = c.y > a.y + a.height / 2 ? c.y - tall - 12 : c.y + 12;
+    x = Math.max(a.x, Math.min(x, a.x + a.width - Math.max(WIDE, g.width)));
+    y = Math.max(a.y, Math.min(y, a.y + a.height - tall));
+    w.frameGeometry = {x: x, y: y, width: g.width, height: g.height};
+    // its top stays where it is: moved only if it would reach past the work area
+    const changed = w.frameGeometryChanged || w.geometryChanged;
+    if (changed) changed.connect(() => {
+        const n = w.frameGeometry;
+        const top = Math.max(a.y, Math.min(n.y, a.y + a.height - n.height));
+        if (top !== n.y) w.frameGeometry = {x: n.x, y: top, width: n.width, height: n.height};
+    });
+}
+(workspace.windowAdded || workspace.clientAdded).connect(place);
+"#;
 
 fn close_panel() {
     PANEL.with(|p| {
@@ -437,7 +483,8 @@ pub(crate) fn toggle_panel(x: i32, y: i32) {
         }
         let _ = panel.show();
         // over the tray icon: the desktop's panel is usually at the bottom
-        // (shortcut: X11 and KDE Wayland only, other Wayland desktops place it themselves)
+        // (X11 only: on KDE Wayland the KWin script of place_panel does it,
+        // other Wayland desktops place it themselves)
         if x > 0 || y > 0 {
             let size = panel.window().size();
             let px = (x - size.width as i32 / 2).max(0);
@@ -471,9 +518,14 @@ mod tests {
 
     #[test]
     fn time_left_reads_like_a_clock() {
-        assert_eq!(clock_text(Duration::from_secs(5140)), "1:25:40");
-        assert_eq!(clock_text(Duration::from_secs(1540)), "25:40");
+        assert_eq!(clock_text(Duration::from_secs(5100)), "1:25:00");
+        assert_eq!(clock_text(Duration::from_secs(900)), "15:00");
+        assert_eq!(clock_text(Duration::from_millis(899_200)), "15:00");
+        assert_eq!(clock_text(Duration::from_secs(899)), "14:59");
         assert_eq!(clock_text(Duration::from_secs(9)), "0:09");
+        assert_eq!(span_text(35), "35 min");
+        assert_eq!(span_text(120), "2 h");
+        assert_eq!(span_text(124), "2 h 4 min");
         assert_eq!(short_text(Duration::from_secs(5140)), "1:26 left");
         assert_eq!(short_text(Duration::from_secs(1500)), "25 min left");
         assert_eq!(short_text(Duration::from_secs(1)), "1 min left");

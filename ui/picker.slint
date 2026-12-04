@@ -1,74 +1,68 @@
-// The Color Picker's page (v0.7.4: moved out of app.slint): the color card,
-// the format boxes, the shades and the history, color search, the color
+// The Color Picker's page (v0.7.4: moved out of app.slint; v1.0.0: the
+// mockups' layout): the color card at the left, and at its right the other
+// formats, the shades, Compare and the history; color search, the color
 // editor and the formats panel. What they show and change belongs to
 // AppWindow, which binds it in.
 import { ScrollView } from "std-widgets.slint";
-import { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, RingGlow, RoundGradient, HeaderButton, CopyIcon, PillButton, ActionButton, Switch, SectionLabel, IconButton } from "common.slint";
+import { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, RingGlow, RoundGradient, CopyIcon, SectionLabel, Contrast } from "common.slint";
 
-// --- A search result: a block of color with its name in a dark oval. A dark
-// oval with light text reads on any color, in both themes. ---
+// --- A search result (mockup 22): the color on top, its name and value
+// under it. The highlighted one gets a ring in the accent. ---
 export component SearchCardView inherits Rectangle {
     in property <SearchCard> card;
     in property <bool> highlighted;
     callback hover-changed(bool);
     callback clicked;
 
-    border-radius: 8px;
-    background: root.card.color;
     accessible-role: button;
     accessible-label: root.card.name;
     accessible-action-default => { root.clicked(); }
 
+    // 2px of the page's color, then 3.5px of the accent
     if root.highlighted : Rectangle {
-        x: -3px;
-        y: -3px;
-        width: parent.width + 6px;
-        height: parent.height + 6px;
-        border-radius: 10px;
-        border-width: 2px;
-        border-color: Skin.accent;
+        x: -5.5px;
+        y: -5.5px;
+        width: parent.width + 11px;
+        height: parent.height + 11px;
+        border-radius: 17.5px;
+        border-width: 3.5px;
+        border-color: Skin.aurora-accent;
     }
-
-    // The value shows only on the highlighted card, so the grid stays calm.
-    if root.highlighted : Rectangle {
-        y: 6px;
-        height: 20px;
-        width: min(parent.width - 8px, value-measure.preferred-width + 14px);
-        x: (parent.width - self.width) / 2;
-        border-radius: 10px;
-        background: #000000b0;
-        Text {
-            x: 6px;
-            width: parent.width - 12px;
-            height: parent.height;
-            text: root.card.value;
-            color: #ffffff;
-            font-size: 11px;
-            overflow: elide;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-    value-measure := Text { text: root.card.value; font-size: 11px; visible: false; }
-
-    // Long names are cut with "…" (the grid shows the highlighted one in full).
     Rectangle {
-        x: 4px;
-        width: parent.width - 8px;
-        height: 22px;
-        y: parent.height - self.height - 5px;
-        border-radius: 11px;
-        background: #1b1c20e8;
+        border-radius: 12px;
+        background: Skin.surface;
+        border-width: root.highlighted ? 0px : 1px;
+        border-color: Skin.border;
+    }
+    Rectangle {
+        y: 0;
+        height: 110px;
+        border-top-left-radius: 12px;
+        border-top-right-radius: 12px;
+        background: root.card.color;
+    }
+    VerticalLayout {
+        y: 110px;
+        height: root.height - 110px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 1px;
+        alignment: start;
         Text {
-            x: 6px;
-            width: parent.width - 12px;
-            height: parent.height;
             text: root.card.name;
-            color: #ffffff;
-            font-size: 11px;
+            color: Skin.text-main;
+            font-size: 14px;
+            font-weight: 500;
             overflow: elide;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        }
+        Text {
+            text: root.card.value;
+            color: Skin.text-muted;
+            font-family: Skin.mono;
+            font-size: 12px;
+            overflow: elide;
         }
     }
 
@@ -78,27 +72,11 @@ export component SearchCardView inherits Rectangle {
     }
 }
 
-// A color in the history row.
-export component ColorBubble inherits Rectangle {
-    in property <color> bubble-color;
-    callback clicked;
-
-    width: 24px;
-    height: 24px;
-    border-radius: 12px;
-    background: bubble-color;
-    border-width: 1px;
-    // so a color close to the background still shows
-    border-color: Skin.pick(#ffffff30, #00000020);
-    TouchArea { clicked => { root.clicked(); } }
-}
-
-// The big color card: the first format, which is also what Auto Copy copies.
-// Clicking the value's text edits it; the rest of the card doesn't.
+// The color card (mockup 03): the color, tall, and under it a light caption
+// with the name and the first format, which is also what Auto copy copies.
+// Clicking the value edits it.
 export component ColorCard inherits Rectangle {
     in property <color> card-color;
-    // text color: dark or white, whichever reads on `color`
-    in property <color> ink;
     in property <string> name;
     in property <string> label;
     in property <string> value;
@@ -106,53 +84,72 @@ export component ColorCard inherits Rectangle {
     // into no longer follows bindings, so we copy `value` into it ourselves.
     in property <int> rev;
     in property <bool> gradient;
-    // While searching, a click anywhere on the card closes the search.
-    in property <bool> closes;
+    // false while the app starts: the saved color shows at once
+    in property <bool> animated: true;
 
     callback edited(string);
     callback accepted(string);
     callback blurred(string);
     callback copy;
-    callback close;
 
     init => { input.text = root.value; }
     changed rev => { input.text = root.value; }
 
-    // the color and text color glide to a new color instead of jumping
+    // the color glides to a new one instead of jumping
     property <color> shown: root.card-color;
-    // false while the app starts: the saved color shows at once
-    in property <bool> animated: true;
     animate shown { duration: root.animated ? 220ms : 0ms; easing: ease-out; }
-    property <color> shown-ink: root.ink;
-    animate shown-ink { duration: root.animated ? 220ms : 0ms; easing: ease-out; }
+    // the caption: padding 18 12 18 20, the name 20/600, "HEX" 12, the value mono 36/500
+    property <length> caption-h: root.name != "" ? 110px : 84px;
+    property <length> caption-y: root.height - root.caption-h;
+    property <length> name-h: root.name != "" ? 26px : 0px;
+    property <color> ink: #1b1c1f;
 
-    border-radius: 22px;
-    // The gradient starts behind the text, so the text color still fits.
-    property <color> sheen: root.shown.mix(Skin.pick(#000000, #ffffff), 0.5);
-    property <brush> sheen-fill: @linear-gradient(45deg, root.shown 0%, root.shown 35%, self.sheen 100%);
-    // The CPU draws each pair of stops as its own strip, with rounded edges, so
-    // at some sizes a 1 px gap shows between them (a dark line across the
-    // card). There the card is filled with the color and RoundGradient draws
-    // one strip on top (two stops): a gap only shows that same color.
-    property <brush> sheen-strip: @linear-gradient(45deg, root.shown 35%, self.sheen 100%);
-    background: !root.gradient || !Skin.real-shadows ? root.shown : self.sheen-fill;
-    drop-shadow-blur: 28px;
-    drop-shadow-offset-y: 10px;
-    drop-shadow-color: Skin.real-shadows ? root.shown.transparentize(0.7 - 0.1 * Skin.dark-t) : transparent;
+    border-radius: 16px;
+    // no fill of its own: the color and the caption each round their corners
+    // (two rounded shapes on top of each other leave a rim of the lower one)
+    background: transparent;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 18px;
+    drop-shadow-color: Skin.real-shadows ? Skin.pick(#00000073, #16171a1a) : transparent;
     RingGlow {
         width: root.width;
         height: root.height;
-        glow: root.shown.transparentize(0.7 - 0.1 * Skin.dark-t);
-        blur: 28px;
-        radius: root.border-radius;
-        offset-y: 10px;
+        glow: Skin.pick(#00000073, #16171a1a);
+        blur: 40px;
+        radius: 16px;
+        offset-y: 18px;
         cover: root.background;
     }
-    if root.gradient && !Skin.real-shadows : RoundGradient {
-        width: root.width;
-        height: root.height;
-        fill: root.sheen-strip;
-        radius: root.border-radius;
+
+    // Solid: the color with round top corners
+    if !root.gradient : Rectangle {
+        y: 0;
+        height: root.caption-y;
+        border-top-left-radius: 16px;
+        border-top-right-radius: 16px;
+        background: root.shown;
+    }
+    // Gradient (Settings): the top 30% darkens toward the edge. The CPU
+    // renderer draws gradients square, so RoundGradient rounds it; it runs 16px
+    // under the caption and is cut there, so only the top corners are round.
+    if root.gradient : Rectangle {
+        y: 0;
+        height: root.caption-y;
+        clip: true;
+        RoundGradient {
+            y: 0;
+            height: root.caption-y + 16px;
+            radius: 16px;
+            fill: @linear-gradient(180deg, root.shown.mix(#000000, 0.58) 0%, root.shown.mix(#000000, 0.7083) 5%, root.shown.mix(#000000, 0.8133) 10%, root.shown.mix(#000000, 0.895) 15%, root.shown.mix(#000000, 0.9533) 20%, root.shown.mix(#000000, 0.9883) 25%, root.shown 30%, root.shown 100%);
+        }
+    }
+    // the caption, under the color
+    Rectangle {
+        y: root.caption-y;
+        height: root.caption-h;
+        border-bottom-left-radius: 16px;
+        border-bottom-right-radius: 16px;
+        background: #f4f2ec;
     }
 
     focus-release := FocusScope {
@@ -160,74 +157,83 @@ export component ColorCard inherits Rectangle {
         height: 1px;
     }
 
-    VerticalLayout {
-        padding-left: 20px;
-        padding-right: 20px;
-        padding-bottom: 16px;
-        alignment: end;
-
-        if root.name != "" : Text {
-            text: root.name;
-            color: root.shown-ink;
-            opacity: 0.9;
-            font-size: 14px;
-            overflow: elide;
+    if root.name != "" : Text {
+        x: 20px;
+        y: root.caption-y + 18px;
+        width: root.width - 32px;
+        height: 26px;
+        text: root.name;
+        color: root.ink;
+        font-size: 20px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 20px;
+        y: root.caption-y + 22px + root.name-h;
+        height: 16px;
+        text: root.label;
+        color: #6b6d75;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        x: 20px;
+        y: root.caption-y + 40px + root.name-h;
+        width: root.width - 20px - 12px - 40px - 8px;
+        height: 40px;
+        color: root.ink;
+        font-family: Skin.mono;
+        // smaller when a long value (OKLCH, CMYK) doesn't fit
+        font-size: big-measure.preferred-width > self.width ? 24px : 36px;
+        font-weight: 500;
+        letter-spacing: -0.36px;
+        single-line: true;
+        vertical-alignment: center;
+        selection-background-color: #1b1c1f30;
+        selection-foreground-color: root.ink;
+        accessible-label: root.label;
+        edited => { root.edited(self.text); }
+        accepted => {
+            root.accepted(self.text);
+            focus-release.focus();
         }
-        Text {
-            text: root.label;
-            color: root.shown-ink;
-            opacity: 0.75;
-            font-size: 11px;
-            letter-spacing: 1px;
-        }
-        HorizontalLayout {
-            alignment: start;
-            input := TextInput {
-                min-width: 60px;
-                max-width: root.width - 40px;
-                color: root.shown-ink;
-                // smaller when a long value (OKLCH, CMYK) doesn't fit
-                font-size: big-measure.preferred-width > root.width - 80px ? 28px : 38px;
-                font-weight: 600;
-                single-line: true;
-                selection-background-color: root.shown-ink.transparentize(0.7);
-                selection-foreground-color: root.shown-ink;
-                accessible-label: root.label;
-                edited => { root.edited(self.text); }
-                accepted => {
-                    root.accepted(self.text);
-                    focus-release.focus();
-                }
-                changed has-focus => {
-                    if !self.has-focus {
-                        root.blurred(self.text);
-                    }
-                }
+        changed has-focus => {
+            if !self.has-focus {
+                root.blurred(self.text);
             }
         }
     }
     big-measure := Text {
         visible: false;
         text: input.text;
-        font-size: 38px;
-        font-weight: 600;
+        font-family: Skin.mono;
+        font-size: 36px;
+        font-weight: 500;
     }
 
     CopyIcon {
-        x: parent.width - self.width - 12px;
-        y: 12px;
-        tint: root.shown-ink;
+        x: root.width - 52px;
+        y: root.caption-y + 40px + root.name-h;
+        size: 40px;
+        icon-size: 18px;
+        radius: 10px;
+        tint: #4b4d55;
+        rest: #1b1c1f0f;
+        label: "Copy " + root.label;
         clicked => { root.copy(); }
     }
-
-    if root.closes : TouchArea { clicked => { root.close(); } }
 }
 
-// One format box (formats 2..n): type into it to change the color.
-export component FormatBox inherits Rectangle {
+// One of the other formats. style 0: a row in the list card (three or
+// fewer, mockup 03); 1: a tile, the label above the value (four to six,
+// 3c and 3d); 2: a small tile (more, 3b). Type into it to change the color.
+export component FormatRow inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <int> rev; // see ColorCard
+    in property <int> style;
 
     callback edited(string);
     callback accepted(string);
@@ -237,270 +243,587 @@ export component FormatBox inherits Rectangle {
     init => { input.text = root.value; }
     changed rev => { input.text = root.value; }
 
-    height: 54px;
-    border-radius: 14px;
-    background: Skin.surface;
-    border-width: 1px;
-    border-color: input.has-focus ? Skin.accent : Skin.border;
+    property <length> copy-size: root.style == 2 ? 32px : 36px;
+    property <length> right-pad: root.style == 0 ? 8px : root.style == 1 ? 6px : 4px;
+    property <length> left-pad: root.style == 2 ? 12px : 16px;
+    property <length> value-x: root.style == 0 ? 84px : root.style == 1 ? 16px : 68px;
+
+    border-radius: root.style == 1 ? 12px : 10px;
+    background: root.style == 0 ? Skin.surface.transparentize(1) : Skin.surface;
+    border-width: root.style == 0 ? 0px : 1px;
+    border-color: input.has-focus ? Skin.aurora-accent : Skin.border;
     animate border-color { duration: 150ms; }
 
-    // a click anywhere on the box (the label too) puts the cursor in it
+    // a click anywhere on it (the label too) puts the cursor in it
     TouchArea {
         mouse-cursor: text;
         clicked => { input.focus(); }
     }
-
     focus-release := FocusScope {
         width: 1px;
         height: 1px;
     }
 
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 8px;
-        spacing: 4px;
-        VerticalLayout {
-            alignment: center;
-            spacing: 1px;
-            horizontal-stretch: 1;
-            Text {
-                text: root.label;
-                color: Skin.text-muted;
-                font-size: 11px;
-                letter-spacing: 0.6px;
-            }
-            input := TextInput {
-                color: Skin.text-main;
-                font-size: 15px;
-                single-line: true;
-                accessible-label: root.label;
-                edited => { root.edited(self.text); }
-                accepted => {
-                    root.accepted(self.text);
-                    focus-release.focus();
-                }
-                changed has-focus => {
-                    if !self.has-focus {
-                        root.blurred(self.text);
-                    }
-                }
+    Text {
+        x: root.left-pad;
+        y: root.style == 1 ? 12px : 0px;
+        width: root.style == 0 ? 56px : root.style == 2 ? 48px : root.width - 16px - 48px;
+        height: root.style == 1 ? 16px : root.height;
+        text: root.label;
+        color: Skin.text-muted;
+        font-size: root.style == 0 ? 13px : 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: root.value-x;
+        y: root.style == 1 ? 30px : 0px;
+        width: root.width - self.x - 8px - root.copy-size - root.right-pad;
+        height: root.style == 1 ? 22px : root.height;
+        color: Skin.text-main;
+        font-family: Skin.mono;
+        font-size: root.style == 0 ? 15px : root.style == 1 ? 16px : 13px;
+        single-line: true;
+        vertical-alignment: center;
+        accessible-label: root.label;
+        edited => { root.edited(self.text); }
+        accepted => {
+            root.accepted(self.text);
+            focus-release.focus();
+        }
+        changed has-focus => {
+            if !self.has-focus {
+                root.blurred(self.text);
             }
         }
-        VerticalLayout {
-            alignment: center;
-            CopyIcon { clicked => { root.copy(); } }
-        }
+    }
+    CopyIcon {
+        x: root.width - self.width - root.right-pad;
+        y: (root.height - self.height) / 2;
+        size: root.copy-size;
+        icon-size: root.style == 2 ? 15px : 16px;
+        label: "Copy " + root.label;
+        clicked => { root.copy(); }
     }
 }
 
-// One shade: its name (when names are on), the format, and its value.
+// One shade (mockup 03): a tile, and its name and value under it. The
+// selected color has a ring and a pen that opens the color editor.
 export component ShadeTile inherits Rectangle {
     in property <ShadeCell> cell;
-    in property <string> label;
+    in property <bool> animated: true; // see ColorCard
+    // "Edit or compare this color" over the pen, after a moment's hover
+    in property <bool> hint;
     callback clicked;
-    // the pen on the selected color: opens the color editor
     callback edit;
     callback pen-hover(bool);
 
-    in property <bool> animated: true; // see ColorCard
-    // the round ends of the strip: the first tile's left corners, the last one's
-    // right (the strip clips too, but rounded clipping needs OpenGL)
-    in property <length> left-radius;
-    in property <length> right-radius;
-    background: root.cell.color;
-    animate background { duration: root.animated ? 220ms : 0ms; easing: ease-out; }
-    border-top-left-radius: root.left-radius;
-    border-bottom-left-radius: root.left-radius;
-    border-top-right-radius: root.right-radius;
-    border-bottom-right-radius: root.right-radius;
+    height: 52px + 8px + (root.cell.name != "" ? 18px : 0px) + 16px;
     accessible-role: button;
     accessible-label: root.cell.current ? root.cell.value + " (the selected color)" : root.cell.value;
     accessible-action-default => { touch.clicked(); }
 
-    // hover: a soft tint over the whole tile
-    Rectangle {
-        border-top-left-radius: root.left-radius;
-        border-bottom-left-radius: root.left-radius;
-        border-top-right-radius: root.right-radius;
-        border-bottom-right-radius: root.right-radius;
-        background: root.cell.ink.transparentize(touch.pressed ? 0.8 : touch.has-hover ? 0.88 : 1);
-        animate background { duration: 150ms; }
-    }
-
-    // the selected color itself: a check mark instead of being clickable
-    Image {
-        x: parent.width - self.width - 8px;
-        y: 8px;
-        width: 14px;
-        height: 14px;
-        source: @image-url("check.svg");
-        colorize: root.cell.ink;
-        opacity: root.cell.current ? 0.85 : 0;
-        animate opacity { duration: 150ms; }
-    }
-
-    VerticalLayout {
-        padding: 8px;
-        spacing: 1px;
-        alignment: end;
-        if root.cell.name != "" : Text {
-            text: root.cell.name;
-            color: root.cell.ink;
-            font-size: 10.5px;
-            overflow: elide;
-        }
-        Text {
-            text: root.label;
-            color: root.cell.ink;
-            opacity: 0.7;
-            font-size: 9px;
-            letter-spacing: 0.6px;
-        }
-        Text {
-            text: root.cell.value;
-            color: root.cell.ink;
-            // smaller when the value doesn't fit the tile
-            font-size: measure.preferred-width > root.width - 16px ? 9px : 11px;
-            overflow: elide;
-        }
-    }
-    measure := Text {
-        visible: false;
-        text: root.cell.value;
-        font-size: 11px;
-    }
-
-    touch := TouchArea {
-        enabled: !root.cell.current;
-        clicked => { root.clicked(); }
-    }
-
-    // the selected color: a pen opens the color editor
+    // the selected one: 2px of #121315, then 1px of #ecedf0 (the mockups, both
+    // themes). Filled shapes, not borders: thin rounded borders come out
+    // uneven at the corners on a scaled screen.
     if root.cell.current : Rectangle {
-        x: 6px;
-        y: 6px;
-        width: 26px;
-        height: 26px;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: 58px;
         border-radius: 13px;
-        background: root.cell.ink.transparentize(pen-touch.pressed ? 0.7 : pen-touch.has-hover ? 0.78 : 0.86);
-        animate background { duration: 120ms; }
-        accessible-role: button;
-        accessible-label: "Edit or compare this color";
-        accessible-action-default => { root.edit(); }
-        Image {
-            source: @image-url("pen.svg");
-            width: 14px;
-            height: 14px;
-            colorize: root.cell.ink;
+        background: #ecedf0;
+    }
+    if root.cell.current : Rectangle {
+        x: -2px;
+        y: -2px;
+        width: parent.width + 4px;
+        height: 56px;
+        border-radius: 12px;
+        background: #121315;
+    }
+    Rectangle {
+        y: 0;
+        height: 52px;
+        border-radius: 10px;
+        background: root.cell.color;
+        animate background { duration: root.animated ? 220ms : 0ms; easing: ease-out; }
+        border-width: root.cell.current ? 0px : 1px;
+        border-color: Skin.pick(#ecedf014, #ecedf000);
+        // hover: a soft tint
+        Rectangle {
+            border-radius: 10px;
+            background: #ffffff.transparentize(touch.pressed ? 0.84 : touch.has-hover ? 0.9 : 1);
+            animate background { duration: 150ms; }
         }
-        pen-touch := TouchArea {
-            clicked => { root.edit(); }
-            changed has-hover => { root.pen-hover(self.has-hover); }
+        touch := TouchArea {
+            enabled: !root.cell.current;
+            clicked => { root.clicked(); }
+        }
+        if root.cell.current : Rectangle {
+            x: parent.width - 30px;
+            y: 22px;
+            width: 24px;
+            height: 24px;
+            border-radius: 7px;
+            background: #121315.transparentize(pen-touch.pressed ? 0.3 : pen-touch.has-hover ? 0.45 : 0.6);
+            animate background { duration: 120ms; }
+            accessible-role: button;
+            accessible-label: "Edit or compare this color";
+            accessible-action-default => { root.edit(); }
+            Image {
+                source: @image-url("pen.svg");
+                width: 12px;
+                height: 12px;
+                colorize: #ffffff;
+            }
+            pen-touch := TouchArea {
+                clicked => { root.edit(); }
+                changed has-hover => { root.pen-hover(self.has-hover); }
+            }
+        }
+    }
+    if root.cell.name != "" : Text {
+        y: 60px;
+        height: 17px;
+        width: root.width;
+        text: root.cell.name;
+        color: Skin.text-main;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        y: root.cell.name != "" ? 78px : 60px;
+        height: 16px;
+        width: root.width;
+        text: root.cell.value;
+        color: Skin.text-muted;
+        font-family: Skin.mono;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.hint && root.cell.current : Rectangle {
+        x: (root.width - self.width) / 2;
+        y: -self.height - 8px;
+        width: hint-text.preferred-width + 24px;
+        height: 28px;
+        border-radius: 8px;
+        background: #2c2f37;
+        hint-text := Text {
+            width: parent.width;
+            height: parent.height;
+            text: "Edit or compare this color";
+            color: #f2f3f6;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }
 
+// Compare (mockup 03): the color beside a dark gray, how readable one is on
+// the other (WCAG contrast).
+export component CompareCard inherits Rectangle {
+    in property <color> swatch;
+    property <color> other: #1b1c1f;
+    property <float> ratio: Contrast.ratio(root.swatch, root.other);
+    property <int> r10: Math.round(root.ratio * 10);
+
+    height: 74px;
+    border-radius: 14px;
+    background: Skin.surface;
+    border-width: 1px;
+    border-color: Skin.border;
+
+    Rectangle {
+        x: 16px;
+        y: 15px;
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        background: root.swatch;
+    }
+    // the second one overlaps the first by 10, a 2px ring in the card's color between them
+    Rectangle {
+        x: 48px;
+        y: 13px;
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        background: Skin.surface;
+    }
+    Rectangle {
+        x: 50px;
+        y: 15px;
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        background: root.other;
+        border-width: 1px;
+        border-color: Skin.pick(#ecedf024, #16171a24);
+    }
+    Text {
+        x: 110px;
+        y: 17px;
+        height: 22px;
+        width: root.width - self.x - 16px - ratio-text.preferred-width - 16px;
+        text: root.ratio >= 4.5 ? "Good for body text" : root.ratio >= 3 ? "Only for large text and icons" : "Hard to read";
+        color: Skin.text-main;
+        font-size: 15px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 110px;
+        y: 39px;
+        height: 18px;
+        width: root.width - self.x - 16px - ratio-text.preferred-width - 16px;
+        text: "With #1B1C1F, " + (root.ratio < 1.5 ? "they look almost the same" : "they look clearly different");
+        color: Skin.text-muted;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ratio-text := Text {
+        x: root.width - 16px - self.width;
+        y: 13px;
+        height: 32px;
+        text: Math.floor(root.r10 / 10) + "." + Math.mod(root.r10, 10);
+        color: Skin.text-main;
+        font-family: Skin.mono;
+        font-size: 24px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.width - 16px - self.width;
+        y: 45px;
+        height: 16px;
+        text: "contrast";
+        color: Skin.text-muted;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+}
+
+// Customize formats (mockup 21): a panel over the page's right part, the
+// whole height. Every format with the color in it and a switch; drag a row
+// by its handle to change the order. The top one is on the color card.
 export component FormatsPanel inherits Rectangle {
     callback format-moved(string, int);
     in property <[FormatOption]> format-options;
     callback format-toggled(string, bool);
     in-out property <bool> formats-open;
-    in-out property <float> formats-t;
-    in-out property <length> pad;
-    in-out property <length> picker-top;
+    in property <float> formats-t;
+    // where the panel starts: the column right of the color card
+    in property <length> panel-x;
 
-    width: 100%;
-    height: 100%;
-    background: #00000050;
-    opacity: root.formats-t;
+    // a click beside it closes it
     TouchArea { clicked => { root.formats-open = false; } }
 
-    // beside the panel, not in it: the panel clips what is inside
-    RingGlow {
-        x: formats-panel.x;
-        y: formats-panel.y;
-        width: formats-panel.width;
-        height: formats-panel.height;
-        glow: #00000050;
-        blur: 16px;
-        radius: 16px;
+    // its shadow (-24px 0 48px), the same drawn on the CPU and with OpenGL
+    Rectangle {
+        x: panel.x - 48px;
+        width: 48px;
+        opacity: root.formats-t;
+        background: @linear-gradient(90deg, #00000000 0%, Skin.pick(#00000040, #16171a12) 100%);
     }
-    formats-panel := Rectangle {
-        x: parent.width - self.width - root.pad;
-        y: root.picker-top + 48px - (1 - root.formats-t) * 10px;
-        width: 260px;
-        height: Math.min(parent.height - 84px, formats-list.preferred-height);
+    panel := Rectangle {
+        x: root.panel-x + (1 - root.formats-t) * 24px;
+        width: root.width - root.panel-x;
+        opacity: root.formats-t;
         background: Skin.surface;
-        border-radius: 16px;
-        border-width: 1px;
-        border-color: Skin.border;
-        drop-shadow-blur: 16px;
-        drop-shadow-color: Skin.real-shadows ? #00000050 : transparent;
-        clip: true;
+        TouchArea { } // clicks on it don't close it
+        // the line at its left
+        Rectangle {
+            x: 0;
+            width: 1px;
+            background: Skin.pick(#ecedf014, #16171a14);
+        }
 
-        TouchArea { }
+        // padding 28 32, 16 between the parts
+        Text {
+            x: 32px;
+            y: 28px;
+            height: 29px;
+            width: parent.width - 64px - 48px;
+            text: "Customize formats";
+            color: Skin.text-main;
+            font-size: 22px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: 32px;
+            y: 61px;
+            height: 17px;
+            width: parent.width - 64px - 48px;
+            text: "The top one is on the color card, and is what Auto copy copies";
+            color: Skin.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            x: parent.width - 32px - self.width;
+            y: 35px;
+            width: 36px;
+            height: 36px;
+            border-radius: 9px;
+            background: close-touch.pressed ? Skin.border-strong : close-touch.has-hover ? Skin.control : Skin.control.transparentize(1);
+            animate background { duration: 120ms; }
+            accessible-role: button;
+            accessible-label: "Close (Esc)";
+            accessible-action-default => { root.formats-open = false; }
+            Image {
+                source: @image-url("close.svg");
+                width: 16px;
+                height: 16px;
+                colorize: Skin.text-muted;
+            }
+            close-touch := TouchArea { clicked => { root.formats-open = false; } }
+        }
 
-        ScrollView {
-            content-width: self.visible-width;
-            content-height: formats-list.preferred-height;
+        list := Rectangle {
+            property <length> row-h: 47px; // 46 and the line above it
+            // the row being dragged, how far, and where it would go
+            property <int> dragged: -1;
+            property <length> drag-y;
+            property <int> target: self.dragged < 0 ? -1
+                : Math.clamp(self.dragged + Math.round(self.drag-y / self.row-h), 0, root.format-options.length - 1);
+            x: 32px;
+            y: 94px;
+            width: parent.width - 64px;
+            height: root.format-options.length * self.row-h - 1px;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Skin.border;
 
-            formats-list := VerticalLayout {
-                width: parent.visible-width;
-                padding: 16px;
-                spacing: 8px;
+            for option[i] in root.format-options : Rectangle {
+                // the others make room for the dragged one
+                property <length> shift: list.dragged < 0 || i == list.dragged ? 0px
+                    : i > list.dragged && i <= list.target ? -list.row-h
+                    : i < list.dragged && i >= list.target ? list.row-h : 0px;
+                property <bool> first-on: option.enabled && i == root.first-on;
+                x: 0;
+                y: i * list.row-h + (i == list.dragged ? list.drag-y : self.shift);
+                animate y { duration: i == list.dragged ? 0ms : 120ms; easing: ease-out; }
+                width: list.width;
+                height: 46px;
+                z: i == list.dragged ? 1 : 0;
+                background: i == list.dragged ? Skin.control : Skin.control.transparentize(1);
+                border-radius: i == list.dragged ? 8px : 0px;
 
+                if i > 0 && i != list.dragged : Rectangle {
+                    y: -1px;
+                    height: 1px;
+                    background: Skin.pick(#ecedf00f, #16171a0f);
+                }
+                // the handle
+                Image {
+                    x: 14px;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("drag.svg");
+                    colorize: Skin.text-faint;
+                }
+                TouchArea {
+                    x: 4px;
+                    width: 34px;
+                    mouse-cursor: grab;
+                    accessible-role: button;
+                    accessible-label: "Move " + option.label + " (up and down)";
+                    accessible-action-increment => { root.format-moved(option.key, 1); }
+                    accessible-action-decrement => { root.format-moved(option.key, -1); }
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                            list.dragged = i;
+                            list.drag-y = 0;
+                        } else if event.kind == PointerEventKind.up && list.dragged == i {
+                            if list.target != i {
+                                root.format-moved(option.key, list.target - i);
+                            }
+                            list.dragged = -1;
+                            list.drag-y = 0;
+                        }
+                    }
+                    moved => {
+                        if list.dragged == i {
+                            list.drag-y = Math.clamp(self.mouse-y - self.pressed-y, -i * list.row-h, (root.format-options.length - 1 - i) * list.row-h);
+                        }
+                    }
+                }
                 Text {
-                    text: "Customize formats";
-                    font-weight: 700;
-                    color: Skin.text-main;
+                    x: 40px;
+                    width: 58px;
+                    height: parent.height;
+                    text: option.label;
+                    color: option.enabled ? Skin.text-main : Skin.text-faint;
                     font-size: 15px;
+                    font-weight: 500;
+                    vertical-alignment: center;
                 }
                 Text {
-                    text: "The top one is on the color card, and is what Auto copy copies.";
-                    color: Skin.text-muted;
-                    font-size: 11px;
-                    wrap: word-wrap;
+                    x: 110px;
+                    width: parent.width - self.x - 12px - 36px - 16px - (parent.first-on ? badge.width + 12px : 0px);
+                    height: parent.height;
+                    text: option.value;
+                    color: option.enabled ? Skin.text-muted : Skin.pick(#5a5d66, #a9abb3);
+                    font-family: Skin.mono;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
-                Rectangle { height: 1px; background: Skin.border; }
-
-                for option[i] in root.format-options : HorizontalLayout {
-                    spacing: 6px;
-                    Switch {
-                        label: option.label;
-                        checked: option.enabled;
-                        toggled(on) => { root.format-toggled(option.key, on); }
-                    }
-                    Text {
-                        text: option.label;
-                        color: option.enabled ? Skin.text-main : Skin.text-muted;
+                badge := Rectangle {
+                    visible: parent.first-on;
+                    x: parent.width - 16px - 36px - 12px - self.width;
+                    y: (parent.height - self.height) / 2;
+                    width: badge-text.preferred-width + 14px;
+                    height: 19px;
+                    border-radius: 6px;
+                    background: Skin.control;
+                    badge-text := Text {
+                        text: "On the card";
+                        color: Skin.text-muted;
+                        font-size: 11px;
                         vertical-alignment: center;
-                        horizontal-stretch: 1;
                     }
-                    IconButton {
-                        icon: @image-url("chevron-up.svg");
-                        label: "Move " + option.label + " up";
-                        enabled: i > 0;
-                        clicked => { root.format-moved(option.key, -1); }
+                }
+                // a small switch: 36x22, knob 16
+                Rectangle {
+                    x: parent.width - 16px - self.width;
+                    y: (parent.height - self.height) / 2;
+                    width: 36px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: option.enabled ? Skin.aurora-accent : Skin.track;
+                    animate background { duration: 120ms; }
+                    accessible-role: checkbox;
+                    accessible-checked: option.enabled;
+                    accessible-label: option.label;
+                    accessible-action-default => { root.format-toggled(option.key, !option.enabled); }
+                    Rectangle {
+                        x: option.enabled ? parent.width - self.width - 3px : 3px;
+                        animate x { duration: 120ms; easing: ease-out; }
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        background: option.enabled ? Skin.primary-ink : Skin.text-muted;
                     }
-                    IconButton {
-                        icon: @image-url("chevron-down.svg");
-                        label: "Move " + option.label + " down";
-                        enabled: i < root.format-options.length - 1;
-                        clicked => { root.format-moved(option.key, 1); }
-                    }
+                    TouchArea { clicked => { root.format-toggled(option.key, !option.enabled); } }
                 }
             }
+        }
+
+        Text {
+            x: 32px;
+            y: list.y + list.height + 16px;
+            height: 17px;
+            text: "Drag a row by its handle to change the order";
+            color: Skin.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+
+    // the first one that is on: its row says "On the card"
+    property <int> first-on: root.first-index();
+    pure function first-index() -> int {
+        // shortcut: Slint has no find; the formats are few (9)
+        root.format-options.length > 0 && root.format-options[0].enabled ? 0
+            : root.format-options.length > 1 && root.format-options[1].enabled ? 1
+            : root.format-options.length > 2 && root.format-options[2].enabled ? 2
+            : root.format-options.length > 3 && root.format-options[3].enabled ? 3
+            : root.format-options.length > 4 && root.format-options[4].enabled ? 4
+            : root.format-options.length > 5 && root.format-options[5].enabled ? 5
+            : root.format-options.length > 6 && root.format-options[6].enabled ? 6
+            : root.format-options.length > 7 && root.format-options[7].enabled ? 7 : 8
+    }
+}
+
+// A slider's knob: the color, a 2.5px white ring, a soft shadow.
+component Thumb inherits Rectangle {
+    in property <color> fill;
+    width: 23px;
+    height: 23px;
+    border-radius: 11.5px;
+    background: #ffffff;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: Skin.real-shadows ? #00000080 : transparent;
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.fill;
+    }
+}
+
+// One of the editor's format fields (mockup 3e): the label over a dark box
+// with the value in mono. Type into it to change the color.
+component EditorField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <int> rev; // see ColorCard
+    // the card's format: its box has a ring in the accent
+    in property <bool> first;
+    callback edited(string);
+    callback accepted(string);
+    init => { input.text = root.value; }
+    changed rev => { input.text = root.value; }
+    spacing: 4px;
+    Text {
+        height: 16px;
+        text: root.label;
+        color: Skin.text-muted;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        height: 40px;
+        border-radius: 9px;
+        background: Skin.bg-color;
+        border-width: 1px;
+        border-color: root.first || input.has-focus ? Skin.aurora-accent : Skin.pick(#ecedf01a, #16171a1a);
+        animate border-color { duration: 150ms; }
+        TouchArea {
+            mouse-cursor: text;
+            clicked => { input.focus(); }
+        }
+        input := TextInput {
+            x: 12px;
+            width: parent.width - 24px;
+            color: Skin.text-main;
+            font-family: Skin.mono;
+            font-size: 15px;
+            single-line: true;
+            vertical-alignment: center;
+            accessible-label: root.label;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
         }
     }
 }
 
+// The color editor (mockups 3e, 3f): the pen on the selected shade opens it.
+// The card shows the edit, all of it in the color; with Compare the second
+// color takes the card's top half, the contrast on the seam. The panel comes
+// in over the page's right part, the whole height, like Customize formats.
+// A click outside closes it and keeps the edit.
 export component ColorEditor inherits Rectangle {
     in property <FieldRow> card;
-    in property <color> card-ink;
-    in property <string> card-name;
-    in-out property <length> card-w;
+    // where the color card is (window coordinates) and where the panel starts
+    in property <length> card-x;
+    in property <length> card-y;
+    in property <length> card-w;
+    in property <length> card-h;
+    in property <length> panel-x;
     in-out property <float> compare-t;
-    in property <color> current-color;
     callback editor-cancel();
     callback editor-close();
     in property <color> editor-color;
@@ -509,7 +832,9 @@ export component ColorEditor inherits Rectangle {
     in property <string> editor-compare-name;
     callback editor-compare-toggled();
     in property <string> editor-compare-value;
-    callback editor-copy(string);
+    // "Editing": false the selected color, true the compare one
+    in property <bool> editor-editing-compare;
+    callback editor-editing(bool);
     callback editor-field-accepted(string, string);
     callback editor-field-edited(string, string);
     in property <[FieldRow]> editor-fields;
@@ -527,14 +852,10 @@ export component ColorEditor inherits Rectangle {
     callback editor-use();
     in property <color> editor-use-color;
     in property <color> editor-use-ink;
-    in property <string> editor-use-label;
+    in property <string> editor-use-value;
     in property <float> editor-v;
     in property <string> editor-value;
-    in-out property <length> pad;
-    in-out property <length> picker-top;
     in-out property <bool> setting-editor-compare;
-    in-out property <length> toy-h;
-    in-out property <length> toy-w;
 
     // the panel takes the keyboard (app.slint, when it opens and after a pick)
     public function focus-keys() {
@@ -544,197 +865,226 @@ export component ColorEditor inherits Rectangle {
     // visible from the first moment, so its keyboard handler can take focus
     visible: root.editor-open || root.editor-t > 0.01;
 
-    Rectangle {
-        background: #000000;
-        opacity: 0.45 * root.editor-t;
-    }
+    // WCAG contrast of the two colors, for the verdict under the fields
+    property <float> ratio: Contrast.ratio(root.editor-color, root.editor-compare-color);
+
     TouchArea { clicked => { root.editor-close(); } }
 
+    // --- the card, over the page's color card
     Rectangle {
-        x: root.pad;
-        y: root.picker-top + 40px + 14px;
+        x: root.card-x;
+        y: root.card-y;
         width: root.card-w;
-        height: 150px;
-        border-radius: 22px;
-        clip: true;
+        height: root.card-h;
         opacity: root.editor-t;
-        background: root.setting-editor-compare ? root.current-color : root.editor-color;
+        border-radius: 16px;
+        // comparing: no fill of its own, each corner is one shape's (two
+        // rounded shapes on top of each other leave a rim of the lower one)
+        background: root.compare-t > 0.001 ? transparent : root.editor-color;
         animate background { duration: 200ms; easing: ease-out; }
-
-        TouchArea { } // a click on the card doesn't close the panel
-
-        VerticalLayout {
-            x: 0;
-            width: parent.width * (1 - 0.5 * root.compare-t);
-            padding-left: 20px;
-            padding-right: 12px;
-            padding-bottom: 16px;
-            alignment: end;
-            // split: SELECTED, name, value (like the compare half);
-            // whole: name, format, value (like the main card)
-            if root.setting-editor-compare : Text {
-                text: "SELECTED";
-                color: root.card-ink;
-                opacity: 0.75;
-                font-size: 11px;
-                letter-spacing: 1px;
-            }
-            if (root.setting-editor-compare ? root.card-name : root.editor-name) != "" : Text {
-                text: root.setting-editor-compare ? root.card-name : root.editor-name;
-                color: root.setting-editor-compare ? root.card-ink : root.editor-ink;
-                opacity: 0.9;
-                font-size: root.setting-editor-compare ? 13px : 14px;
-                overflow: elide;
-            }
-            if !root.setting-editor-compare : Text {
-                text: root.card.label;
-                color: root.editor-ink;
-                opacity: 0.75;
-                font-size: 11px;
-                letter-spacing: 1px;
-            }
-            Text {
-                text: root.setting-editor-compare ? root.card.value : root.editor-value;
-                color: root.setting-editor-compare ? root.card-ink : root.editor-ink;
-                font-size: root.setting-editor-compare ? 24px : 38px;
-                font-weight: 600;
-                overflow: elide;
-            }
-        }
-
-        // the second color: grows in from the right edge, its text fading in
-        right-half := Rectangle {
-            x: parent.width - self.width;
-            width: parent.width / 2 * root.compare-t;
-            visible: root.compare-t > 0.001;
-            background: root.editor-compare-color;
-            // the card's round corners (rounded clipping needs OpenGL)
-            border-top-right-radius: Math.min(22px, self.width / 2);
-            border-bottom-right-radius: Math.min(22px, self.width / 2);
-            clip: true;
-            VerticalLayout {
-                x: parent.width - self.width;
-                width: root.card-w / 2;
-                padding-left: 12px;
-                padding-right: 16px;
-                padding-top: 12px;
-                padding-bottom: 14px;
-                opacity: root.compare-t;
-                HorizontalLayout {
-                    alignment: end;
-                    Rectangle {
-                        height: 30px;
-                        width: pick-row.preferred-width;
-                        border-radius: 15px;
-                        border-width: 1px;
-                        border-color: root.editor-compare-ink.transparentize(0.65);
-                        background: root.editor-compare-ink.transparentize(pick-touch.has-hover ? 0.78 : 0.88);
-                        accessible-role: button;
-                        accessible-label: "Pick a color to compare";
-                        accessible-action-default => { root.editor-pick(); }
-                        pick-row := HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 6px;
-                            VerticalLayout {
-                                alignment: center;
-                                Image {
-                                    source: @image-url("pick.svg");
-                                    width: 14px;
-                                    height: 14px;
-                                    colorize: root.editor-compare-ink;
-                                }
-                            }
-                            Text {
-                                text: "Pick";
-                                color: root.editor-compare-ink;
-                                font-size: 12px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                            }
-                        }
-                        pick-touch := TouchArea { clicked => { root.editor-pick(); } }
-                    }
-                }
-                Rectangle { vertical-stretch: 1; }
-                Text {
-                    text: "COMPARE";
-                    color: root.editor-compare-ink;
-                    opacity: 0.75;
-                    font-size: 11px;
-                    letter-spacing: 1px;
-                    horizontal-alignment: right;
-                }
-                if root.editor-compare-name != "" : Text {
-                    text: root.editor-compare-name;
-                    color: root.editor-compare-ink;
-                    opacity: 0.9;
-                    font-size: 13px;
-                    overflow: elide;
-                    horizontal-alignment: right;
-                }
-                Text {
-                    text: root.editor-compare-value;
-                    color: root.editor-compare-ink;
-                    font-size: 24px;
-                    font-weight: 600;
-                    overflow: elide;
-                    horizontal-alignment: right;
-                }
-            }
-        }
-
-        // the contrast ratio, on the seam
-        Rectangle {
-            visible: root.compare-t > 0.01;
-            opacity: root.compare-t;
-            x: right-half.x - self.width / 2;
-            y: 12px;
-            width: ratio-text.preferred-width + 24px;
-            height: 26px;
-            border-radius: 13px;
-            background: #141418;
-            ratio-text := Text {
-                width: parent.width;
-                height: parent.height;
-                text: root.editor-ratio;
-                color: #f2f3f6;
-                font-size: 13px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    // the panel
-    Rectangle {
-        property <length> h: Math.min(440px, Math.max(330px, root.toy-h - 198px));
-        x: 0;
-        y: root.toy-h - self.h * root.editor-t;
-        width: root.toy-w;
-        height: self.h;
-        background: Skin.surface;
-        border-top-left-radius: 22px;
-        border-top-right-radius: 22px;
-        border-width: 1px;
-        border-color: Skin.border;
-        drop-shadow-blur: 32px;
-        drop-shadow-offset-y: -12px;
-        drop-shadow-color: Skin.real-shadows ? #00000070 : transparent;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 18px;
+        drop-shadow-color: Skin.real-shadows ? Skin.pick(#00000073, #16171a1a) : transparent;
         RingGlow {
             width: parent.width;
             height: parent.height;
-            glow: #00000070;
-            blur: 32px;
-            radius: 22px;
-            offset-y: -12px;
-            cover: Skin.surface;
-            cover-border: Skin.border;
-            cover-border-width: 1px;
+            glow: Skin.pick(#00000073, #16171a1a);
+            blur: 40px;
+            radius: 16px;
+            offset-y: 18px;
+            cover: parent.background;
+        }
+        // comparing: the selected color below the compare half
+        if root.compare-t > 0.001 : Rectangle {
+            property <length> top: parent.height / 2 * root.compare-t;
+            y: self.top;
+            height: parent.height - self.top;
+            border-top-left-radius: max(0px, 16px - self.top);
+            border-top-right-radius: max(0px, 16px - self.top);
+            border-bottom-left-radius: 16px;
+            border-bottom-right-radius: 16px;
+            background: root.editor-color;
+            animate background { duration: 200ms; easing: ease-out; }
+        }
+        TouchArea { } // a click on the card doesn't close the panel
+
+        // the edit's name and value, at the bottom (padding 18 12 18 20)
+        if root.editor-name != "" : Text {
+            x: 20px;
+            y: parent.height - 107px;
+            width: parent.width - 32px;
+            height: 26px;
+            text: root.editor-name;
+            color: root.editor-ink;
+            font-size: 20px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: 20px;
+            y: parent.height - 77px;
+            height: 16px;
+            text: root.card.label;
+            color: root.editor-ink;
+            opacity: 0.7;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 20px;
+            y: parent.height - 58px;
+            width: parent.width - 32px;
+            height: 40px;
+            text: root.editor-value;
+            color: root.editor-ink;
+            font-family: Skin.mono;
+            font-size: 36px;
+            font-weight: 500;
+            letter-spacing: -0.36px;
+            vertical-alignment: center;
+            overflow: elide;
         }
 
+        // Compare: the second color takes the top half (padding 16 20)
+        if root.compare-t > 0.001 : Rectangle {
+            x: 0;
+            y: 0;
+            height: parent.height / 2 * root.compare-t;
+            border-top-left-radius: 16px;
+            border-top-right-radius: 16px;
+            background: root.editor-compare-color;
+            clip: true;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: #ecedf01f;
+            }
+            Rectangle {
+                y: parent.height - root.card-h / 2;
+                height: root.card-h / 2;
+                opacity: root.compare-t;
+                Text {
+                    x: 20px;
+                    y: 16px;
+                    height: 16px;
+                    text: "Compare";
+                    color: root.editor-compare-ink;
+                    opacity: 0.7;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                if root.editor-compare-name != "" : Text {
+                    x: 20px;
+                    y: 34px;
+                    width: parent.width - 40px - pick.width;
+                    height: 26px;
+                    text: root.editor-compare-name;
+                    color: root.editor-compare-ink;
+                    font-size: 20px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: 20px;
+                    y: root.editor-compare-name != "" ? 62px : 34px;
+                    width: parent.width - 32px;
+                    height: 34px;
+                    text: root.editor-compare-value;
+                    color: root.editor-compare-ink;
+                    font-family: Skin.mono;
+                    font-size: 26px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                pick := Rectangle {
+                    x: parent.width - 12px - self.width;
+                    y: 12px;
+                    width: pick-row.preferred-width;
+                    height: 30px;
+                    border-radius: 8px;
+                    background: root.editor-compare-ink.transparentize(pick-touch.pressed ? 0.78 : pick-touch.has-hover ? 0.84 : 0.9);
+                    accessible-role: button;
+                    accessible-label: "Pick a color to compare";
+                    accessible-action-default => { root.editor-pick(); }
+                    pick-row := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("pick.svg");
+                                width: 14px;
+                                height: 14px;
+                                colorize: root.editor-compare-ink;
+                            }
+                        }
+                        Text {
+                            text: "Pick";
+                            color: root.editor-compare-ink;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    pick-touch := TouchArea { clicked => { root.editor-pick(); } }
+                }
+            }
+        }
+        // the contrast, on the seam
+        if root.compare-t > 0.01 : Rectangle {
+            opacity: root.compare-t;
+            x: (parent.width - self.width) / 2;
+            y: parent.height / 2 - self.height / 2;
+            width: ratio-col.preferred-width + 24px;
+            height: 50px;
+            border-radius: 10px;
+            background: #121315;
+            border-width: 1px;
+            border-color: #ecedf029;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Skin.real-shadows ? #00000073 : transparent;
+            ratio-col := VerticalLayout {
+                alignment: center;
+                Text {
+                    text: root.editor-ratio;
+                    color: #ecedf0;
+                    font-family: Skin.mono;
+                    font-size: 18px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "contrast";
+                    color: #a9abb3;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+
+    // --- the panel: its shadow, then the panel (padding 28 32, 18 between the parts)
+    Rectangle {
+        x: panel.x - 48px;
+        width: 48px;
+        opacity: root.editor-t;
+        background: @linear-gradient(90deg, #00000000 0%, Skin.pick(#00000040, #16171a12) 100%);
+    }
+    panel := Rectangle {
+        x: root.panel-x + (1 - root.editor-t) * 24px;
+        width: root.width - root.panel-x;
+        opacity: root.editor-t;
+        background: Skin.surface;
         TouchArea { } // clicks inside don't close it
+        Rectangle {
+            x: 0;
+            width: 1px;
+            background: Skin.pick(#ecedf014, #16171a14);
+        }
 
         // Esc: like clicking outside (closes, keeps the edit). Enter: Use.
         // In a format field the first Enter takes the typed value; the
@@ -753,43 +1103,34 @@ export component ColorEditor inherits Rectangle {
             }
 
             VerticalLayout {
-                padding-left: root.pad;
-                padding-right: root.pad;
-                padding-top: 8px;
-                padding-bottom: root.pad;
-                spacing: 10px;
-
-                HorizontalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 36px;
-                        height: 4px;
-                        border-radius: 2px;
-                        background: Skin.border;
-                    }
-                }
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 28px;
+                padding-bottom: 28px;
+                spacing: 18px;
 
                 HorizontalLayout {
                     height: 36px;
-                    spacing: 8px;
+                    spacing: 12px;
                     Text {
+                        horizontal-stretch: 1;
                         text: "Edit color";
                         color: Skin.text-main;
-                        font-size: 15px;
-                        font-weight: 700;
+                        font-size: 22px;
+                        font-weight: 500;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
-                    Rectangle { horizontal-stretch: 1; }
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            height: 32px;
+                            height: 34px;
                             width: compare-row.preferred-width;
                             border-radius: 9px;
-                            background: root.setting-editor-compare ? root.editor-compare-color : Skin.track;
+                            background: root.setting-editor-compare ? root.editor-compare-color : compare-touch.has-hover ? Skin.surface-hover : Skin.control;
                             animate background { duration: 150ms; }
-                            border-width: 1px;
-                            border-color: root.setting-editor-compare ? root.editor-compare-ink.transparentize(0.75) : Skin.border;
+                            border-width: root.setting-editor-compare ? 1.5px : 1px;
+                            border-color: root.setting-editor-compare ? Skin.aurora-accent : Skin.pick(#ecedf01a, #16171a1a);
                             accessible-role: checkbox;
                             accessible-checked: root.setting-editor-compare;
                             accessible-label: "Compare";
@@ -810,18 +1151,86 @@ export component ColorEditor inherits Rectangle {
                                 Text {
                                     text: "Compare";
                                     color: root.setting-editor-compare ? root.editor-compare-ink : Skin.text-main;
-                                    font-size: 13px;
-                                    font-weight: 700;
+                                    font-size: 14px;
+                                    font-weight: 500;
                                     vertical-alignment: center;
                                 }
                             }
-                            TouchArea { clicked => { root.editor-compare-toggled(); } }
+                            compare-touch := TouchArea { clicked => { root.editor-compare-toggled(); } }
                         }
                     }
-                    HeaderButton {
-                        icon: @image-url("close.svg");
-                        label: "Close (Esc)";
-                        clicked => { root.editor-close(); }
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 9px;
+                        background: close-touch.pressed ? Skin.border-strong : close-touch.has-hover ? Skin.control : Skin.control.transparentize(1);
+                        animate background { duration: 120ms; }
+                        accessible-role: button;
+                        accessible-label: "Close (Esc)";
+                        accessible-action-default => { root.editor-close(); }
+                        Image {
+                            source: @image-url("close.svg");
+                            width: 16px;
+                            height: 16px;
+                            colorize: Skin.text-muted;
+                        }
+                        close-touch := TouchArea { clicked => { root.editor-close(); } }
+                    }
+                }
+
+                // Compare on: which of the two the panel changes
+                if root.setting-editor-compare : HorizontalLayout {
+                    height: 36px;
+                    spacing: 10px;
+                    alignment: start;
+                    Text {
+                        text: "Editing";
+                        color: Skin.text-muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: seg.preferred-width;
+                        border-radius: 10px;
+                        background: Skin.control;
+                        seg := HorizontalLayout {
+                            padding: 3px;
+                            spacing: 2px;
+                            for item[i] in [{ label: "Selected", compare: false }, { label: "Compare", compare: true }] : seg-item := Rectangle {
+                                property <bool> on: root.editor-editing-compare == item.compare;
+                                width: item-row.preferred-width;
+                                border-radius: 8px;
+                                background: self.on ? Skin.track : item-touch.has-hover ? Skin.surface-hover : Skin.track.transparentize(1);
+                                animate background { duration: 120ms; }
+                                accessible-role: button;
+                                accessible-label: "Edit the " + (item.compare ? "compare" : "selected") + " color";
+                                accessible-action-default => { root.editor-editing(item.compare); }
+                                item-row := HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 12px;
+                                            height: 12px;
+                                            border-radius: 3px;
+                                            background: item.compare ? root.editor-compare-color : root.editor-color;
+                                            border-width: item.compare ? 1px : 0px;
+                                            border-color: Skin.pick(#ecedf04d, #16171a4d);
+                                        }
+                                    }
+                                    Text {
+                                        text: item.label;
+                                        color: seg-item.on ? Skin.text-main : Skin.text-muted;
+                                        font-size: 14px;
+                                        font-weight: seg-item.on ? 500 : 400;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                item-touch := TouchArea { clicked => { root.editor-editing(item.compare); } }
+                            }
+                        }
                     }
                 }
 
@@ -851,27 +1260,10 @@ export component ColorEditor inherits Rectangle {
                             border-color: Skin.surface;
                         }
                     }
-                    Rectangle {
-                        x: root.editor-s * parent.width - 9px;
-                        y: (1 - root.editor-v) * parent.height - 9px;
-                        width: 18px;
-                        height: 18px;
-                        border-radius: 9px;
-                        border-width: 2px;
-                        border-color: #ffffff;
-                        background: root.editor-use-color;
-                        drop-shadow-blur: 3px;
-                        drop-shadow-color: Skin.real-shadows ? #00000090 : transparent;
-                        RingGlow {
-                            width: parent.width;
-                            height: parent.height;
-                            glow: #00000090;
-                            blur: 3px;
-                            radius: parent.border-radius;
-                            cover: parent.background;
-                            cover-border: parent.border-color;
-                            cover-border-width: parent.border-width;
-                        }
+                    Thumb {
+                        x: root.editor-s * parent.width - self.width / 2;
+                        y: (1 - root.editor-v) * parent.height - self.height / 2;
+                        fill: root.editor-use-color;
                     }
                     TouchArea {
                         pointer-event(event) => {
@@ -892,8 +1284,6 @@ export component ColorEditor inherits Rectangle {
                     background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
                     accessible-role: slider;
                     accessible-label: "Hue";
-                    // the round corners when drawn on the CPU (it draws gradients
-                    // square): the panel's color over the gradient's corners
                     if !Skin.real-shadows : Rectangle {
                         clip: true;
                         Rectangle {
@@ -906,27 +1296,10 @@ export component ColorEditor inherits Rectangle {
                             border-color: Skin.surface;
                         }
                     }
-                    Rectangle {
-                        x: root.editor-h / 360 * parent.width - 10px;
-                        y: -3px;
-                        width: 20px;
-                        height: 20px;
-                        border-radius: 10px;
-                        border-width: 3px;
-                        border-color: #ffffff;
-                        background: root.editor-hue-color;
-                        drop-shadow-blur: 3px;
-                        drop-shadow-color: Skin.real-shadows ? #00000090 : transparent;
-                        RingGlow {
-                            width: parent.width;
-                            height: parent.height;
-                            glow: #00000090;
-                            blur: 3px;
-                            radius: parent.border-radius;
-                            cover: parent.background;
-                            cover-border: parent.border-color;
-                            cover-border-width: parent.border-width;
-                        }
+                    Thumb {
+                        x: root.editor-h / 360 * parent.width - self.width / 2;
+                        y: (parent.height - self.height) / 2;
+                        fill: root.editor-hue-color;
                     }
                     TouchArea {
                         pointer-event(event) => {
@@ -941,56 +1314,107 @@ export component ColorEditor inherits Rectangle {
                 }
 
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: 12px;
                     // the same width: both start from 0 and share the row
-                    for row in root.editor-fields : FormatBox {
+                    for row[i] in root.editor-fields : EditorField {
                         horizontal-stretch: 1;
                         min-width: 0px;
                         preferred-width: 0px;
+                        first: i == 0;
                         label: row.label;
                         value: row.value;
                         rev: row.rev;
-                        copy => { root.editor-copy(row.key); }
                         edited(text) => { root.editor-field-edited(row.key, text); }
-                        accepted(text) => { root.editor-field-accepted(row.key, text); }
-                        blurred(text) => { }
+                        accepted(text) => {
+                            root.editor-field-accepted(row.key, text);
+                            editor-keys.focus();
+                        }
+                    }
+                }
+
+                // Compare on: how readable one is on the other
+                if root.setting-editor-compare : Rectangle {
+                    height: 46px;
+                    border-radius: 12px;
+                    background: Skin.control;
+                    Rectangle {
+                        x: 14px;
+                        y: (parent.height - self.height) / 2;
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 2px;
+                        background: root.ratio >= 4.5 ? #5ed29a : root.ratio >= 3 ? #ffb547 : #e5484d;
+                    }
+                    HorizontalLayout {
+                        x: 32px;
+                        width: parent.width - 46px;
+                        alignment: start;
+                        Text {
+                            text: root.ratio >= 4.5 ? "Good for body text" : root.ratio >= 3 ? "Only for large text and icons" : "Hard to read";
+                            color: Skin.text-main;
+                            font-size: 14px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: ", " + (root.ratio < 1.5 ? "they look almost the same" : "they look clearly different");
+                            color: Skin.text-muted;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                 }
 
                 HorizontalLayout {
-                    height: 36px;
+                    height: 40px;
                     spacing: 10px;
-                    // the same width: both start from 0 and share the row
-                    PillButton {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        preferred-width: 0px;
-                        height: 36px;
-                        text: "Cancel";
-                        clicked => { root.editor-cancel(); }
+                    alignment: end;
+                    Rectangle {
+                        width: cancel-text.preferred-width + 32px;
+                        border-radius: 10px;
+                        background: cancel-touch.pressed ? Skin.border-strong : cancel-touch.has-hover ? Skin.surface-hover : Skin.control;
+                        animate background { duration: 120ms; }
+                        border-width: 1px;
+                        border-color: Skin.pick(#ecedf01a, #16171a1a);
+                        accessible-role: button;
+                        accessible-label: "Cancel";
+                        accessible-action-default => { root.editor-cancel(); }
+                        cancel-text := Text {
+                            text: "Cancel";
+                            color: Skin.text-main;
+                            font-size: 15px;
+                        }
+                        cancel-touch := TouchArea { clicked => { root.editor-cancel(); } }
                     }
                     Rectangle {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        preferred-width: 0px;
+                        width: use-row.preferred-width;
                         border-radius: 10px;
                         background: root.editor-use-color;
                         border-width: 1px;
-                        border-color: root.editor-use-ink.transparentize(0.8);
+                        border-color: #ffffff2e;
                         accessible-role: button;
-                        accessible-label: root.editor-use-label;
+                        accessible-label: "Use " + root.editor-use-value;
                         accessible-action-default => { root.editor-use(); }
-                        Text {
-                            x: 10px;
-                            width: parent.width - 20px;
-                            height: parent.height;
-                            text: root.editor-use-label;
-                            color: root.editor-use-ink;
-                            font-size: 13px;
-                            font-weight: 600;
-                            overflow: elide;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        use-row := HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 4px;
+                            Text {
+                                text: "Use";
+                                color: root.editor-use-ink;
+                                font-size: 15px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.editor-use-value;
+                                color: root.editor-use-ink;
+                                font-family: Skin.mono;
+                                font-size: 15px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
                         }
                         TouchArea { clicked => { root.editor-use(); } }
                     }
@@ -1000,18 +1424,18 @@ export component ColorEditor inherits Rectangle {
     }
 }
 
+// The color search (mockup 22): in place of the page's header, a field
+// with a ring in the accent, and Close.
 export component SearchBar inherits Rectangle {
-    // how wide it is when open (app.slint works it out from the buttons)
-    in property <length> full;
+    // the results' columns: Up and Down move a row
+    in property <int> cols: 4;
+    // "31,917 names" (the real count)
+    in property <string> names;
     callback apply-search(int);
     callback close-search();
     callback move-highlight(int);
     callback search-changed(string);
     in-out property <int> search-highlight;
-    in-out property <bool> search-open;
-    in-out property <float> search-t;
-    in-out property <length> toy-x;
-    in-out property <length> toy-y;
 
     // open-search (app.slint) starts with an empty, focused field
     public function clear-input() {
@@ -1021,40 +1445,28 @@ export component SearchBar inherits Rectangle {
         search-input.focus();
     }
 
-    // from the start of the history row to the end of the search button,
-    // whatever the window's width
-    // (the history row starts 6px, the header's spacing, after Pick)
-    border-radius: self.height / 2;
-    background: Skin.surface;
-    border-width: 1px;
-    border-color: Skin.accent;
-    drop-shadow-blur: 6px;
-    drop-shadow-color: Skin.real-shadows ? Skin.accent.transparentize(0.6) : transparent;
-    clip: true;
-
     TouchArea { } // clicks on the bar don't close it
 
-    // Full width from the first moment, so typing works while the bar is
-    // still growing; the growing bar only reveals it.
-    HorizontalLayout {
+    Rectangle {
+        width: root.width - close.width - 12px;
         x: 0;
-        width: parent.full;
-        padding-left: 12px;
-        padding-right: 14px;
-        spacing: 8px;
+        border-radius: 12px;
+        background: Skin.surface;
+        border-width: 1.5px;
+        border-color: Skin.aurora-accent;
 
-        VerticalLayout {
-            alignment: center;
-            Image {
-                source: @image-url("search.svg");
-                width: 16px;
-                height: 16px;
-                colorize: Skin.text-muted;
-            }
+        Image {
+            x: 14px;
+            y: (parent.height - self.height) / 2;
+            source: @image-url("search.svg");
+            width: 18px;
+            height: 18px;
+            colorize: Skin.text-muted;
         }
 
         FocusScope {
-            horizontal-stretch: 1;
+            x: 42px;
+            width: parent.width - self.x - names-text.width - 24px;
             // Before the text field sees them: arrows move through the
             // grid, Esc closes. Left/Right only once a card is chosen.
             capture-key-pressed(event) => {
@@ -1064,11 +1476,11 @@ export component SearchBar inherits Rectangle {
                     return accept;
                 }
                 if event.text == Key.DownArrow {
-                    root.move-highlight(5);
+                    root.move-highlight(root.cols);
                     return accept;
                 }
                 if event.text == Key.UpArrow {
-                    root.move-highlight(-5);
+                    root.move-highlight(-root.cols);
                     return accept;
                 }
                 if root.search-highlight >= 0 && event.text == Key.RightArrow {
@@ -1086,7 +1498,7 @@ export component SearchBar inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 color: Skin.text-main;
-                font-size: 15px;
+                font-size: 17px;
                 single-line: true;
                 vertical-alignment: center;
                 accessible-label: "Search colors";
@@ -1102,34 +1514,64 @@ export component SearchBar inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 text: "Search colors";
-                color: Skin.text-muted;
-                font-size: 15px;
+                color: Skin.text-faint;
+                font-size: 17px;
                 vertical-alignment: center;
             }
         }
+        names-text := Text {
+            x: parent.width - self.width - 14px;
+            width: self.preferred-width;
+            height: parent.height;
+            text: root.names;
+            color: Skin.text-muted;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+
+    close := Rectangle {
+        x: root.width - self.width;
+        width: close-text.preferred-width + 28px;
+        border-radius: 9px;
+        background: close-touch.pressed ? Skin.border-strong : close-touch.has-hover ? Skin.surface-hover : Skin.control;
+        animate background { duration: 120ms; }
+        border-width: 1px;
+        border-color: Skin.pick(#ecedf01a, #16171a1a);
+        accessible-role: button;
+        accessible-label: "Close the search";
+        accessible-action-default => { root.close-search(); }
+        close-text := Text {
+            width: parent.width;
+            height: parent.height;
+            text: "Close";
+            color: Skin.text-main;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        close-touch := TouchArea { clicked => { root.close-search(); } }
     }
 }
 
 export component ColorPickerPage inherits Rectangle {
+    // the editor's card is right over the color card: hidden then, or its
+    // rounded edge shows round the editor's corners
+    in property <bool> card-covered;
     callback apply-search(int);
     in property <FieldRow> card;
-    in property <color> card-ink;
     in property <string> card-name;
     callback close-search();
     callback copy-value(string);
     in property <color> current-color;
     callback editor-open-requested();
     in property <[FieldRow]> fields;
-    in-out property <bool> formats-open;
     callback history-clicked(int);
     in property <[color]> history-model;
-    callback open-search();
     in-out property <length> pad;
     in-out property <int> page;
     in-out property <bool> pen-hint;
     in-out property <bool> pen-hover;
-    callback pick-color();
-    in-out property <length> picker-top;
     in property <int> search-generation;
     in-out property <int> search-highlight;
     callback search-hovered(int);
@@ -1141,7 +1583,6 @@ export component ColorPickerPage inherits Rectangle {
     in property <string> search-summary;
     in-out property <float> search-t;
     in-out property <bool> setting-card-gradient;
-    in-out property <bool> setting-formats-button;
     in-out property <float> settings-t;
     callback shade-clicked(float);
     in property <[ShadeCell]> shades;
@@ -1150,284 +1591,262 @@ export component ColorPickerPage inherits Rectangle {
     callback value-blurred(string, string);
     callback value-edited(string, string);
 
-    // where its buttons are, for the search bar that grows out of them (app.slint)
-    out property <length> pick-button-x: pick-button.absolute-position.x;
-    out property <length> pick-button-y: pick-button.absolute-position.y;
-    out property <length> pick-button-w: pick-button.width;
-    out property <length> pick-button-h: pick-button.height;
-    out property <length> search-button-x: search-button.absolute-position.x;
-    out property <length> search-button-w: search-button.width;
+    // the color card's size, for the editor that opens over it
+    out property <length> card-w: body.card-w;
+    out property <length> card-h: body.card-h;
+    // the search results' columns, for the arrow keys
+    out property <int> search-cols: body.cols;
 
     // the page back at its top (app.slint: the editor or search opens)
     public function scroll-to-top() {
         body.content-y = 0;
     }
 
-  visible: root.page == 1 && root.settings-t < 0.99;
-  opacity: 1 - root.settings-t;
-  VerticalLayout {
-    padding-top: root.picker-top;
-    spacing: 14px;
+    visible: root.page == 1 && root.settings-t < 0.99;
+    opacity: 1 - root.settings-t;
 
-    // Header: Pick, history, search, formats
-    HorizontalLayout {
-        height: 40px;
-        padding-left: root.pad;
-        padding-right: root.pad;
-        spacing: 6px;
+    // The mockups' content row: the card (300 wide, as tall as the page), 24,
+    // then the column with the formats, the shades, Compare and the history.
+    // While searching, the results take the column and the card shows the
+    // color under the mouse.
+    body := ScrollView {
+        property <length> bottom: 32px;
+        property <length> inner-w: self.visible-width - 2 * root.pad;
+        property <length> card-w: Math.clamp(self.inner-w * 0.357, 200px, 300px);
+        property <length> right-x: root.pad + self.card-w + 24px;
+        property <length> right-w: self.inner-w - self.card-w - 24px;
+        property <length> col-h: Math.max(self.visible-height - self.bottom, right.preferred-height);
+        // as tall as the page, whatever the column needs (it scrolls past it)
+        property <length> card-h: Math.max(self.visible-height - self.bottom, 320px);
+        property <int> cols: Math.max(2, Math.floor((self.right-w + 14px) / 174px));
+        content-width: self.visible-width;
+        content-height: root.search-open ? self.visible-height : Math.max(self.col-h, self.card-h) + self.bottom;
 
-        pick-button := ActionButton {
-            icon: @image-url("pick.svg");
-            text: "Pick";
-            label: "Pick a color from the screen";
-            clicked => { root.pick-color(); }
+        ColorCard {
+            visible: !root.card-covered;
+            animated: root.started;
+            x: root.pad;
+            y: 0;
+            width: body.card-w;
+            height: body.card-h;
+            card-color: root.current-color;
+            name: root.card-name;
+            label: root.card.label;
+            value: root.card.value;
+            rev: root.card.rev;
+            gradient: root.setting-card-gradient;
+            copy => { root.copy-value(root.card.key); }
+            edited(text) => { root.value-edited(root.card.key, text); }
+            accepted(text) => { root.value-accepted(root.card.key, text); }
+            blurred(text) => { root.value-blurred(root.card.key, text); }
         }
 
-        Rectangle {
-            horizontal-stretch: 1;
-            clip: true;
-            // fades out under the search bar, so no dot peeks out
+        right := VerticalLayout {
+            property <int> n: root.fields.length;
+            x: body.right-x;
+            y: 0;
+            width: body.right-w;
+            height: body.col-h;
             opacity: 1 - root.search-t;
-            Flickable {
-                x: 10px;
-                width: parent.width - 10px;
-                content-width: root.history-model.length * 32px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    for col[i] in root.history-model : VerticalLayout {
-                        alignment: center;
-                        ColorBubble {
-                            bubble-color: col;
-                            clicked => { root.history-clicked(i); }
-                        }
+            visible: root.search-t < 0.99;
+            // three formats: 20 between the sections; four to six: spread
+            // over the card's height (3c, 3d); more: 16 (3b)
+            alignment: self.n > 3 && self.n <= 6 ? LayoutAlignment.space-between : LayoutAlignment.start;
+            spacing: self.n <= 3 ? 20px : self.n <= 6 ? 10px : 16px;
+
+            if right.n > 0 : VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "Other formats"; }
+                // up to three: one card, a line between the rows
+                if right.n <= 3 : Rectangle {
+                    height: right.n * 53px - 1px;
+                    border-radius: 14px;
+                    background: Skin.surface;
+                    border-width: 1px;
+                    border-color: Skin.border;
+                    for row[i] in root.fields : Rectangle {
+                        y: i * 53px - 1px;
+                        height: 1px;
+                        visible: i > 0;
+                        background: Skin.pick(#ecedf00f, #16171a0f);
+                    }
+                    for row[i] in root.fields : FormatRow {
+                        x: 0;
+                        y: i * 53px;
+                        width: parent.width;
+                        height: 52px;
+                        style: 0;
+                        label: row.label;
+                        value: row.value;
+                        rev: row.rev;
+                        copy => { root.copy-value(row.key); }
+                        edited(text) => { root.value-edited(row.key, text); }
+                        accepted(text) => { root.value-accepted(row.key, text); }
+                        blurred(text) => { root.value-blurred(row.key, text); }
+                    }
+                }
+                // more: tiles, two to a row (an odd last one takes the row)
+                if right.n > 3 : Rectangle {
+                    property <int> rows: Math.ceil(right.n / 2);
+                    property <length> tile-h: right.n > 6 ? 46px : 64px;
+                    property <length> gap: right.n > 6 ? 8px : 10px;
+                    height: self.rows * self.tile-h + (self.rows - 1) * self.gap;
+                    for row[i] in root.fields : FormatRow {
+                        property <bool> spans: i == right.n - 1 && Math.mod(right.n, 2) == 1;
+                        x: Math.mod(i, 2) * (parent.width + parent.gap) / 2;
+                        y: Math.floor(i / 2) * (parent.tile-h + parent.gap);
+                        width: self.spans ? parent.width : (parent.width - parent.gap) / 2;
+                        height: parent.tile-h;
+                        style: right.n > 6 ? 2 : 1;
+                        label: row.label;
+                        value: row.value;
+                        rev: row.rev;
+                        copy => { root.copy-value(row.key); }
+                        edited(text) => { root.value-edited(row.key, text); }
+                        accepted(text) => { root.value-accepted(row.key, text); }
+                        blurred(text) => { root.value-blurred(row.key, text); }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "Shades"; }
+                Rectangle {
+                    height: root.shades.length > 0 && root.shades[0].name != "" ? 94px : 76px;
+                    for cell[i] in root.shades : ShadeTile {
+                        x: i * (parent.width + 10px) / 5;
+                        y: 0;
+                        width: (parent.width - 40px) / 5;
+                        animated: root.started;
+                        cell: cell;
+                        hint: root.pen-hint && root.search-t < 0.01;
+                        clicked => { root.shade-clicked(cell.factor); }
+                        edit => { root.editor-open-requested(); }
+                        pen-hover(on) => { root.pen-hover = on; }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "Compare"; }
+                CompareCard { swatch: root.current-color; }
+            }
+
+            if root.history-model.length > 0 : VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "History"; }
+                Flickable {
+                    height: 36px;
+                    content-width: root.history-model.length * 44px - 8px;
+                    for col[i] in root.history-model : Rectangle {
+                        property <float> lum: (0.2126 * col.red + 0.7152 * col.green + 0.0722 * col.blue) / 255;
+                        x: i * 44px;
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 8px;
+                        background: col;
+                        // a dark one gets a faint ring (the mockups, both themes)
+                        border-width: self.lum < 0.15 ? 1px : 0px;
+                        border-color: Skin.border-strong;
+                        accessible-role: button;
+                        accessible-label: "A color from the history";
+                        accessible-action-default => { root.history-clicked(i); }
+                        TouchArea { clicked => { root.history-clicked(i); } }
                     }
                 }
             }
         }
 
-        search-button := HeaderButton {
-            icon: @image-url("search.svg");
-            label: "Search colors (Ctrl+F)";
-            y: 2px;
-            clicked => { root.open-search(); }
-        }
+        // the search results, where the column was (mockup 22)
+        if root.search-t > 0.01 : Rectangle {
+            x: body.right-x;
+            y: 0;
+            width: body.right-w;
+            height: body.visible-height - body.bottom;
+            opacity: root.search-t;
 
-        if root.setting-formats-button : HeaderButton {
-            icon: @image-url("sliders.svg");
-            label: "Customize formats";
-            active: root.formats-open;
-            y: 2px;
-            clicked => {
-                root.close-search();
-                root.formats-open = !root.formats-open;
+            TouchArea { } // clicks between the cards don't close it
+
+            Text {
+                x: 0;
+                y: 8px;
+                height: 17px;
+                width: parent.width - (root.search-results.length > 0 ? count-text.width + 16px : 0px);
+                text: root.search-results.length == 0
+                    ? (root.search-note != "" ? root.search-note : "Type a color name, a word like sky, or a code like #FF46A2")
+                    : (root.search-note != "" ? root.search-note + ". " : "") + "Arrow keys move, Enter picks the color";
+                color: Skin.text-muted;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
             }
-        }
+            count-text := Text {
+                visible: root.search-results.length > 0;
+                x: parent.width - self.width;
+                y: 8px;
+                width: self.preferred-width;
+                height: 17px;
+                text: root.search-summary;
+                color: Skin.text-muted;
+                font-family: Skin.mono;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
 
-    }
+            // wider than the column by the ring's room, so the cards line up with it
+            grid := Flickable {
+                x: -self.edge;
+                y: 43px;
+                width: parent.width + 2 * self.edge;
+                height: parent.height - self.y;
+                property <int> cols: body.cols;
+                property <length> gap: 14px;
+                property <length> edge: 6px; // room for the highlight ring
+                property <length> card-w: (self.width - 2 * self.edge - (self.cols - 1) * self.gap) / self.cols;
+                property <length> card-h: 165px;
+                property <int> generation: root.search-generation;
+                property <int> highlight: root.search-highlight;
+                content-height: Math.ceil(root.search-results.length / self.cols) * (self.card-h + self.gap) - self.gap + 2 * self.edge;
 
-    Rectangle {
-        vertical-stretch: 1;
-
-        // --- The picker: the color card, the format boxes, the shades.
-        // While searching, the card slides to the bottom and the
-        // results open above it.
-        body := ScrollView {
-            opacity: 1 - root.settings-t;
-            visible: root.settings-t < 0.99;
-            property <length> card-h: 150px;
-            property <length> box-h: 54px;
-            property <length> box-gap: 10px;
-            property <length> inner-w: self.visible-width - 2 * root.pad;
-            property <int> box-rows: Math.ceil(root.fields.length / 2);
-            property <length> boxes-y: self.card-h + 14px;
-            property <length> shades-y: self.boxes-y + (self.box-rows == 0 ? 0px : self.box-rows * (self.box-h + self.box-gap) + 8px);
-            property <length> content-h: self.shades-y + 24px + 92px + root.pad;
-            content-width: self.visible-width;
-            content-height: root.search-open ? self.visible-height : Math.max(self.content-h, self.visible-height);
-
-            // the search results, above the card
-            if root.search-t > 0.01 : Rectangle {
-                x: root.pad;
-                y: 0;
-                width: body.inner-w;
-                height: body.visible-height - body.card-h - root.pad - 16px;
-                opacity: root.search-t;
-
-                TouchArea { } // clicks between the cards don't close it
-
-                VerticalLayout {
-                    spacing: 8px;
-
-                    Text {
-                        text: root.search-results.length == 0
-                            ? (root.search-note != "" ? root.search-note : "Type a color name, a word like sky, or a code like #FF46A2")
-                            : (root.search-note != "" ? root.search-note : "Results") + " · " + root.search-summary;
-                        color: Skin.text-muted;
-                        font-size: 12px;
-                        wrap: word-wrap;
+                changed generation => { self.content-y = 0; }
+                changed content-y => {
+                    if -self.content-y + self.height > self.content-height - 2 * (self.card-h + self.gap) {
+                        root.search-load-more();
                     }
-
-                    grid := Flickable {
-                        vertical-stretch: 1;
-                        property <length> gap: 8px;
-                        property <length> edge: 4px; // room for the highlight outline
-                        property <length> card-w: (self.width - 2 * self.edge - 4 * self.gap) / 5;
-                        property <length> card-h: self.card-w * 0.9;
-                        property <int> generation: root.search-generation;
-                        property <int> highlight: root.search-highlight;
-                        content-height: Math.ceil(root.search-results.length / 5) * (self.card-h + self.gap) + 2 * self.edge;
-
-                        changed generation => { self.content-y = 0; }
-                        changed content-y => {
-                            if -self.content-y + self.height > self.content-height - 2 * (self.card-h + self.gap) {
-                                root.search-load-more();
-                            }
-                        }
-                        // The arrow keys move the highlight: keep it in view.
-                        changed highlight => {
-                            if root.search-keyboard && self.highlight >= 0 {
-                                if self.edge + Math.floor(self.highlight / 5) * (self.card-h + self.gap) < -self.content-y {
-                                    self.content-y = -Math.floor(self.highlight / 5) * (self.card-h + self.gap);
-                                } else if self.edge + Math.floor(self.highlight / 5) * (self.card-h + self.gap) + self.card-h + self.edge > -self.content-y + self.height {
-                                    self.content-y = -(2 * self.edge + Math.floor(self.highlight / 5) * (self.card-h + self.gap) + self.card-h - self.height);
-                                }
-                            }
-                        }
-
-                        for result[i] in root.search-results : SearchCardView {
-                            x: grid.edge + Math.mod(i, 5) * (grid.card-w + grid.gap);
-                            y: grid.edge + Math.floor(i / 5) * (grid.card-h + grid.gap);
-                            width: grid.card-w;
-                            height: grid.card-h;
-                            card: result;
-                            highlighted: root.search-highlight == i;
-                            hover-changed(on) => {
-                                root.search-keyboard = false;
-                                if on {
-                                    root.search-highlight = i;
-                                    root.search-hovered(i);
-                                } else if root.search-highlight == i {
-                                    root.search-highlight = -1;
-                                    root.search-hovered(-1);
-                                }
-                            }
-                            clicked => { root.apply-search(i); }
-                        }
-
-                        // The highlighted card's full name, drawn over its neighbours.
-                        if root.search-highlight >= 0 && root.search-highlight < root.search-results.length : Rectangle {
-                            property <length> card-x: grid.edge + Math.mod(root.search-highlight, 5) * (grid.card-w + grid.gap);
-                            width: Math.min(grid.width - 2 * grid.edge, Math.max(grid.card-w - 8px, full-name.preferred-width + 16px));
-                            height: 22px;
-                            x: Math.max(grid.edge, Math.min(self.card-x + (grid.card-w - self.width) / 2, grid.width - grid.edge - self.width));
-                            y: grid.edge + Math.floor(root.search-highlight / 5) * (grid.card-h + grid.gap) + grid.card-h - self.height - 5px;
-                            border-radius: 11px;
-                            background: #1b1c20;
-                            full-name := Text {
-                                x: 8px;
-                                width: parent.width - 16px;
-                                height: parent.height;
-                                text: root.search-results[root.search-highlight].name;
-                                color: #ffffff;
-                                font-size: 11px;
-                                overflow: elide;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
+                }
+                // The arrow keys move the highlight: keep it in view.
+                changed highlight => {
+                    if root.search-keyboard && self.highlight >= 0 {
+                        if self.edge + Math.floor(self.highlight / self.cols) * (self.card-h + self.gap) < -self.content-y {
+                            self.content-y = -Math.floor(self.highlight / self.cols) * (self.card-h + self.gap);
+                        } else if self.edge + Math.floor(self.highlight / self.cols) * (self.card-h + self.gap) + self.card-h + self.edge > -self.content-y + self.height {
+                            self.content-y = -(2 * self.edge + Math.floor(self.highlight / self.cols) * (self.card-h + self.gap) + self.card-h - self.height);
                         }
                     }
                 }
-            }
 
-            // formats 2..n, two per row
-            for row[i] in root.fields : FormatBox {
-                x: root.pad + Math.mod(i, 2) * (self.width + body.box-gap);
-                y: body.boxes-y + Math.floor(i / 2) * (body.box-h + body.box-gap);
-                width: (body.inner-w - body.box-gap) / 2;
-                opacity: 1 - root.search-t;
-                visible: root.search-t < 0.99;
-                label: row.label;
-                value: row.value;
-                rev: row.rev;
-                copy => { root.copy-value(row.key); }
-                edited(text) => { root.value-edited(row.key, text); }
-                accepted(text) => { root.value-accepted(row.key, text); }
-                blurred(text) => { root.value-blurred(row.key, text); }
-            }
-
-            SectionLabel {
-                x: root.pad;
-                y: body.shades-y;
-                opacity: 1 - root.search-t;
-                visible: root.search-t < 0.99;
-                text: "SHADES";
-            }
-            Rectangle {
-                x: root.pad;
-                y: body.shades-y + 24px;
-                width: body.inner-w;
-                height: 92px;
-                border-radius: 16px;
-                clip: true;
-                opacity: 1 - root.search-t;
-                visible: root.search-t < 0.99;
-                for cell[i] in root.shades : ShadeTile {
-                    animated: root.started;
-                    left-radius: i == 0 ? 16px : 0px;
-                    right-radius: i == root.shades.length - 1 ? 16px : 0px;
-                    // edges on whole pixels, so neighbours meet exactly: on
-                    // half pixels the CPU drawing could leave a dark 1px gap
-                    // (and OpenGL a faint seam)
-                    x: Math.round(i * parent.width / 5 / 1phx) * 1phx;
-                    width: Math.round((i + 1) * parent.width / 5 / 1phx) * 1phx - self.x;
-                    height: parent.height;
-                    cell: cell;
-                    label: root.card.label;
-                    clicked => { root.shade-clicked(cell.factor); }
-                    edit => { root.editor-open-requested(); }
-                    pen-hover(on) => { root.pen-hover = on; }
+                for result[i] in root.search-results : SearchCardView {
+                    x: grid.edge + Math.mod(i, grid.cols) * (grid.card-w + grid.gap);
+                    y: grid.edge + Math.floor(i / grid.cols) * (grid.card-h + grid.gap);
+                    width: grid.card-w;
+                    height: grid.card-h;
+                    card: result;
+                    highlighted: root.search-highlight == i;
+                    hover-changed(on) => {
+                        root.search-keyboard = false;
+                        if on {
+                            root.search-highlight = i;
+                            root.search-hovered(i);
+                        } else if root.search-highlight == i {
+                            root.search-highlight = -1;
+                            root.search-hovered(-1);
+                        }
+                    }
+                    clicked => { root.apply-search(i); }
                 }
-            }
-            if root.pen-hint && root.search-t < 0.01 : Rectangle {
-                x: root.pad + body.inner-w / 2 - self.width / 2;
-                y: body.shades-y + 24px - self.height - 6px;
-                width: hint-text.preferred-width + 24px;
-                height: 28px;
-                border-radius: 10px;
-                background: #2c2f37;
-                hint-text := Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: "Edit or compare this color";
-                    color: #f2f3f6;
-                    font-size: 12px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
-            ColorCard {
-                animated: root.started;
-                x: root.pad;
-                y: root.search-t * (body.visible-height - body.card-h - root.pad);
-                width: body.inner-w;
-                height: body.card-h;
-                card-color: root.current-color;
-                ink: root.card-ink;
-                name: root.card-name;
-                label: root.card.label;
-                value: root.card.value;
-                rev: root.card.rev;
-                gradient: root.setting-card-gradient;
-                closes: root.search-open;
-                close => { root.close-search(); }
-                copy => { root.copy-value(root.card.key); }
-                edited(text) => { root.value-edited(root.card.key, text); }
-                accepted(text) => { root.value-accepted(root.card.key, text); }
-                blurred(text) => { root.value-blurred(root.card.key, text); }
             }
         }
     }
-  }
 }

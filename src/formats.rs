@@ -86,16 +86,18 @@ impl FormatList {
         Ok(())
     }
 
-    /// Moves a format up (delta -1) or down (+1). Returns whether it moved.
+    /// Moves a format by `delta` places (up < 0, down > 0; a drag can move it
+    /// several). Returns whether it moved.
     pub fn move_by(&mut self, field: ColorField, delta: i32) -> bool {
         let Some(index) = self.items.iter().position(|(f, _)| *f == field) else {
             return false;
         };
         let target = index as i32 + delta;
-        if target < 0 || target >= self.items.len() as i32 {
+        if delta == 0 || target < 0 || target >= self.items.len() as i32 {
             return false;
         }
-        self.items.swap(index, target as usize);
+        let item = self.items.remove(index);
+        self.items.insert(target as usize, item);
         true
     }
 }
@@ -107,7 +109,7 @@ mod tests {
     #[test]
     fn defaults() {
         let list = FormatList::default();
-        assert_eq!(list.enabled(), vec![ColorField::Hex, ColorField::Rgb, ColorField::Hsl, ColorField::Hsv]);
+        assert_eq!(list.enabled(), vec![ColorField::Hex, ColorField::Rgb, ColorField::Hsl, ColorField::Cmyk]);
         assert_eq!(list.auto_copy_field(), ColorField::Hex);
     }
 
@@ -123,13 +125,28 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_moves_a_format_several_places() {
+        let mut list = FormatList::default();
+        assert!(list.move_by(ColorField::Hwb, -8)); // last to first, the rest move down one
+        assert_eq!(list.items()[0].0, ColorField::Hwb);
+        assert_eq!(list.items()[1].0, ColorField::Hex);
+        assert!(list.move_by(ColorField::Hwb, 2));
+        assert_eq!(
+            list.items().iter().map(|(f, _)| *f).take(3).collect::<Vec<_>>(),
+            vec![ColorField::Hex, ColorField::Rgb, ColorField::Hwb]
+        );
+        assert!(!list.move_by(ColorField::Hwb, 7)); // past the end
+        assert!(!list.move_by(ColorField::Hwb, 0));
+    }
+
+    #[test]
     fn last_format_cannot_be_turned_off() {
         let mut list = FormatList::default();
         for f in [ColorField::Hex, ColorField::Rgb, ColorField::Hsl] {
             list.set_enabled(f, false).unwrap();
         }
-        assert!(list.set_enabled(ColorField::Hsv, false).is_err());
-        assert_eq!(list.enabled(), vec![ColorField::Hsv]);
+        assert!(list.set_enabled(ColorField::Cmyk, false).is_err());
+        assert_eq!(list.enabled(), vec![ColorField::Cmyk]);
     }
 
     #[test]
