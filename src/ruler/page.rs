@@ -26,6 +26,12 @@ pub(crate) fn wire(ui: &AppWindow, history_store: &HistoryStore) {
         }
     });
     let r_ui = ui_handle.clone();
+    ui.on_ruler_copy(move |index| {
+        if let Some(text) = r_ui.upgrade().and_then(|ui| super::entry_text(&ui, index)) {
+            crate::ui_state::copy_text_async(text);
+        }
+    });
+    let r_ui = ui_handle.clone();
     ui.on_ruler_delete(move |index| {
         if let Some(ui) = r_ui.upgrade() {
             super::delete(&ui, index);

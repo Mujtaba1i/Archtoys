@@ -10,14 +10,14 @@
 //! The history keeps the copied measurements (sizes only, never the
 //! screenshot) in `~/.local/share/archtoys/ruler-history.json`.
 
-mod logic;
+pub(crate) mod logic;
 mod measure;
 pub(crate) mod page;
 mod screen_size;
 
 use crate::color::Rgb;
 use crate::config::HistoryStore;
-use crate::{AppWindow, RulerBar, RulerEntry, RulerFrame, RulerLabel};
+use crate::{AppWindow, RulerEntry, RulerFrame, RulerLabel};
 pub(crate) use logic::is_bright;
 use logic::{Mode, Size, Unit};
 use serde::{Deserialize, Serialize};
@@ -189,6 +189,12 @@ fn latest_text(ui: &AppWindow) -> Option<String> {
     HISTORY.with(|h| h.borrow().get(shown).map(|e| e.text(unit)))
 }
 
+/// A history entry's text in the chosen unit (its Copy button).
+fn entry_text(ui: &AppWindow, index: i32) -> Option<String> {
+    let unit = Unit::from_index(ui.get_setting_ruler_units());
+    HISTORY.with(|h| h.borrow().get(usize::try_from(index).ok()?).map(|e| e.text(unit)))
+}
+
 /// A click on a history entry: the card shows it.
 fn select(ui: &AppWindow, index: i32) {
     SHOWN.with(|s| s.set(index.max(0) as usize));
@@ -223,12 +229,18 @@ fn clear(ui: &AppWindow) {
     refresh(ui);
 }
 
-/// "Bounds · 3 shapes · Today 14:30"
+/// "Bounds · Today 14:30"
 fn detail(e: &Entry, now: u64) -> String {
-    let when = crate::ocr::history::when_label(e.time, now);
-    match e.shapes.len() {
-        0 | 1 => format!("{} · {when}", e.mode),
-        n => format!("{} · {n} shapes · {when}", e.mode),
+    format!("{} · {}", e.mode, crate::ocr::history::when_label(e.time, now))
+}
+
+/// A history row's size (mockup 13b): "360 × 94 px", or "3 boxes" for several
+/// shapes (all of them are copied).
+fn title(e: &Entry) -> String {
+    match (e.shapes.len(), e.mode()) {
+        (0 | 1, _) => e.text(Unit::Px),
+        (n, Mode::Bounds) => format!("{n} boxes"),
+        (n, _) => format!("{n} sizes"),
     }
 }
 
@@ -244,7 +256,7 @@ fn refresh(ui: &AppWindow) {
         let rows: Vec<RulerEntry> = h
             .iter()
             .enumerate()
-            .map(|(i, e)| RulerEntry { text: e.text(Unit::Px).into(), detail: detail(e, now).into(), selected: i == shown && h.len() > 1 })
+            .map(|(i, e)| RulerEntry { text: title(e).into(), detail: detail(e, now).into(), selected: i == shown && h.len() > 1 })
             .collect();
         ui.set_ruler_history(ModelRc::new(VecModel::from(rows)));
         let Some(newest) = h.first() else {
@@ -256,38 +268,24 @@ fn refresh(ui: &AppWindow) {
         let latest = &h[shown];
         let (mode, sizes) = (latest.mode(), latest.sizes());
         let last_shape = sizes.last().copied().unwrap_or(Size { w: 0, h: 0 });
-        let shapes = if sizes.len() > 1 { format!(" · {} SHAPES", sizes.len()) } else { String::new() };
-        let when = crate::ocr::history::when_label(latest.time, now).to_uppercase();
-        let which = if shown == 0 { "LATEST · " } else { "" };
         ui.set_ruler_has_latest(true);
-        ui.set_ruler_latest_title(format!("{which}{}{shapes} · {when}", mode.name().to_uppercase()).into());
-        ui.set_ruler_latest_big(logic::text(mode, last_shape, Unit::Px, None).into());
+        ui.set_ruler_shown(shown as i32);
+        // the card's line under the size (mockup 13): "Spacing · Today 14:20"
+        ui.set_ruler_latest_title(detail(latest, now).into());
+        // the drawing: the newest shape's size, 0 for the side a line doesn't measure
+        ui.set_ruler_latest_w(if mode == Mode::Vertical { 0 } else { last_shape.w as i32 });
+        ui.set_ruler_latest_h(if mode == Mode::Horizontal { 0 } else { last_shape.h as i32 });
+        // one shape: its size; several: "3 boxes", their sizes in chips
+        ui.set_ruler_latest_big(if sizes.len() > 1 { title(latest) } else { logic::text(mode, last_shape, Unit::Px, None) }.into());
         ui.set_ruler_latest_physical(logic::physical_line(mode, last_shape, latest.mm_per_px).into());
         ui.set_ruler_latest_wide(sizes.len() > 1);
-        let (pw, ph, preview) = logic::preview(mode, &sizes);
-        let (mut bars, mut frames, mut labels) = (vec![], vec![], vec![]);
-        for shape in &preview {
-            let faint = shape.style == logic::Style::Faint;
-            bars.extend(shape.bars.iter().map(|b| RulerBar { x: b.x, y: b.y, w: b.w, h: b.h, faint, fill: false }));
-            if let Some(f) = shape.frame {
-                if shape.style == logic::Style::Solid {
-                    frames.push(RulerFrame { x: f.x, y: f.y, w: f.w, h: f.h, solid: true });
-                } else {
-                    bars.extend(logic::dashes(f.x, f.y, f.w, f.h, 2.0, 5.0, 3.0).iter().map(|b| RulerBar {
-                        x: b.x,
-                        y: b.y,
-                        w: b.w,
-                        h: b.h,
-                        faint,
-                        fill: false,
-                    }));
-                }
-            }
-            labels.push(RulerLabel { x: shape.label_x, y: shape.label_y, text: shape.label.clone().into(), centered: preview.len() > 1 });
-        }
+        let (pw, scale, boxes) = logic::boxes(mode, if sizes.len() > 1 { &sizes } else { &[] });
+        let frames: Vec<RulerFrame> =
+            boxes.iter().map(|b| RulerFrame { x: b.frame.x, y: b.frame.y, w: b.frame.w, h: b.frame.h, solid: true }).collect();
+        let labels: Vec<RulerLabel> =
+            boxes.into_iter().map(|b| RulerLabel { x: b.label_x, y: b.label_y, text: b.label.into(), centered: false }).collect();
         ui.set_ruler_preview_w(pw);
-        ui.set_ruler_preview_h(ph);
-        ui.set_ruler_preview_bars(ModelRc::new(VecModel::from(bars)));
+        ui.set_ruler_preview_scale(scale);
         ui.set_ruler_preview_frames(ModelRc::new(VecModel::from(frames)));
         ui.set_ruler_preview_labels(ModelRc::new(VecModel::from(labels)));
         // the icon's teeth: a tooth per cm of the newest shape's longest side

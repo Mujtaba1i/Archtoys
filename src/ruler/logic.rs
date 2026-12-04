@@ -210,16 +210,17 @@ pub(crate) fn teeth(longest_px: u32, mm_per_px: Option<f32>) -> u32 {
 /// The icon itself: the ruler's outline and its teeth, big and small in turn
 /// starting with a big one, spread evenly (an 18-unit square like the other icons).
 pub(crate) fn icon_svg(teeth: u32, stroke: f32) -> String {
+    // the mockups' ruler (v1.0.0): 4 teeth from 6.5 to 18.5, 3 and 4 long
     let n = teeth.max(1);
     let mut path = String::new();
     for i in 1..=n {
-        let x = 1.5 + 15.0 * i as f32 / (n + 1) as f32;
-        let len = if i % 2 == 1 { 3.0 } else { 2.0 };
-        path.push_str(&format!("M{x:.2} 5.5v{len}"));
+        let x = 2.5 + 16.0 * i as f32 / n as f32;
+        let len = if i % 2 == 1 { 3.0 } else { 4.0 };
+        path.push_str(&format!("M{x:.2} 8v{len}"));
     }
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 18 18\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"#000\" \
-         stroke-width=\"{stroke}\" stroke-linecap=\"round\"><rect x=\"1.5\" y=\"5.5\" width=\"15\" height=\"7\" rx=\"1\"/><path d=\"{path}\"/></svg>"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"#000\" \
+         stroke-width=\"{stroke}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.5\" y=\"8\" width=\"19\" height=\"8\" rx=\"1.5\"/><path d=\"{path}\"/></svg>"
     )
 }
 
@@ -275,93 +276,107 @@ pub(crate) fn style(index: usize, count: usize) -> Style {
     }
 }
 
-/// One shape of the preview on the ruler's page, in the preview's pixels.
+/// One box of the drawing on the ruler's page when a measurement has several
+/// shapes (mockup 13b), in the drawing's pixels: the box, and its size in a
+/// pill to its right (the pill's left and top).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PreviewShape {
-    /// the lines (a cross, one line, or a box's outline as one solid rectangle)
-    pub bars: Vec<Bar>,
-    /// a box to fill and outline (Bounds), else None
-    pub frame: Option<Bar>,
-    pub style: Style,
-    /// where its label sits (its center x, its top y), and the text
+pub(crate) struct PreviewBox {
+    pub frame: Bar,
+    pub label: String,
     pub label_x: f32,
     pub label_y: f32,
-    pub label: String,
 }
 
-const CAP: f32 = 14.0;
-const LINE: f32 = 2.0;
+/// The middle line the boxes sit on (the page's drawing is 420 high) and the
+/// most the tallest takes (mockup 13b).
+const BOXES_MID: f32 = 186.0;
+const BOXES_TALLEST: f32 = 272.0;
 
-/// The preview: one shape fills a 236 × 99 box (its label in the corner);
-/// several share one scale, side by side in a 546 × 150 box, each label under
-/// its shape. Very thin or tiny shapes keep a smallest visible size.
-pub(crate) fn preview(mode: Mode, shapes: &[Size]) -> (f32, f32, Vec<PreviewShape>) {
-    if shapes.len() <= 1 {
-        let s = shapes.first().copied().unwrap_or(Size { w: 0, h: 0 });
-        let (pw, ph) = (236.0, 99.0);
-        let (aw, ah) = (pw - 60.0, ph - 40.0);
-        let scale = fit_scale(&[s], mode, aw, ah);
-        let (w, h) = (draw_len(s.w, scale, mode != Mode::Vertical), draw_len(s.h, scale, mode != Mode::Horizontal));
-        let (cx, cy) = (pw / 2.0 - 4.0, ph / 2.0 - 8.0);
-        let shape = shape_at(mode, cx, cy, w, h, Style::Solid, numbers(mode, s), pw - 6.0, ph - 6.0);
-        return (pw, ph, vec![shape]);
-    }
-    let (pw, ph) = (546.0, 150.0);
-    let col = pw / shapes.len() as f32;
-    let (aw, ah) = (col - 40.0, 100.0);
-    let scale = fit_scale(shapes, mode, aw, ah);
-    let out = shapes
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let (w, h) = (draw_len(s.w, scale, true), draw_len(s.h, scale, true));
-            let cx = col * i as f32 + col / 2.0;
-            shape_at(mode, cx, 12.0 + 50.0, w, h, style(i, shapes.len()), numbers(mode, *s), cx, 120.0)
-        })
-        .collect();
-    (pw, ph, out)
-}
-
-fn fit_scale(shapes: &[Size], mode: Mode, aw: f32, ah: f32) -> f32 {
-    let mw = shapes.iter().map(|s| s.w).max().unwrap_or(0).max(1) as f32;
-    let mh = shapes.iter().map(|s| s.h).max().unwrap_or(0).max(1) as f32;
-    match mode {
-        Mode::Horizontal => aw / mw,
-        Mode::Vertical => ah / mh,
-        _ => (aw / mw).min(ah / mh),
-    }
-}
-
-/// A side drawn at `scale`, never thinner than can be seen.
-fn draw_len(px: u32, scale: f32, shown: bool) -> f32 {
-    if shown {
-        (px as f32 * scale).max(6.0)
-    } else {
-        0.0
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn shape_at(mode: Mode, cx: f32, cy: f32, w: f32, h: f32, style: Style, label: String, label_x: f32, label_y: f32) -> PreviewShape {
-    let (x0, y0) = (cx - w / 2.0, cy - h / 2.0);
-    let mut bars = Vec::new();
-    let mut frame = None;
-    match mode {
-        Mode::Bounds => frame = Some(Bar { x: x0, y: y0, w, h }),
-        Mode::Spacing | Mode::Horizontal | Mode::Vertical => {
-            if mode != Mode::Vertical {
-                bars.push(Bar { x: x0, y: cy - LINE / 2.0, w, h: LINE });
-                bars.push(Bar { x: x0 - LINE / 2.0, y: cy - CAP / 2.0, w: LINE, h: CAP });
-                bars.push(Bar { x: x0 + w - LINE / 2.0, y: cy - CAP / 2.0, w: LINE, h: CAP });
-            }
-            if mode != Mode::Horizontal {
-                bars.push(Bar { x: cx - LINE / 2.0, y: y0, w: LINE, h });
-                bars.push(Bar { x: cx - CAP / 2.0, y: y0 - LINE / 2.0, w: CAP, h: LINE });
-                bars.push(Bar { x: cx - CAP / 2.0, y: y0 + h - LINE / 2.0, w: CAP, h: LINE });
-            }
+/// Several shapes at one scale (never bigger than they are, the tallest at
+/// most 272 high), in columns as in mockup 13b: the next one goes under the
+/// last while the column stays within 272, else in a new column. Each size is
+/// in a pill to its box's right, or above the first box of a column of several
+/// when the box is wider than the pill. Very thin or tiny shapes keep a
+/// smallest visible size. Returns the drawing's width, the scale and the boxes.
+pub(crate) fn boxes(mode: Mode, shapes: &[Size]) -> (f32, f32, Vec<PreviewBox>) {
+    // between the boxes of a column, after a column's pills, a pill above its box
+    const DOWN: f32 = 60.0;
+    const ACROSS: f32 = 24.0;
+    const ABOVE: f32 = 30.0;
+    // a pill's width: mono 13 (7.8 px a character) and 8 px at each side
+    let pill = |label: &str| label.chars().count() as f32 * 7.8 + 16.0;
+    let tallest = shapes.iter().map(|s| s.h).max().unwrap_or(0).max(1) as f32;
+    let scale = (BOXES_TALLEST / tallest).min(1.0);
+    // the columns, each a list of (shape, drawn w, drawn h)
+    let mut columns: Vec<Vec<(Size, f32, f32)>> = Vec::new();
+    for s in shapes {
+        let (w, h) = ((s.w as f32 * scale).max(6.0), (s.h as f32 * scale).max(6.0));
+        match columns.last_mut() {
+            Some(col) if col.iter().map(|c| c.2 + DOWN).sum::<f32>() + h <= BOXES_TALLEST => col.push((*s, w, h)),
+            _ => columns.push(vec![(*s, w, h)]),
         }
     }
-    PreviewShape { bars, frame, style, label_x, label_y, label }
+    let mut x = 56.0;
+    let mut out = Vec::new();
+    for col in columns {
+        let first = numbers(mode, col[0].0);
+        let above = if col.len() > 1 && col[0].1 > pill(&first) { ABOVE } else { 0.0 };
+        let height = above + col.iter().map(|c| c.2).sum::<f32>() + DOWN * (col.len() - 1) as f32;
+        let (mut y, mut right) = (BOXES_MID - height / 2.0 + above, x);
+        for (i, (s, w, h)) in col.into_iter().enumerate() {
+            let label = numbers(mode, s);
+            let (label_x, label_y) =
+                if i == 0 && above > 0.0 { (x + (w - pill(&label)) / 2.0, y - ABOVE) } else { (x + w + 10.0, y + h / 2.0 - 12.0) };
+            right = right.max(x + w).max(label_x + pill(&label));
+            out.push(PreviewBox { frame: Bar { x, y, w, h }, label, label_x, label_y });
+            y += h + DOWN;
+        }
+        x = right + ACROSS;
+    }
+    (x - ACROSS + 16.0, scale, out)
+}
+
+/// `archtoys --ruler-speed` (the release benchmark, v1.0.0): how long
+/// finding the edges takes on a 3840 x 2160 screen, the median of 7 runs at
+/// each point. A wide flat area is the slow case (the search runs from edge to
+/// edge), a busy one (a little noise in every pixel) the usual one. Returns
+/// (what, ms) and the slowest.
+pub fn speed_report() -> (Vec<(String, f64)>, f64) {
+    let (w, h) = (3840u32, 2160u32);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    let mut seed = 0x2545_f491_u32;
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            // the left half one flat gray, the right half gray with noise (a photo, text)
+            let v = if x < w / 2 {
+                90
+            } else {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                90 + (seed % 40) as u8
+            };
+            rgba[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let points = [("a flat area (edge to edge)", (960, 1080)), ("a busy area", (2880, 1080))];
+    let mut lines = vec![];
+    let mut worst = 0.0f64;
+    for (what, point) in points {
+        let mut times: Vec<f64> = (0..7)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                std::hint::black_box(reach(&rgba, w, h, point, 30, |_, _| true));
+                start.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        let took = times[times.len() / 2];
+        worst = worst.max(took);
+        lines.push((what.to_string(), took));
+    }
+    (lines, worst)
 }
 
 #[cfg(test)]
@@ -473,9 +488,9 @@ mod tests {
         assert_eq!(teeth(950, None), 7);
         // a screen that reports its size: 0.5 mm per pixel, 120 px = 6 cm
         assert_eq!(teeth(120, Some(0.5)), 6);
-        // big, small, big... : 4 teeth is the icon as drawn (3, 2, 3, 2 long)
+        // short, long, short... : 4 teeth is the icon as drawn (3, 4, 3, 4 long)
         let svg = icon_svg(4, 1.4);
-        assert!(svg.contains("M4.50 5.5v3M7.50 5.5v2M10.50 5.5v3M13.50 5.5v2"), "{svg}");
+        assert!(svg.contains("M6.50 8v3M10.50 8v4M14.50 8v3M18.50 8v4"), "{svg}");
     }
 
     #[test]
@@ -483,19 +498,22 @@ mod tests {
         assert_eq!(style(0, 1), Style::Solid);
         assert_eq!((style(0, 2), style(1, 2)), (Style::Dashed, Style::Solid));
         assert_eq!((style(0, 3), style(1, 3), style(2, 3)), (Style::Faint, Style::Dashed, Style::Solid));
-        // one shape: the small preview; several: the wide one, one scale, labels under each
-        let (w, h, one) = preview(Mode::Bounds, &[Size { w: 300, h: 150 }]);
-        assert_eq!((w, h, one.len()), (236.0, 99.0, 1));
-        let f = one[0].frame.unwrap();
-        assert!((f.w / f.h - 2.0).abs() < 0.01, "to scale: {f:?}");
-        let (w, _, three) = preview(Mode::Bounds, &[Size { w: 300, h: 150 }, Size { w: 200, h: 200 }, Size { w: 120, h: 60 }]);
-        assert_eq!((w, three.len()), (546.0, 3));
-        let (a, b) = (three[0].frame.unwrap(), three[2].frame.unwrap());
-        assert!((a.w / b.w - 2.5).abs() < 0.01, "one scale for all: {a:?} {b:?}");
-        assert!(three.iter().all(|s| s.label_y > s.frame.unwrap().y + s.frame.unwrap().h));
-        // a 3 x 400 px line still shows
-        let (_, _, thin) = preview(Mode::Bounds, &[Size { w: 3, h: 400 }]);
-        assert!(thin[0].frame.unwrap().w >= 6.0);
+        // several: one scale, the tallest 272 high, each pill right of its box
+        let (w, scale, three) = boxes(Mode::Bounds, &[Size { w: 120, h: 340 }, Size { w: 220, h: 140 }, Size { w: 64, h: 64 }]);
+        assert_eq!(three.len(), 3);
+        assert!((scale - 0.8).abs() < 0.001, "{scale}");
+        assert!((three[0].frame.h - 272.0).abs() < 0.01 && (three[1].frame.w - 176.0).abs() < 0.01);
+        // the tall one alone, the other two under each other in a second column
+        assert!(three[1].frame.x > three[0].label_x && three[2].frame.x == three[1].frame.x);
+        assert!(three[2].frame.y >= three[1].frame.y + three[1].frame.h + 60.0);
+        // the wide one's pill above it, the small one's beside it
+        assert!(three[1].label_y < three[1].frame.y && three[2].label_x > three[2].frame.x + three[2].frame.w);
+        assert!(w < 500.0, "fits the page's drawing as it is: {w}");
+        assert!(w > three[2].label_x);
+        assert_eq!(three[0].label, "120 × 340");
+        // small ones aren't blown up, a 3 x 400 px line still shows
+        assert_eq!(boxes(Mode::Bounds, &[Size { w: 30, h: 20 }, Size { w: 10, h: 10 }]).1, 1.0);
+        assert!(boxes(Mode::Bounds, &[Size { w: 3, h: 400 }, Size { w: 3, h: 3 }]).2[0].frame.w >= 6.0);
     }
 
     #[test]
@@ -532,8 +550,8 @@ mod hunt_tests {
                     }
                 }
             }
-            let _ = preview(mode, &sizes);
-            let _ = preview(mode, &[]);
+            let _ = boxes(mode, &sizes);
+            let _ = boxes(mode, &[]);
         }
         for mm in [None, Some(0.0), Some(-1.0), Some(f32::NAN), Some(f32::INFINITY)] {
             let _ = teeth(u32::MAX, mm);

@@ -115,6 +115,14 @@ fn with(f: impl FnOnce(&Rc<Session>, &Rc<State>)) {
 }
 
 impl State {
+    /// A size's pill: bare pixels as in mockup 18 ("2320 × 368"), else with its unit.
+    fn label(&self, mode: Mode, size: Size, s: &Session, i: usize) -> String {
+        match self.unit {
+            Unit::Px => logic::numbers(mode, size),
+            unit => logic::text(mode, size, unit, self.mm(s, i)),
+        }
+    }
+
     /// mm per screen pixel on window `i`'s monitor, if it reports its size.
     fn mm(&self, s: &Session, i: usize) -> Option<f32> {
         if let Some(known) = self.mm.borrow().get(i).copied().flatten() {
@@ -186,7 +194,7 @@ impl State {
                         bars.push(RulerBar { x: d.x, y: d.y, w: d.w, h: d.h, faint, fill: false });
                     }
                     if shape.i == j {
-                        let text = logic::text(mode, shape.size, self.unit, self.mm(s, j)) + " · kept";
+                        let text = self.label(mode, shape.size, s, j) + " · kept";
                         labels.push(RulerLabel { x: x0, y: (y0 - 30.0).max(4.0), text: text.into(), centered: false });
                     }
                 }
@@ -206,7 +214,7 @@ impl State {
                 let corner_on = |c: &Shape| layout.place(c.x1 - 1, c.y1 - 1).map_or(c.i, |p| p.0);
                 if let Some(shape) = current.filter(|c| corner_on(c) == j) {
                     let (x1, y1) = layout.to_window(j, shape.x1 as f32, shape.y1 as f32);
-                    let text = logic::text(mode, shape.size, self.unit, self.mm(s, shape.i));
+                    let text = self.label(mode, shape.size, s, shape.i);
                     labels.push(RulerLabel { x: x1 + 8.0, y: y1 + 6.0, text: text.into(), centered: false });
                 }
             } else if let Some(reach) = self.reach.get().filter(|r| r.i == j || self.cross) {
@@ -228,8 +236,9 @@ impl State {
                 }
                 if reach.i == j {
                     let (cx, cy) = layout.to_window(j, px, py);
-                    let text = logic::text(mode, reach.size, self.unit, self.mm(s, j));
-                    labels.push(RulerLabel { x: cx + 18.0, y: cy + 12.0, text: text.into(), centered: false });
+                    let text = self.label(mode, reach.size, s, j);
+                    // above and right of the pointer (mockup 18)
+                    labels.push(RulerLabel { x: cx + 12.0, y: (cy - 34.0).max(4.0), text: text.into(), centered: false });
                 }
             }
             window.set_ruler_bars(ModelRc::new(VecModel::from(bars)));
@@ -312,6 +321,45 @@ impl State {
         self.redraw(s);
     }
 
+    /// A press on a kept box in window `i` (logical pixels): it becomes the
+    /// box being edited, and the one being edited until now is kept in its
+    /// place. False when no kept box is under the press (v1.0.0, issue #56).
+    fn grab(&self, s: &Session, i: usize, x: f32, y: f32) -> bool {
+        let found = {
+            let layout = s.layout.borrow();
+            let Some(layout) = layout.as_ref() else { return false };
+            let kept = self.kept.borrow();
+            kept.iter()
+                .rposition(|sh| {
+                    let (x0, y0) = layout.to_window(i, sh.x0 as f32, sh.y0 as f32);
+                    let (x1, y1) = layout.to_window(i, sh.x1 as f32, sh.y1 as f32);
+                    sh.i == i && x >= x0 && x <= x1 && y >= y0 && y <= y1
+                })
+                .map(|n| {
+                    let sh = kept[n];
+                    let (x0, y0) = layout.to_window(i, sh.x0 as f32, sh.y0 as f32);
+                    let (x1, y1) = layout.to_window(i, sh.x1 as f32, sh.y1 as f32);
+                    (n, (x0, y0, x1 - x0, y1 - y0))
+                })
+        };
+        let Some((n, (x, y, w, h))) = found else { return false };
+        let shape = self.kept.borrow_mut().remove(n);
+        if let Some(current) = self.current.replace(Some(shape)) {
+            self.kept.borrow_mut().insert(n, current);
+        }
+        for (j, (window, _)) in s.windows.borrow().iter().enumerate() {
+            window.set_has_selection(j == i);
+            if j == i {
+                window.set_sel_x(x);
+                window.set_sel_y(y);
+                window.set_sel_w(w);
+                window.set_sel_h(h);
+            }
+        }
+        self.redraw(s);
+        true
+    }
+
     /// Shift-click: keeps the box on the screen, to draw another. Three at most.
     fn keep(&self, s: &Session) {
         let Some(current) = self.current.get() else { return };
@@ -383,6 +431,11 @@ impl Toy for Measure {
         window.on_ruler_copy(|| with(|s, st| st.copy(s)));
         window.on_ruler_keep(|| with(|s, st| st.keep(s)));
         window.on_ruler_box(move |x, y, w, h, _done| with(|s, st| st.drag(s, i, x, y, w, h)));
+        window.on_ruler_grab(move |x, y| {
+            let mut grabbed = false;
+            with(|s, st| grabbed = st.grab(s, i, x, y));
+            grabbed
+        });
     }
 
     fn pointer(&self, s: &Rc<Session>, point: (i32, i32)) {
