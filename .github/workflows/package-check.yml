@@ -188,7 +188,7 @@ jobs:
           done
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
 
-      - name: Benchmark (10 times each, the builds taking turns)
+      - name: Benchmark (10 times each, the builds taking turns, then the leak test and 4K)
         if: steps.get.outputs.prev != ''
         env:
           NEW_LABEL: ${{ inputs.tag }}
@@ -196,6 +196,10 @@ jobs:
           COLD: 10
           RUNS: 10
           PICKS: 10
+          # v1.0.0: 50 picks, text captures and measures in a row (memory growth),
+          # and the Screen Ruler on a 3840 x 2160 screen
+          LEAK: 50
+          FOURK: 1
         run: |
           mkdir -p bench
           printf 'NEW_LABEL=%q\nOLD_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" > bench/labels.env
@@ -209,6 +213,49 @@ jobs:
           name: bench-${{ matrix.machine }}
           path: bench
           retention-days: 3
+
+  # The pick on GNOME (Wayland), where the screenshot is the slow part (v1.0.0):
+  # a headless GNOME Shell 46 in a container, the published binaries, the
+  # screenshot by the desktop's portal and then by the Archtoys helper
+  # (bench_gnome.py). A report like the others: it never fails the run.
+  benchmark-gnome:
+    name: "Benchmark: the pick on GNOME (Wayland)"
+    if: always() && needs.plan.result == 'success'
+    needs: [plan, check]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download this release and the one before
+        id: get
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName -q '.[].tagName' | { cat; echo "$TAG"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { p = $0 } END { print p }')"
+          for t in "$TAG" $prev; do
+            mkdir -p "bench-bin/$t"
+            gh release download "$t" --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -O - | tar xz -C "bench-bin/$t" archtoys
+          done
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - name: Install GNOME Shell (Ubuntu 24.04, GNOME 46)
+        run: |
+          docker run -d --name gnome -v "$PWD:/w" -w /w ubuntu:24.04 sleep infinity
+          docker exec gnome bash .github/scripts/gnome-e2e.sh install
+
+      - name: "The pick on GNOME: the portal's screenshot, then the helper's"
+        continue-on-error: true
+        env:
+          PREV: ${{ steps.get.outputs.prev }}
+        run: |
+          old=""; [ -n "$PREV" ] && old="bench-bin/$PREV/archtoys"
+          for mode in "" --helper; do
+            docker exec -e GITHUB_STEP_SUMMARY=/w/.summary.md -e PICKS=5 -e NEW_LABEL="$TAG" -e OLD_LABEL="$PREV" \
+              -e E2E_SCRIPT=bench_gnome.py gnome bash .github/scripts/gnome-e2e.sh "bench-bin/$TAG/archtoys" $old $mode || true
+          done
+          cat .summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
   benchmark-report:
     name: "Benchmark: both machines"
@@ -227,6 +274,8 @@ jobs:
       - name: Put both machines together
         id: report
         run: |
+          # a broken script turns this step red (slower numbers never do: they only warn)
+          set -o pipefail
           [ -f bench-1/labels.env ] && [ -f bench-2/labels.env ] || { echo "Nothing measured (no earlier release)."; exit 0; }
           source bench-1/labels.env
           export NEW_LABEL OLD_LABEL

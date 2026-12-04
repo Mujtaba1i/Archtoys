@@ -17,6 +17,8 @@
 #   bash .github/scripts/bench.sh NEW OLD       # any two binaries (OLD is optional)
 #   RUNS=5 bash .github/scripts/bench.sh        # runs per binary (default 3)
 #   SEARCH=1 bash .github/scripts/bench.sh      # also the search speed (archtoys --search-speed on the new build)
+#   LEAK=50 bash .github/scripts/bench.sh       # the leak test: 50 picks, text captures and measures in one run (0: off)
+#   FOURK=1 bash .github/scripts/bench.sh       # the Screen Ruler on a 3840 x 2160 virtual screen too (needs Xvfb)
 #   SAVE=DIR bash .github/scripts/bench.sh NEW OLD    # also keeps every run's numbers in DIR
 #   FROM=DIR1:DIR2 bash .github/scripts/bench.sh NEW OLD   # measures nothing: the runs saved by
 #                                                  # SAVE on two machines, put together, outliers dropped
@@ -43,11 +45,11 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
 die() { echo "bench: $*" >&2; exit 1; }
-command -v xdotool >/dev/null || die "install xdotool first (sudo dnf install xdotool)"
 [ -n "${FROM:-}" ] || [ -x "$NEW" ] || die "no binary at $NEW (run cargo build --release --locked)"
 FROM=${FROM:-}
 SAVE=${SAVE:-}
-if [ -z "$FROM" ]; then
+if [ -z "$FROM" ]; then  # measuring (putting saved runs together needs none of this)
+  command -v xdotool >/dev/null || die "install xdotool first (sudo dnf install xdotool)"
   ps -C archtoys -o stat= | grep -qv '^Z' && die "Archtoys is running. Quit it (tray icon > Quit) first."
   [ -n "${DISPLAY:-}" ] || die "no X display (in CI, run it with xvfb-run)"
 fi
@@ -206,11 +208,14 @@ text() {
     return
   fi
   for key in "$@"; do
+    # a build without Text Extractor (before v0.7.0) would just start the app: "—"
+    grep -aq -- '--extract-file' "${BIN[$key]}" || continue
     : > "$OUT/$key.texts"
     "${BIN[$key]}" --extract-file "$TEXT_IMAGE" >/dev/null 2>&1  # untimed: the first read sets up the language data
   done
   for r in 1 2 3; do
     for key in $(in_turns "$r" "$@"); do
+      [ -f "$OUT/$key.texts" ] || continue
       bin=${BIN[$key]}
       t0=$(now_ms)
       /usr/bin/time -f "%M" -o "$OUT/time" "$bin" --extract-file "$TEXT_IMAGE" >/dev/null 2>&1
@@ -247,7 +252,7 @@ font() {
 }
 
 # every run's numbers, kept (SAVE) or put together from two machines (FROM)
-RAW=(cold runs picks texts fonts size)
+RAW=(cold runs picks texts fonts size leak fourks rulers)
 # drop_outliers FILE LABEL: the runs (lines) whose time (the first number) is
 # outside 1.5 times the middle half's spread are taken out and listed
 drop_outliers() {
@@ -290,6 +295,23 @@ summarize() {
       awk '{ print ($2 == "" ? -1 : $2) }' "$OUT/$key.picks" | median > "$OUT/$key.pick_peak"
       awk '{ print ($3 == "" ? -1 : $3) }' "$OUT/$key.picks" | median > "$OUT/$key.pick_after"
     fi
+    if [ -s "$OUT/$key.leak" ]; then
+      # the growth after the picks, then after the captures and the measures as well (KB)
+      awk '{ print ($2 >= 0 && $1 >= 0) ? $2 - $1 : -1 }' "$OUT/$key.leak" | median > "$OUT/$key.leak_pick"
+      awk '{ print ($3 >= 0 && $1 >= 0) ? $3 - $1 : -1 }' "$OUT/$key.leak" | median > "$OUT/$key.leak_text"
+      awk '{ print ($4 >= 0 && $1 >= 0) ? $4 - $1 : -1 }' "$OUT/$key.leak" | median > "$OUT/$key.leak_all"
+    else
+      for m in leak_pick leak_text leak_all; do echo -1 > "$OUT/$key.$m"; done
+    fi
+    if [ -s "$OUT/$key.fourks" ]; then
+      awk '{ print $1 }' "$OUT/$key.fourks" | median > "$OUT/$key.fourk"
+      awk '{ print $2 }' "$OUT/$key.fourks" | median > "$OUT/$key.fourk_peak"
+      awk '{ print $3 }' "$OUT/$key.fourks" | median > "$OUT/$key.fourk_after"
+    else
+      for m in fourk fourk_peak fourk_after; do echo -1 > "$OUT/$key.$m"; done
+    fi
+    # in microseconds (it takes a few: only the row and column through the point are read)
+    if [ -s "$OUT/$key.rulers" ]; then median < "$OUT/$key.rulers" > "$OUT/$key.ruler"; else echo -1 > "$OUT/$key.ruler"; fi
     for t in text font; do
       if [ -s "$OUT/$key.${t}s" ]; then
         awk '{ print $1 }' "$OUT/$key.${t}s" | median > "$OUT/$key.$t"
@@ -298,6 +320,94 @@ summarize() {
         echo -1 > "$OUT/$key.$t"; echo -1 > "$OUT/$key.${t}_peak"
       fi
     done
+  done
+}
+# leak KEYS...: one run of each build, then LEAK picks, LEAK text captures
+# and LEAK measures in a row, each closed with Esc (v1.0.0). The memory at the
+# start and after each kind: a buffer that's never freed grows with each one,
+# which a single pick can't show. Text Extractor is switched on in a profile
+# of its own (HOME), so the capture opens instead of its Turn on card.
+LEAK=${LEAK:-0}
+# at_least BIN VERSION: the build is that version or newer (archtoys --version,
+# since v0.7.2; an older build gets 5 s, then counts as old). Short options
+# like --measure can't be looked for in the file: the compiler turns them into
+# plain numbers.
+at_least() {
+  local v
+  v=$(timeout 5 "$1" --version 2>/dev/null | awk '{ print $2 }')
+  [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$2" "$v" | sort -V | head -1)" = "$2" ]
+}
+leak_one() {  # BIN FLAG: starts FLAG on the running copy, waits for the frozen screen, Esc
+  local i
+  "$1" "$2" >/dev/null 2>&1
+  for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && break; sleep 0.01; done
+  sleep 0.3; xdotool key Escape
+  for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 || break; sleep 0.01; done
+  sleep 0.2
+}
+leak() {
+  local key bin pid i n flag line home
+  for key in "$@"; do
+    bin=${BIN[$key]}
+    home="$OUT/leak-home-$key"
+    mkdir -p "$home/.config/archtoys-color-picker"
+    echo '{"text_enabled": true, "last_page": 1}' > "$home/.config/archtoys-color-picker/config.json"
+    echo "   $key, leak test: $LEAK picks, text captures and measures (a few minutes)" >&2
+    env -u WAYLAND_DISPLAY HOME="$home" "$bin" >"$OUT/app.log" 2>&1 & pid=$!
+    for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys$' >/dev/null 2>&1 && break; sleep 0.01; done
+    sleep 3
+    line="$(kb "$pid" VmRSS status || echo -1)"
+    for flag in --pick --extract --measure; do
+      if at_least "$bin" 0.7.4 && kill -0 "$pid" 2>/dev/null; then
+        for n in $(seq 1 "$LEAK"); do HOME="$home" leak_one "$bin" "$flag"; done
+        sleep 2
+        line="$line $(kb "$pid" VmRSS status || echo -1)"
+      else
+        line="$line -1"
+      fi
+    done
+    echo "$line" >> "$OUT/$key.leak"
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; sleep 0.5
+  done
+}
+
+# fourk KEYS...: the Screen Ruler on a 3840 x 2160 virtual screen (v1.0.0):
+# its frozen screen holds 4 times the pixels of 1920 x 1080 (about 33 MB), so
+# time or memory that grows with the screen shows. PICKS runs each, taking
+# turns: the time until it shows, the peak memory and the memory after Esc.
+FOURK=${FOURK:-0}
+fourk() {
+  local r key bin pid t0 shown i xvfb display=:97
+  Xvfb "$display" -screen 0 3840x2160x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
+  sleep 2
+  for key in "$@"; do : > "$OUT/$key.fourks"; done
+  for r in $(seq 1 "$PICKS"); do
+    for key in $(in_turns "$r" "$@"); do
+      bin=${BIN[$key]}
+      at_least "$bin" 0.7.4 || continue  # the Screen Ruler
+      echo "   $key, 4K measure $r of $PICKS" >&2
+      t0=$(now_ms); shown=-1
+      env -u WAYLAND_DISPLAY DISPLAY="$display" "$bin" --measure >"$OUT/app.log" 2>&1 & pid=$!
+      for i in $(seq 1 1000); do
+        DISPLAY="$display" xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && { shown=$(( $(now_ms) - t0 )); break; }
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.01
+      done
+      sleep 0.5; DISPLAY="$display" xdotool key Escape; sleep 1.5
+      echo "$shown $(kb "$pid" VmHWM status || echo -1) $(kb "$pid" VmRSS status || echo -1)" >> "$OUT/$key.fourks"
+      kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; sleep 0.5
+    done
+  done
+  kill "$xvfb" 2>/dev/null
+}
+
+# ruler_speed KEYS...: archtoys --ruler-speed, finding the edges on a 4K
+# screen (built into the app since v1.0.0; "—" before)
+ruler_speed() {
+  local key
+  for key in "$@"; do
+    # tried (a build without it would open its window: 5 s, then it's stopped)
+    env -u WAYLAND_DISPLAY timeout 5 "${BIN[$key]}" --ruler-speed 2>/dev/null | awk '/^worst:/ { printf "%d\n", $2 * 1000 }' >> "$OUT/$key.rulers"
   done
 }
 get() { cat "$OUT/$1.$2"; }
@@ -333,6 +443,9 @@ else
   pick "${KEYS[@]}"
   text "${KEYS[@]}"
   font "${KEYS[@]}"
+  ruler_speed "${KEYS[@]}"
+  [ "$LEAK" -gt 0 ] && leak "${KEYS[@]}"
+  [ "$FOURK" = 1 ] && fourk "${KEYS[@]}"
   if [ -n "${WAYLAND_DISPLAY:-}" ]; then
     if [ "$HAVE_OLD" = 1 ]; then measure wayland new-wl old-wl; else measure wayland new-wl; fi
   fi
@@ -350,6 +463,8 @@ summarize "${KEYS[@]}"
 mb() { awk -v v="$1" 'BEGIN { if (v < 0) print "—"; else printf "%.1f MB", v / 1024 }'; }
 ms() { [ "$1" -lt 0 ] && echo "—" || echo "$1 ms"; }
 cpu() { [ "$1" -lt 0 ] && echo "—" || echo "$1 ms"; }
+us() { awk -v v="$1" 'BEGIN { if (v < 0) print "—"; else printf "%d µs", v }'; }
+grow() { awk -v v="$1" 'BEGIN { if (v == -1) print "—"; else printf "%+.1f MB", v / 1024 }'; }
 pct() { awk -v v="$1" 'BEGIN { if (v < 0) print "—"; else printf "%.1f %%", v / 10 }'; }
 num() { [ "$1" -lt 0 ] && echo "—" || echo "$1"; }
 change() { awk -v n="$1" -v o="$2" 'BEGIN { if (o <= 0 || n < 0) print "—"; else printf "%+.0f%%", (n - o) * 100 / o }'; }
@@ -396,6 +511,17 @@ row() { # name formatter metric [key-suffix]
   row "Text Extractor: peak memory (the app, not Tesseract)" mb text_peak
   row "Font finder: reading and finding the font of a test image (fonts on the computer)" ms font
   row "Font finder: peak memory" mb font_peak
+  row "Screen Ruler: finding the edges on a 4K screen (slowest point)" us ruler
+  if [ "$LEAK" -gt 0 ] || [ -s "$OUT/new.leak" ]; then
+    row "Leak test: memory growth after ${LEAK:-50} picks" grow leak_pick
+    row "Leak test: and after as many text captures" grow leak_text
+    row "Leak test: and after as many measures (all three)" grow leak_all
+  fi
+  if [ "$FOURK" = 1 ] || [ -s "$OUT/new.fourks" ]; then
+    row "4K screen: Screen Ruler shown after (archtoys --measure)" ms fourk
+    row "4K screen: Screen Ruler peak memory" mb fourk_peak
+    row "4K screen: memory after closing it" mb fourk_after
+  fi
   if [ -n "${WAYLAND_DISPLAY:-}" ]; then
     row "Wayland: idle CPU" pct idle -wl
     row "Wayland: memory (RSS)" mb rss -wl
@@ -425,6 +551,11 @@ if [ "$HAVE_OLD" = 1 ]; then
   warn_if_worse "Picker shown after" "$(get new pick)" "$(get old pick)" 30 40 "$(get old pick) ms" "$(get new pick) ms"
   warn_if_worse "Memory after a pick" "$(get new pick_after)" "$(get old pick_after)" 10 10240 "$(mb "$(get old pick_after)")" "$(mb "$(get new pick_after)")"
   warn_if_worse "Reading a test image" "$(get new text)" "$(get old text)" 30 150 "$(get old text) ms" "$(get new text) ms"
+  # the leak test: more than 20 MB more growth than the build before
+  if [ "$(get new leak_all)" != -1 ] && [ "$(get old leak_all)" != -1 ]; then
+    warn_if_worse "Memory growth in the leak test" "$(get new leak_all)" "$(get old leak_all)" 0 20480 "$(grow "$(get old leak_all)")" "$(grow "$(get new leak_all)")"
+  fi
+  warn_if_worse "4K Screen Ruler peak memory" "$(get new fourk_peak)" "$(get old fourk_peak)" 10 20480 "$(mb "$(get old fourk_peak)")" "$(mb "$(get new fourk_peak)")"
 fi
 # the goal since v0.6.2: under 100 MB while idle
 if [ "$(get new rss)" -gt 102400 ]; then
