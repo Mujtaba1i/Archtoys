@@ -16,8 +16,14 @@ pub(crate) fn text(url: &str) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        Err(format!("couldn't download {url}"))
+        // -S: "curl: (22) The requested URL returned error: 403"
+        Err(format!("couldn't download {url} ({})", String::from_utf8_lossy(&out.stderr).trim()))
     }
+}
+
+/// GitHub's API said no because this network asked too often (60 an hour without an account).
+pub(crate) fn rate_limited(err: &str) -> bool {
+    err.contains("error: 403") || err.contains("error: 429")
 }
 
 /// The file's size from the server, when it says.

@@ -21,6 +21,11 @@ pub(crate) enum Expected {
     Sha256(String),
     /// git's ID of its content (a file in a GitHub repository)
     GitBlob(String),
+    /// a Google font, over HTTPS from GitHub: it must open as a font. Its
+    /// checksum would come from GitHub's API, which allows 60 asks an hour
+    /// without an account, and one search needs up to 15 (then the fonts
+    /// weren't downloaded and the update check failed too).
+    Font,
 }
 
 impl Expected {
@@ -29,6 +34,7 @@ impl Expected {
         match self {
             Expected::Sha256(sha) => sha256(path).as_deref() == Some(sha.as_str()),
             Expected::GitBlob(sha) => git_blob_id(path).as_deref() == Some(sha.as_str()),
+            Expected::Font => crate::fontfind::render::Face::open(path).is_some(),
         }
     }
 }

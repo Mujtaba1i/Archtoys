@@ -254,12 +254,10 @@ pub(crate) fn find(
     Ok(guesses)
 }
 
-/// Downloads a file of google/fonts (its newest version), checked against
-/// the hash GitHub gives for it.
+/// Downloads a file of google/fonts (its newest version): kept only if it
+/// opens as a font (see `Expected::Font`).
 fn google_download(path: &str, dest: &Path, progress: &dyn Fn(u64, Option<u64>, f64), stop: &AtomicBool) -> Result<(), String> {
-    let (folder, name) = path.rsplit_once('/').ok_or(format!("not a font path: {path}"))?;
-    let expected = crate::verify::github_file("google/fonts", folder, name)?;
-    net::download(&net::google_url(path), dest, &expected, progress, stop)
+    net::download(&net::google_url(path), dest, &crate::verify::Expected::Font, progress, stop)
 }
 
 /// A downloaded font's licence, next to it (OFL.txt, LICENSE.txt or UFL.txt in its folder in google/fonts).
