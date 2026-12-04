@@ -104,6 +104,18 @@ pub fn startup() {
     if !on_gnome() || crate::sandbox::flatpak_id().is_some() {
         return;
     }
+    // GNOME 46 is the oldest the helper is made for: on an older GNOME (or one
+    // whose version can't be read) Archtoys works as before v0.9.4 and never offers it
+    match shell_major() {
+        Some(major) if major >= OLDEST_GNOME => {}
+        found => {
+            eprintln!(
+                "GNOME helper: not offered on GNOME {} (it needs {OLDEST_GNOME} or newer)",
+                found.map_or("of an unknown version".into(), |m| m.to_string())
+            );
+            return;
+        }
+    }
     let installed = dir().join("metadata.json").exists();
     if installed {
         match write_files(&dir()) {
@@ -123,6 +135,21 @@ pub fn startup() {
         Err(_) => OFF,
     };
     STATE.store(state, Ordering::Relaxed);
+}
+
+/// The oldest GNOME the helper supports (Ubuntu 24.04 LTS has 46).
+const OLDEST_GNOME: u32 = 46;
+
+/// GNOME Shell's major version ("46.0" -> 46), from its own D-Bus property.
+fn shell_major() -> Option<u32> {
+    let conn = conn()?;
+    let shell = Proxy::new(conn, SHELL, "/org/gnome/Shell", SHELL).ok()?;
+    let version: String = shell.get_property("ShellVersion").ok()?;
+    parse_major(&version)
+}
+
+fn parse_major(version: &str) -> Option<u32> {
+    version.split('.').next()?.trim().parse().ok()
 }
 
 fn gsettings(args: &[&str]) -> Result<String, String> {
@@ -184,6 +211,27 @@ pub fn raise() -> Result<(), String> {
     proxy()?.call("Raise", &()).map_err(|err| format!("GNOME helper: {err}"))
 }
 
+/// FancyZones: follow window drags (`follow`, reported with ZoneDrag and
+/// ZoneDrop), take Super + arrow keys (`arrows`, reported with ZoneArrow), the
+/// key that shows the zones (a Clutter modifier mask), and the screens'
+/// connector names ("DP-1") so the helper can name the monitor.
+pub fn set_zones(follow: bool, arrows: bool, key_mask: u32, connectors: Vec<String>) -> Result<(), String> {
+    proxy()?.call("SetZones", &(follow, arrows, key_mask, connectors)).map_err(|err| format!("GNOME helper: {err}"))
+}
+
+/// FancyZones: draws the zones described in `json` over the screen ("" hides them).
+pub fn show_zones(json: &str) {
+    let sent: Result<(), String> = proxy().and_then(|p| p.call("ShowZones", &(json,)).map_err(|err| err.to_string()));
+    if let Err(err) = sent {
+        eprintln!("GNOME helper: zones not shown: {err}");
+    }
+}
+
+/// FancyZones: puts the window just dragged (or the focused one) at (x, y, w, h), its frame.
+pub fn move_window((x, y, w, h): (i32, i32, i32, i32), focused: bool) -> Result<(), String> {
+    proxy()?.call("MoveWindow", &(vec![x, y, w, h], focused)).map_err(|err| format!("GNOME helper: {err}"))
+}
+
 /// Where the main window goes when it appears (none: where GNOME puts it).
 pub fn remember(geometry: Option<[i32; 4]>) -> Result<(), String> {
     let g: Vec<i32> = geometry.map(Vec::from).unwrap_or_default();
@@ -212,6 +260,16 @@ pub fn set_tray(icon: PathBuf, awake: String, screen: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gnome_versions_are_read_by_their_major_number() {
+        assert_eq!(parse_major("46.0"), Some(46));
+        assert_eq!(parse_major("50.beta"), Some(50));
+        assert_eq!(parse_major("45.4"), Some(45));
+        assert!(parse_major("45.4").is_some_and(|m| m < OLDEST_GNOME));
+        assert_eq!(parse_major(""), None);
+        assert_eq!(parse_major("beta"), None);
+    }
 
     #[test]
     fn the_extension_list_keeps_the_others() {
