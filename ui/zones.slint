@@ -1,0 +1,884 @@
+// FancyZones (v1.0.0): the page (mockup 04), the layout editor (05) and the
+// zones over the screen while a window is dragged (06, 07). Rust: src/zones/.
+import { ScrollView } from "std-widgets.slint";
+import { Skin, Switch, SectionLabel } from "common.slint";
+
+// Part of a screen: x, y, w, h as fractions of it (0 to 1), and gx, gy, gw,
+// gh how many gaps to add (a box of size S with gap G puts the zone at
+// x * S + gx * G, as a CSS grid would). In the overlay x, y, w, h are pixels
+// and the g's are 0.
+export struct ZoneRect {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    gx: float,
+    gy: float,
+    gw: float,
+    gh: float,
+}
+
+// A screen on the page: "DP-1", "2560 × 1440", its layout's name and zones,
+// and the preview's size (all screens drawn at one scale).
+export struct ZoneScreen {
+    name: string,
+    size: string,
+    layout: string,
+    // it has no layout of its own: the first one is used ("the default, Columns")
+    default: bool,
+    zones: [ZoneRect],
+    w: length,
+    h: length,
+}
+
+export struct ZoneLayout {
+    name: string,
+    zones: [ZoneRect],
+    // it can be deleted (any one, as long as one is left)
+    own: bool,
+}
+
+// A line between two zones in the editor: where it is and how long, as
+// fractions with their gaps, like ZoneRect.
+export struct ZoneLine {
+    vertical: bool,
+    at: float,
+    start: float,
+    len: float,
+    gat: float,
+    gstart: float,
+    glen: float,
+}
+
+export global FancyZones {
+    in property <[ZoneScreen]> screens;
+    in-out property <int> screen;
+    // the layouts to choose from, and the one the selected screen has
+    in property <[ZoneLayout]> layouts;
+    in property <int> layout;
+    // the key that shows the zones while dragging ("Shift"), fixed on KDE (KWin's own)
+    in property <string> key: "Shift";
+    in property <bool> key-fixed;
+    in property <bool> key-listening;
+    in-out property <bool> win-arrows;
+    // FancyZones on (off by default)
+    in-out property <bool> on;
+    // where zones can't work, why ("" = they can)
+    in property <string> note;
+    callback screen-picked(int);
+    callback layout-picked(int);
+    callback new-layout();
+    callback delete-layout(int);
+    callback edit();
+    callback change-key();
+    callback win-arrows-changed(bool);
+    callback on-changed(bool);
+}
+
+// The zones of a layout in a box: `pad` around them and `gap` between them.
+component ZonePreview inherits Rectangle {
+    in property <[ZoneRect]> zones;
+    in property <length> pad;
+    in property <length> gap;
+    in property <length> radius;
+    in property <color> fill;
+    in property <color> ring: transparent;
+    property <length> sw: root.width - 2 * root.pad;
+    property <length> sh: root.height - 2 * root.pad;
+    for z in root.zones : Rectangle {
+        x: root.pad + z.x * root.sw + z.gx * root.gap;
+        y: root.pad + z.y * root.sh + z.gy * root.gap;
+        width: z.w * root.sw + z.gw * root.gap;
+        height: z.h * root.sh + z.gh * root.gap;
+        border-radius: root.radius;
+        background: root.fill;
+        border-width: root.ring == transparent ? 0px : 1px;
+        border-color: root.ring;
+    }
+}
+
+// A key in the page's text (the mockups' kbd).
+component Key inherits Rectangle {
+    in property <string> text;
+    in property <length> pad-x: 7px;
+    width: label.preferred-width + 2 * root.pad-x;
+    height: 22px;
+    border-radius: 6px;
+    background: Skin.pick(#1a1a1c, #c5c5c3);
+    Rectangle {
+        y: 0;
+        height: parent.height - 1px;
+        border-radius: 6px;
+        background: Skin.pick(#333438, #e1e1df);
+    }
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 5px;
+        background: Skin.control;
+    }
+    label := Text {
+        text: root.text;
+        color: Skin.text-main;
+        font-family: Skin.mono;
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// "Hold [Shift] while you drag a window, then drop it on a zone", under the page's title.
+export component ZonesHint inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    Text { text: "Hold"; color: Skin.text-muted; font-size: 15px; vertical-alignment: center; }
+    VerticalLayout { alignment: center; Key { text: FancyZones.key; } }
+    Text { text: "while you drag a window, then drop it on a zone"; color: Skin.text-muted; font-size: 15px; vertical-alignment: center; }
+}
+
+// A layout to choose (mockup 04's row of five).
+component LayoutCard inherits Rectangle {
+    in property <ZoneLayout> layout;
+    in property <bool> selected;
+    callback clicked;
+    callback delete;
+    height: 108px;
+    horizontal-stretch: 1;
+    border-radius: 12px;
+    background: root.selected ? Skin.control : touch.has-hover ? Skin.surface-hover : Skin.surface;
+    accessible-role: button;
+    accessible-label: root.layout.name;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        border-radius: 12px;
+        border-width: root.selected ? 1.5px : 1px;
+        border-color: root.selected ? Skin.aurora-accent : Skin.border;
+    }
+    ZonePreview {
+        x: 10px;
+        y: 10px;
+        width: parent.width - 20px;
+        height: 64px;
+        zones: root.layout.zones;
+        pad: 0px;
+        gap: 4px;
+        radius: 4px;
+        // hovered: a step lighter, so the zones stay apart from the card
+        fill: root.selected || touch.has-hover ? Skin.pick(#34363c, #dedfdc) : Skin.pick(#2a2c31, #d9d9d5);
+    }
+    Text {
+        y: 82px;
+        height: 18px;
+        width: parent.width;
+        text: root.layout.name;
+        color: root.selected ? Skin.text-main : Skin.text-muted;
+        font-size: 13px;
+        font-weight: root.selected ? 500 : 400;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Rectangle {
+        visible: root.layout.own && (touch.has-hover || del.has-hover);
+        x: parent.width - self.width - 6px;
+        y: 6px;
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: del.has-hover ? #e5484d40 : Skin.pick(#121315cc, #ffffffcc);
+        accessible-role: button;
+        accessible-label: "Delete the layout " + root.layout.name;
+        accessible-action-default => { root.delete(); }
+        Image {
+            source: @image-url("trash.svg");
+            width: 14px;
+            height: 14px;
+            colorize: Skin.pick(#ff7a7a, #d93636);
+        }
+        del := TouchArea { clicked => { root.delete(); } }
+    }
+}
+
+export component ZonesPage inherits Rectangle {
+    ScrollView {
+        content-width: self.visible-width;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            width: parent.visible-width;
+            padding-left: 40px;
+            padding-right: 40px;
+            padding-bottom: 32px;
+            spacing: 24px;
+
+            // on or off (off until switched on)
+            Rectangle {
+                height: 64px;
+                border-radius: 14px;
+                background: Skin.surface;
+                Rectangle {
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: Skin.border;
+                }
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: "Use FancyZones"; color: Skin.text-main; font-size: 15px; }
+                        Text {
+                            text: FancyZones.on ? "On: hold the key while dragging a window to drop it on a zone" : "Off: Archtoys leaves your windows alone";
+                            color: Skin.text-muted;
+                            font-size: 13px;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            checked: FancyZones.on;
+                            label: "Use FancyZones";
+                            off-track: Skin.pick(#2c2e33, #e3e3e0);
+                            off-knob: Skin.pick(#7c7f88, #7a7c84);
+                            toggled(on) => {
+                                FancyZones.on = on;
+                                FancyZones.on-changed(on);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if FancyZones.note != "" : Rectangle {
+                border-radius: 10px;
+                background: Skin.control;
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 14px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-top: 2px;
+                        Image { source: @image-url("alert.svg"); width: 18px; height: 18px; colorize: Skin.text-muted; }
+                    }
+                    Text { text: FancyZones.note; color: Skin.text-main; font-size: 14px; wrap: word-wrap; }
+                }
+            }
+
+            // the screens
+            VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "Your screens, each with its own layout"; }
+                Rectangle {
+                    border-radius: 14px;
+                    background: Skin.nav-bg;
+                    min-height: screens.preferred-height;
+                    Rectangle {
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: Skin.border;
+                    }
+                    screens := HorizontalLayout {
+                        padding-top: 20px;
+                        padding-bottom: 16px;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        spacing: 20px;
+                        alignment: center;
+                        for s[i] in FancyZones.screens : VerticalLayout {
+                            alignment: end;
+                            spacing: 10px;
+                            property <bool> on: i == FancyZones.screen;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: s.w;
+                                    height: s.h;
+                                    border-radius: 10px;
+                                    background: Skin.pick(#0d0e10, #cfd0cc);
+                                    accessible-role: button;
+                                    accessible-label: s.name;
+                                    accessible-checked: on;
+                                    accessible-action-default => { FancyZones.screen-picked(i); }
+                                    // the ring outside the box (2 px accent, else 1 px faint)
+                                    Rectangle {
+                                        x: on ? -2px : -1px;
+                                        y: on ? -2px : -1px;
+                                        width: parent.width + (on ? 4px : 2px);
+                                        height: parent.height + (on ? 4px : 2px);
+                                        border-radius: on ? 12px : 11px;
+                                        border-width: on ? 2px : 1px;
+                                        border-color: on ? Skin.aurora-accent : Skin.pick(#ecedf01f, #16171a1f);
+                                    }
+                                    ZonePreview {
+                                        zones: s.zones;
+                                        pad: 6px;
+                                        gap: 6px;
+                                        radius: 6px;
+                                        fill: on ? Skin.pick(#26282d, #ecece9) : Skin.pick(#1f2125, #f7f7f5);
+                                        ring: on ? Skin.pick(#ecedf014, #16171a14) : transparent;
+                                    }
+                                    TouchArea { clicked => { FancyZones.screen-picked(i); } }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 2px;
+                                Text {
+                                    text: s.name + " · " + (s.default ? "the default, " + s.layout : s.layout);
+                                    color: on ? Skin.text-main : Skin.text-muted;
+                                    font-size: 15px;
+                                    font-weight: 500;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: s.size;
+                                    color: on ? Skin.text-muted : Skin.text-faint;
+                                    font-family: Skin.mono;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // the layouts for the selected screen
+            VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "Layouts for " + (FancyZones.screens.length > 0 ? FancyZones.screens[FancyZones.screen].name : "this screen"); }
+                // five to a row, like the mockup's grid; New layout is the last one
+                cards := Rectangle {
+                    property <length> cw: (self.width - 4 * 12px) / 5;
+                    property <int> count: FancyZones.layouts.length + 1;
+                    height: ceil(self.count / 5) * (108px + 12px) - 12px;
+                    for l[i] in FancyZones.layouts : LayoutCard {
+                        x: mod(i, 5) * (cards.cw + 12px);
+                        y: floor(i / 5) * (108px + 12px);
+                        width: cards.cw;
+                        layout: l;
+                        selected: i == FancyZones.layout;
+                        clicked => { FancyZones.layout-picked(i); }
+                        delete => { FancyZones.delete-layout(i); }
+                    }
+                    Rectangle {
+                        x: mod(cards.count - 1, 5) * (cards.cw + 12px);
+                        y: floor((cards.count - 1) / 5) * (108px + 12px);
+                        width: cards.cw;
+                        height: 108px;
+                        border-radius: 12px;
+                        background: new-touch.has-hover ? Skin.control.transparentize(0.5) : transparent;
+                        border-width: 1px;
+                        border-color: Skin.border-strong;
+                        accessible-role: button;
+                        accessible-label: "New layout";
+                        accessible-action-default => { FancyZones.new-layout(); }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Image { source: @image-url("plus.svg"); width: 20px; height: 20px; colorize: Skin.text-muted; }
+                            }
+                            Text { text: "New layout"; color: Skin.text-muted; font-size: 13px; horizontal-alignment: center; }
+                        }
+                        new-touch := TouchArea { clicked => { FancyZones.new-layout(); } }
+                    }
+                }
+            }
+
+            // how it works
+            VerticalLayout {
+                spacing: 10px;
+                SectionLabel { text: "How it works"; }
+                Rectangle {
+                    border-radius: 14px;
+                    background: Skin.surface;
+                    Rectangle {
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: Skin.border;
+                    }
+                    VerticalLayout {
+                        HorizontalLayout {
+                            height: 56px;
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 14px;
+                            Text {
+                                text: FancyZones.key-listening ? "Press the key to hold" : "Show the zones while holding";
+                                color: Skin.text-main;
+                                font-size: 15px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            VerticalLayout { alignment: center; Key { text: FancyZones.key; pad-x: 8px; } }
+                            if !FancyZones.key-fixed : VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: change.preferred-width + 24px;
+                                    height: 32px;
+                                    border-radius: 8px;
+                                    background: change-touch.has-hover ? Skin.surface-hover : Skin.control;
+                                    border-width: 1px;
+                                    border-color: Skin.pick(#ecedf014, #16171a14);
+                                    accessible-role: button;
+                                    accessible-label: "Change the key";
+                                    accessible-action-default => { FancyZones.change-key(); }
+                                    change := Text { text: "Change"; color: Skin.text-main; font-size: 14px; }
+                                    change-touch := TouchArea { clicked => { FancyZones.change-key(); } }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Skin.pick(#ecedf00f, #16171a0f); }
+                        HorizontalLayout {
+                            height: 64px;
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 14px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: "Win + arrow keys move windows between zones"; color: Skin.text-main; font-size: 15px; }
+                                Text { text: "Off: Win + arrows work the way your desktop sets them"; color: Skin.text-muted; font-size: 13px; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Switch {
+                                    checked: FancyZones.win-arrows;
+                                    label: "Win + arrow keys move windows between zones";
+                                    // light-04's own off colors
+                                    off-track: Skin.pick(#2c2e33, #e3e3e0);
+                                    off-knob: Skin.pick(#7c7f88, #7a7c84);
+                                    toggled(on) => {
+                                        FancyZones.win-arrows = on;
+                                        FancyZones.win-arrows-changed(on);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The zone editor's and the overlay's hint at the bottom, 7 s with a bar running out.
+component ZoneHint inherits Rectangle {
+    in property <string> text;
+    // "Shift" before the text ("Shift held, drop…"), "" none
+    in property <string> key;
+    property <bool> over;
+    property <float> left: 1;
+    init => { self.left = 0; }
+    animate left { duration: 7s; }
+    Timer {
+        interval: 7s;
+        running: !root.over;
+        triggered => { root.over = true; }
+    }
+    width: row.preferred-width;
+    height: 46px;
+    visible: !root.over;
+    border-radius: 12px;
+    background: #1a1b1ef5;
+    border-width: 1px;
+    border-color: #ecedf01f;
+    drop-shadow-blur: 32px;
+    drop-shadow-offset-y: 12px;
+    drop-shadow-color: Skin.real-shadows ? #00000080 : transparent;
+    clip: true;
+    row := HorizontalLayout {
+        y: 0;
+        height: 44px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        if root.key != "" : VerticalLayout { alignment: center; Key { text: root.key; } }
+        Text { text: root.text; color: #ecedf0; font-size: 14px; vertical-alignment: center; }
+    }
+    Rectangle {
+        // shortcut: inset by the corner radius, as a radius clip draws square here
+        x: 12px;
+        y: 44px;
+        width: (parent.width - 24px) * root.left;
+        height: 2px;
+        background: Skin.aurora-accent;
+    }
+}
+
+// A button over a zone in the editor ("Split side by side").
+component EditorButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    callback clicked;
+    width: row.preferred-width + 28px;
+    height: 36px;
+    border-radius: 9px;
+    background: touch.has-hover ? #2a2b30 : #232428;
+    border-width: 1px;
+    border-color: #ecedf01a;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        x: 14px;
+        spacing: 8px;
+        VerticalLayout { alignment: center; Image { source: root.icon; width: 16px; height: 16px; colorize: #ecedf0; } }
+        Text { text: root.text; color: #ecedf0; font-size: 14px; vertical-alignment: center; }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The layout editor, full screen on the screen it's for (mockup 05).
+export component ZoneEditorWindow inherits Window {
+    title: "Archtoys Zones editor";
+    no-frame: true;
+    always-on-top: true;
+    background: #0c0d0f;
+    default-font-family: Skin.sans;
+
+    in property <[ZoneRect]> zones;
+    // "1707 × 1440", one per zone
+    in property <[string]> sizes;
+    in property <[ZoneLine]> lines;
+    // the lines next to the selected zone are drawn light
+    in property <[bool]> bright;
+    in-out property <int> selected: 0;
+    in-out property <string> name;
+    in-out property <bool> space-on;
+    in-out property <string> space-px: "16";
+    // "DP-1 · 2560 × 1440"
+    in property <string> screen-text;
+    // the space between zones in this window's pixels
+    in property <length> space;
+    // the space between zones in this window's pixels
+    callback split(int, bool);
+    callback move-line(int, float);
+    callback merge(int, int);
+    // the zone's Delete: its room goes to its neighbour
+    callback remove(int);
+    callback changed();
+    callback save();
+    callback cancel();
+
+    // the zones' box: the window less the space around it
+    property <length> g: root.space-on ? root.space : 0px;
+    property <length> bw: root.width - 2 * root.g;
+    property <length> bh: root.height - 2 * root.g;
+
+
+    Rectangle {
+        background: @linear-gradient(180deg, #15171b 0%, #0c0d0f 100%);
+    }
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    for z[i] in root.zones : Rectangle {
+        property <bool> on: i == root.selected;
+        property <length> zone-w: self.width;
+        x: root.g + z.x * root.bw + z.gx * root.g;
+        y: root.g + z.y * root.bh + z.gy * root.g;
+        width: z.w * root.bw + z.gw * root.g;
+        height: z.h * root.bh + z.gh * root.g;
+        border-radius: root.space-on ? 12px : 2px;
+        background: self.on ? #ecedf00d : #ecedf009;
+        border-width: self.on ? 1.5px : 1px;
+        border-color: self.on ? Skin.aurora-accent : #ecedf024;
+        TouchArea {
+            clicked => { root.selected = i; }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.modifiers.shift && root.selected != i {
+                    root.merge(root.selected, i);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: on ? 8px : 6px;
+            Text {
+                text: i + 1;
+                color: on ? #ecedf0 : #a9abb3;
+                font-size: on ? 56px : 44px;
+                font-weight: 500;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.sizes[i];
+                color: on ? #a9abb3 : #7c7f88;
+                font-family: Skin.mono;
+                font-size: on ? 14px : 13px;
+                horizontal-alignment: center;
+            }
+            // in a row, or one under the other in a narrow zone (a row wider
+            // than its zone reached over the next one, which took the clicks)
+            if on && zone-w >= 500px : HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                padding-top: 12px;
+                EditorButton { text: "Split side by side"; icon: @image-url("split-across.svg"); clicked => { root.split(i, true); } }
+                EditorButton { text: "Split top and bottom"; icon: @image-url("split-down.svg"); clicked => { root.split(i, false); } }
+                if root.zones.length > 1 : EditorButton { text: "Delete"; icon: @image-url("trash.svg"); clicked => { root.remove(i); } }
+            }
+            if on && zone-w < 500px : VerticalLayout {
+                spacing: 8px;
+                padding-top: 12px;
+                HorizontalLayout { alignment: center; EditorButton { text: "Split side by side"; icon: @image-url("split-across.svg"); clicked => { root.split(i, true); } } }
+                HorizontalLayout { alignment: center; EditorButton { text: "Split top and bottom"; icon: @image-url("split-down.svg"); clicked => { root.split(i, false); } } }
+                if root.zones.length > 1 : HorizontalLayout { alignment: center; EditorButton { text: "Delete"; icon: @image-url("trash.svg"); clicked => { root.remove(i); } } }
+            }
+        }
+    }
+
+    // the lines: a handle in the middle, the whole line can be dragged
+    for l[i] in root.lines : Rectangle {
+        property <length> at: root.g + l.at * (l.vertical ? root.bw : root.bh) + l.gat * root.g;
+        property <length> from: root.g + l.start * (l.vertical ? root.bh : root.bw) + l.gstart * root.g;
+        property <length> long: l.len * (l.vertical ? root.bh : root.bw) + l.glen * root.g;
+        // 8px short at both ends: a handle where two lines meet belongs to the other line
+        x: l.vertical ? self.at - 6px : self.from + 8px;
+        y: l.vertical ? self.from + 8px : self.at - 6px;
+        width: l.vertical ? 12px : self.long - 16px;
+        height: l.vertical ? self.long - 16px : 12px;
+        drag := TouchArea {
+            mouse-cursor: l.vertical ? ew-resize : ns-resize;
+            moved => {
+                if self.pressed {
+                    root.move-line(i, l.vertical
+                        ? (parent.x + self.mouse-x) / 1px
+                        : (parent.y + self.mouse-y) / 1px);
+                }
+            }
+        }
+        // 10 by 56 with a 3px ring around it (the mockup's box-shadow)
+        Rectangle {
+            x: l.vertical ? -2px : (parent.width - 62px) / 2;
+            y: l.vertical ? (parent.height - 62px) / 2 : -2px;
+            width: l.vertical ? 16px : 62px;
+            height: l.vertical ? 62px : 16px;
+            border-radius: 8px;
+            background: drag.pressed || drag.has-hover || root.bright[i] ? #ecedf0 : #a9abb3;
+            border-width: 3px;
+            border-color: #0c0d0f;
+        }
+    }
+
+    // the bar at the top
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: 20px;
+        width: bar.preferred-width;
+        height: 52px;
+        border-radius: 14px;
+        background: #1a1b1ef0;
+        border-width: 1px;
+        border-color: #ecedf01f;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: Skin.real-shadows ? #00000099 : transparent;
+        bar := HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            spacing: 10px;
+            Text { text: "Name"; color: #a9abb3; font-size: 13px; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 140px;
+                    height: 32px;
+                    border-radius: 8px;
+                    background: #121315;
+                    border-width: 1px;
+                    border-color: name-input.has-focus ? Skin.aurora-accent : #ecedf01a;
+                    name-input := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text <=> root.name;
+                        color: #ecedf0;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accessible-label: "Name";
+                        edited => { root.changed(); }
+                    }
+                }
+            }
+            VerticalLayout { alignment: center; Rectangle { width: 1px; height: 24px; background: #ecedf01a; } }
+            Text { text: "Space between zones"; color: #a9abb3; font-size: 13px; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.space-on;
+                    label: "Space between zones";
+                    off-track: #34363c;
+                    off-knob: #a9abb3;
+                    toggled(on) => {
+                        root.space-on = on;
+                        root.changed();
+                    }
+                }
+            }
+            if root.space-on : VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 52px;
+                    height: 32px;
+                    border-radius: 8px;
+                    background: #121315;
+                    border-width: 1px;
+                    border-color: px-input.has-focus ? Skin.aurora-accent : #ecedf01a;
+                    px-input := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text <=> root.space-px;
+                        color: #ecedf0;
+                        font-family: Skin.mono;
+                        font-size: 14px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        single-line: true;
+                        input-type: number;
+                        accessible-label: "Space in pixels";
+                        edited => { root.changed(); }
+                    }
+                }
+            }
+            if root.space-on : Text { text: "px"; color: #a9abb3; font-size: 13px; vertical-alignment: center; }
+            VerticalLayout { alignment: center; Rectangle { width: 1px; height: 24px; background: #ecedf01a; } }
+            Text { text: root.screen-text; color: #7c7f88; font-family: Skin.mono; font-size: 13px; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: cancel-text.preferred-width + 24px;
+                    height: 34px;
+                    border-radius: 8px;
+                    background: cancel-touch.has-hover ? #ecedf00f : transparent;
+                    accessible-role: button;
+                    accessible-label: "Cancel";
+                    accessible-action-default => { root.cancel(); }
+                    cancel-text := Text { text: "Cancel"; color: #a9abb3; font-size: 14px; }
+                    cancel-touch := TouchArea { clicked => { root.cancel(); } }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: save-text.preferred-width + 28px;
+                    height: 34px;
+                    border-radius: 8px;
+                    background: save-touch.has-hover ? #ffffff : #ecedf0;
+                    accessible-role: button;
+                    accessible-label: "Save";
+                    accessible-action-default => { root.save(); }
+                    save-text := Text { text: "Save"; color: #121315; font-size: 14px; font-weight: 500; }
+                    save-touch := TouchArea { clicked => { root.save(); } }
+                }
+            }
+        }
+    }
+
+    ZoneHint {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 20px;
+        text: "Drag a line to resize. Shift + click two zones to merge them, Delete takes one out. Esc leaves without saving";
+    }
+}
+
+// Over a screen while a window is dragged: its zones, the one it would go
+// to lit (mockup 06), and the Snap Assistant's layouts at the top (07).
+export component ZoneOverlayWindow inherits Window {
+    title: "Archtoys Zones";
+    no-frame: true;
+    always-on-top: true;
+    background: #00000000;
+    default-font-family: Skin.sans;
+
+    // the zones in this window's pixels (x, y, w, h), and the lit one (-1 none)
+    in property <[ZoneRect]> zones;
+    in property <int> lit: -1;
+    // the Snap Assistant: the layouts at the top, the one and its zone under the pointer
+    in property <bool> snap;
+    in property <[ZoneLayout]> layouts;
+    in property <int> snap-layout: -1;
+    in property <int> snap-zone: -1;
+    in property <string> key: "Shift";
+    // the work area (the screen without the panels) in this window's pixels
+    in property <length> work-x;
+    in property <length> work-y;
+    in property <length> work-w: root.width;
+    in property <length> work-h: root.height;
+
+    for z[i] in root.zones : Rectangle {
+        property <bool> on: i == root.lit;
+        x: z.x * 1px;
+        y: z.y * 1px;
+        width: z.w * 1px;
+        height: z.h * 1px;
+        border-radius: 12px;
+        background: self.on ? Skin.aurora-accent.with-alpha(0.2) : #12131547;
+        border-width: self.on ? 2px : 1px;
+        border-color: self.on ? Skin.aurora-accent : #ecedf038;
+        if !root.snap : Text {
+            text: i + 1;
+            color: on ? #ffffff : #ecedf073;
+            font-size: 48px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.snap : Rectangle {
+        x: root.work-x + (root.work-w - self.width) / 2;
+        y: root.work-y + 16px;
+        width: strip.preferred-width;
+        height: 100px;
+        border-radius: 16px;
+        background: #121315e0;
+        border-width: 1px;
+        border-color: #ecedf01a;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: Skin.real-shadows ? #00000073 : transparent;
+        strip := HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+            for l[i] in root.layouts : Rectangle {
+                property <bool> on: i == root.snap-layout;
+                width: 132px;
+                height: 76px;
+                border-radius: 10px;
+                background: self.on ? #26282c : #1e1f23;
+                border-width: self.on ? 1px : 0px;
+                border-color: #ecedf029;
+                for z[j] in l.zones : Rectangle {
+                    x: 6px + z.x * (parent.width - 12px) + z.gx * 4px;
+                    y: 6px + z.y * (parent.height - 12px) + z.gy * 4px;
+                    width: z.w * (parent.width - 12px) + z.gw * 4px;
+                    height: z.h * (parent.height - 12px) + z.gh * 4px;
+                    border-radius: 4px;
+                    background: on && j == root.snap-zone ? Skin.aurora-accent : on ? #3e4047 : #34363c;
+                }
+            }
+        }
+    }
+
+    ZoneHint {
+        x: root.work-x + 24px;
+        y: root.work-y + root.work-h - self.height - 28px;
+        key: root.snap ? "" : root.key;
+        text: root.snap ? "Drag a window to the top of the screen, then onto a zone of a layout" : "held, drop the window on a zone";
+    }
+}

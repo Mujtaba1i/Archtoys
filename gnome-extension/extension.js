@@ -11,6 +11,10 @@
 //   Screenshot   a picture of every screen, without the mouse pointer: a PNG
 //                in the user's runtime folder, its path given back
 //   SetTray      the tray icon, shown only while no AppIndicator host runs
+//   SetZones     FancyZones (v1.0.0): follow window drags (ZoneDrag, ZoneDrop
+//                back to Archtoys) and take Super + arrow keys (ZoneArrow)
+//   ShowZones    draws the zones Archtoys worked out over the screen
+//   MoveWindow   puts the dropped (or focused) window in its zone
 //
 // Only Archtoys may call them (checked below), so the screenshot is not open
 // to every app on the session bus.
@@ -18,8 +22,10 @@
 // Written for Archtoys, with ideas from Tiling Shell and domferr's
 // Linux-PowerToys (credited in the README). MIT, like Archtoys.
 
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -48,6 +54,17 @@ const IFACE = `<node>
       <arg type="s" name="icon" direction="in"/>
       <arg type="s" name="awake" direction="in"/>
       <arg type="b" name="screen" direction="in"/>
+    </method>
+    <method name="SetZones">
+      <arg type="b" name="follow" direction="in"/>
+      <arg type="b" name="arrows" direction="in"/>
+      <arg type="u" name="mask" direction="in"/>
+      <arg type="as" name="connectors" direction="in"/>
+    </method>
+    <method name="ShowZones"><arg type="s" name="json" direction="in"/></method>
+    <method name="MoveWindow">
+      <arg type="ai" name="frame" direction="in"/>
+      <arg type="b" name="focused" direction="in"/>
     </method>
   </interface>
 </node>`;
@@ -200,12 +217,218 @@ class Tray {
     }
 }
 
+// --- FancyZones (v1.0.0): Archtoys works out the zones, this follows the
+// drags, draws what it's told (mockups 06 and 07) and moves the windows ---
+
+// Super + arrows in GNOME, taken while Win + arrow keys is on in Archtoys
+const ARROW_KEYS = {'toggle-tiled-left': 'left', 'toggle-tiled-right': 'right', 'maximize': 'up', 'unmaximize': 'down'};
+
+function isMove(op) {
+    const moves = [Meta.GrabOp.MOVING, Meta.GrabOp.KEYBOARD_MOVING, Meta.GrabOp.MOVING_UNCONSTRAINED].filter(o => o !== undefined);
+    return moves.includes(op);
+}
+
+function monitorAt(x, y) {
+    for (let i = 0; i < global.display.get_n_monitors(); i++) {
+        const m = global.display.get_monitor_geometry(i);
+        if (x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height)
+            return i;
+    }
+    return global.display.get_primary_monitor();
+}
+
+function rgba(hex, alpha) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255}, ${alpha})`;
+}
+
+function box(x, y, w, h, style) {
+    const actor = new St.Widget({style, x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h)});
+    return actor;
+}
+
+class Zones {
+    constructor() {
+        this._follow = false;
+        this._arrows = false;
+        this._mask = Clutter.ModifierType.SHIFT_MASK;
+        this._connectors = [];
+        this._timer = 0;
+        this._win = null;
+        this._actor = null;
+        this._begin = global.display.connect('grab-op-begin', (d, win, op) => {
+            if (this._follow && win && isMove(op))
+                this._start(win);
+        });
+        this._end = global.display.connect('grab-op-end', () => this._stop());
+    }
+
+    destroy() {
+        global.display.disconnect(this._begin);
+        global.display.disconnect(this._end);
+        this._stopTimer();
+        this.show('');
+        this._setArrows(false);
+    }
+
+    set(follow, arrows, mask, connectors) {
+        this._follow = follow;
+        this._mask = mask || Clutter.ModifierType.SHIFT_MASK;
+        this._connectors = connectors;
+        this._setArrows(arrows);
+    }
+
+    _connector(index) {
+        const manager = global.backend.get_monitor_manager();
+        return this._connectors.find(c => manager.get_monitor_for_connector(c) === index) ?? '';
+    }
+
+    _area(index) {
+        const m = global.display.get_monitor_geometry(index);
+        const w = Main.layoutManager.getWorkAreaForMonitor(index);
+        return [[m.x, m.y, m.width, m.height], [w.x, w.y, w.width, w.height]];
+    }
+
+    _start(win) {
+        this._stopTimer();
+        this._win = win;
+        this._last = '';
+        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
+            const [x, y, mods] = global.get_pointer();
+            const held = (mods & this._mask) !== 0;
+            const index = monitorAt(x, y);
+            const now = `${x},${y},${held},${index}`;
+            if (now !== this._last) {
+                this._last = now;
+                const [monitor, work] = this._area(index);
+                callApp('ZoneDrag', new GLib.Variant('(saiaiiib)', [this._connector(index), monitor, work, x, y, held]));
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopTimer() {
+        if (this._timer) {
+            GLib.source_remove(this._timer);
+            this._timer = 0;
+        }
+    }
+
+    _stop() {
+        if (!this._timer)
+            return;
+        this._stopTimer();
+        callApp('ZoneDrop');
+    }
+
+    _setArrows(on) {
+        if (on === this._arrows)
+            return;
+        this._arrows = on;
+        for (const [name, dir] of Object.entries(ARROW_KEYS)) {
+            if (on) {
+                Main.wm.setCustomKeybindingHandler(name, Shell.ActionMode.NORMAL, (display, window) => {
+                    const win = window ?? global.display.focus_window;
+                    if (!win)
+                        return;
+                    const f = win.get_frame_rect();
+                    const index = win.get_monitor();
+                    const [, work] = this._area(index);
+                    callApp('ZoneArrow', new GLib.Variant('(ssaiai)', [this._connector(index), dir, [f.x, f.y, f.width, f.height], work]));
+                });
+            } else {
+                // GNOME's own handling again
+                Meta.keybindings_set_custom_handler(name, null);
+            }
+        }
+    }
+
+    move(frame, focused) {
+        const win = focused ? global.display.focus_window : this._win;
+        if (!win || frame.length !== 4)
+            return;
+        if (win.get_maximized && win.get_maximized())
+            win.unmaximize(Meta.MaximizeFlags.BOTH);
+        win.move_resize_frame(true, frame[0], frame[1], frame[2], frame[3]);
+    }
+
+    // `text`: what Archtoys sends (zones.rs gnome_dragged), '' hides it
+    show(text) {
+        this._actor?.destroy();
+        this._actor = null;
+        if (!text)
+            return;
+        const all = JSON.parse(text);
+        const [mx, my, mw, mh] = all.monitor;
+        const s = all.shown;
+        const accent = all.accent;
+        const root = new St.Widget({name: 'archtoys-zones', x: mx, y: my, width: mw, height: mh, reactive: false});
+        s.zones.forEach((z, i) => {
+            const lit = i === s.lit;
+            const zone = box(z[0], z[1], z[2], z[3], lit
+                ? `border-radius: 12px; background-color: ${rgba(accent, 0.2)}; border: 2px solid ${accent};`
+                : 'border-radius: 12px; background-color: rgba(18, 19, 21, 0.28); border: 1px solid rgba(236, 237, 240, 0.22);');
+            if (!s.snap) {
+                const number = new St.Label({
+                    text: `${i + 1}`,
+                    style: `font-size: 48px; font-weight: 500; color: ${lit ? '#ffffff' : 'rgba(236, 237, 240, 0.45)'};`,
+                    x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER, x_expand: true, y_expand: true,
+                });
+                zone.layout_manager = new Clutter.BinLayout();
+                zone.add_child(number);
+            }
+            root.add_child(zone);
+        });
+        const [wx, wy, ww, wh] = s.work;
+        if (s.snap) {
+            const n = all.thumbs.length;
+            const sw = n * 144 + 12;
+            const strip = box(wx + (ww - sw) / 2, wy + 16, sw, 100,
+                'border-radius: 16px; background-color: rgba(18, 19, 21, 0.88); border: 1px solid rgba(236, 237, 240, 0.1);');
+            all.thumbs.forEach((zones, i) => {
+                const on = i === s.snap_layout;
+                const thumb = box(12 + i * 144, 12, 132, 76, on
+                    ? 'border-radius: 10px; background-color: #26282c; border: 1px solid rgba(236, 237, 240, 0.16);'
+                    : 'border-radius: 10px; background-color: #1e1f23;');
+                zones.forEach((c, j) => {
+                    const color = on && j === s.snap_zone ? accent : on ? '#3e4047' : '#34363c';
+                    thumb.add_child(box(6 + c[0] * 120 + c[4] * 4, 6 + c[1] * 64 + c[5] * 4, c[2] * 120 + c[6] * 4, c[3] * 64 + c[7] * 4,
+                        `border-radius: 4px; background-color: ${color};`));
+                });
+                strip.add_child(thumb);
+            });
+            root.add_child(strip);
+        }
+        // the hint at the bottom left, its line in the accent color
+        const hint = new St.BoxLayout({style: 'spacing: 8px; padding: 0 16px; height: 44px;', y_align: Clutter.ActorAlign.CENTER});
+        if (!s.snap)
+            hint.add_child(new St.Label({text: s.key, y_align: Clutter.ActorAlign.CENTER,
+                style: 'font-family: monospace; font-size: 12px; color: #ecedf0; background-color: #232428; border-radius: 6px; padding: 3px 8px;'}));
+        hint.add_child(new St.Label({text: s.snap ? 'Drag a window to the top of the screen, then onto a zone of a layout' : 'held, drop the window on a zone',
+            y_align: Clutter.ActorAlign.CENTER, style: 'font-size: 14px; color: #ecedf0;'}));
+        const toast = new St.BoxLayout({vertical: true,
+            style: 'border-radius: 12px; background-color: rgba(26, 27, 30, 0.96); border: 1px solid rgba(236, 237, 240, 0.12);'});
+        toast.add_child(hint);
+        toast.add_child(new St.Widget({style: `height: 2px; background-color: ${accent};`}));
+        toast.set_position(wx + 24, wy + wh - 46 - 28);
+        root.add_child(toast);
+        // under the dragged window (06), the Snap Assistant's strip over it (07)
+        global.window_group.add_child(root);
+        const dragged = this._win?.get_compositor_private();
+        if (!s.snap && dragged && dragged.get_parent() === global.window_group)
+            global.window_group.set_child_below_sibling(root, dragged);
+        this._actor = root;
+    }
+}
+
 class Helper {
     constructor(version, uuid) {
         this._version = version;
         this._saved = null;
         this._hooked = new Map();
         this._tray = new Tray(uuid);
+        this._zones = new Zones();
+        this._allowed = new Set();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._dbus.export(Gio.DBus.session, PATH);
         // a Wayland window gets its title and app id after it is created: it is
@@ -233,6 +456,7 @@ class Helper {
             win.disconnect(id);
         this._hooked.clear();
         this._tray.destroy();
+        this._zones.destroy();
     }
 
     // --- the window's place (what kwin.rs's remember script does on KDE) ---
@@ -268,10 +492,13 @@ class Helper {
     // --- D-Bus ---
 
     async _guard(params, invocation, work) {
-        if (!await fromArchtoys(invocation.get_sender())) {
+        // a connection's unique name is never used again: checked once each
+        const sender = invocation.get_sender();
+        if (!this._allowed.has(sender) && !await fromArchtoys(sender)) {
             invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', 'Only Archtoys may call this');
             return;
         }
+        this._allowed.add(sender);
         try {
             invocation.return_value(await work(params)); // GJS hands the arguments unpacked
         } catch (e) {
@@ -330,6 +557,27 @@ class Helper {
     SetTrayAsync(params, invocation) {
         this._guard(params, invocation, ([icon, awake, screen]) => {
             this._tray.set(icon, awake, screen);
+            return null;
+        });
+    }
+
+    SetZonesAsync(params, invocation) {
+        this._guard(params, invocation, ([follow, arrows, mask, connectors]) => {
+            this._zones.set(follow, arrows, mask, connectors);
+            return null;
+        });
+    }
+
+    ShowZonesAsync(params, invocation) {
+        this._guard(params, invocation, ([json]) => {
+            this._zones.show(json);
+            return null;
+        });
+    }
+
+    MoveWindowAsync(params, invocation) {
+        this._guard(params, invocation, ([frame, focused]) => {
+            this._zones.move(frame, focused);
             return null;
         });
     }

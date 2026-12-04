@@ -168,6 +168,34 @@ impl Remote {
         (self.tray)(action.to_string(), value);
     }
 
+    /// FancyZones' KWin tiles script (zones/kde.rs) when it's done: "ok" or what went wrong.
+    fn zones_tiles(&self, result: &str) {
+        let result = result.to_string();
+        let _ = slint::invoke_from_event_loop(move || crate::zones::tiles_reported(&result));
+    }
+
+    /// The GNOME helper (FancyZones): a window is dragged on monitor `connector`
+    /// (its geometry and work area), the pointer at (x, y), the key held or not.
+    fn zone_drag(&self, connector: &str, monitor: Vec<i32>, work: Vec<i32>, x: i32, y: i32, held: bool) {
+        let (Ok(m), Ok(w)) = (<[i32; 4]>::try_from(monitor), <[i32; 4]>::try_from(work)) else { return };
+        let connector = connector.to_string();
+        let _ = slint::invoke_from_event_loop(move || crate::zones::gnome_dragged(&connector, m.into(), w.into(), x, y, held));
+    }
+
+    /// The GNOME helper: the drag ended.
+    fn zone_drop(&self) {
+        let _ = slint::invoke_from_event_loop(crate::zones::gnome_dropped);
+    }
+
+    /// The GNOME helper: Win + an arrow key ("left", "right", "up", "down") on the
+    /// focused window on monitor `connector`, its frame and the work area.
+    fn zone_arrow(&self, connector: &str, dir: &str, frame: Vec<i32>, work: Vec<i32>) {
+        let (Ok(f), Ok(w)) = (<[i32; 4]>::try_from(frame), <[i32; 4]>::try_from(work)) else { return };
+        let Some(dir) = crate::zones::layout::Dir::parse(dir) else { return };
+        let connector = connector.to_string();
+        let _ = slint::invoke_from_event_loop(move || crate::zones::gnome_arrow(&connector, dir, f.into(), w.into()));
+    }
+
     /// The KWin script (kwin.rs) or the GNOME helper: where the main window was, "x,y,w,h".
     fn save_geometry(&self, geometry: &str) {
         if let Some(g) = crate::kwin::parse_geometry(geometry) {

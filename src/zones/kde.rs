@@ -1,0 +1,295 @@
+//! KDE Plasma (Wayland): the layouts become KWin's own custom tiles, so
+//! KWin's Shift-drag shows them and puts windows in them. KWin's own tiles
+//! stay until a layout is picked or edited on the page, then every screen
+//! gets its layout (the default one included).
+//! KWin is found on D-Bus (not from the environment), and the script calls
+//! `ZonesTiles` on Archtoys when it's done, so the page can say if it failed.
+
+use super::layout::Node;
+use super::Settings;
+use zbus::blocking::{Connection, Proxy};
+
+const PLUGIN: &str = "archtoys-zones";
+
+/// Custom tiles scripts can build (tilingForScreen, split, resizeByPixels) came in Plasma 5.27.
+const OLDEST: (u32, u32) = (5, 27);
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Kwin {
+    /// no KWin scripting service on the session bus
+    Absent,
+    /// KWin is there but older than 5.27 (its version)
+    TooOld(String),
+    Ready,
+}
+
+/// "5.27.10" from KWin's support information ("KWin version: 5.27.10").
+fn version_in(info: &str) -> Option<(String, (u32, u32))> {
+    let line = info.lines().find(|l| l.trim_start().to_ascii_lowercase().starts_with("kwin version:"))?;
+    let text = line.split_once(':')?.1.trim().to_string();
+    let mut parts = text.split('.').map(|p| p.trim().parse::<u32>().ok());
+    let (major, minor) = (parts.next()??, parts.next().flatten().unwrap_or(0));
+    Some((text, (major, minor)))
+}
+
+/// Asks the session bus for KWin's scripting service and KWin's version.
+pub(super) fn check() -> Kwin {
+    let Ok(conn) = Connection::session() else { return Kwin::Absent };
+    let scripting = Proxy::new(&conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting");
+    if scripting.and_then(|p| p.call::<_, _, bool>("isScriptLoaded", &(PLUGIN,))).is_err() {
+        return Kwin::Absent;
+    }
+    let info: Option<String> =
+        Proxy::new(&conn, "org.kde.KWin", "/KWin", "org.kde.KWin").and_then(|p| p.call("supportInformation", &())).ok();
+    match info.as_deref().and_then(version_in) {
+        Some((text, v)) if v < OLDEST => Kwin::TooOld(text),
+        // an unknown version gets a try: the script reports if it fails
+        _ => Kwin::Ready,
+    }
+}
+
+/// A layout as JavaScript: `[across, [[share, child], ...]]`, a zone is `null`.
+fn node_js(node: &Node) -> String {
+    match node {
+        Node::Zone => "null".into(),
+        Node::Split { across, parts } => {
+            let parts: Vec<String> = parts.iter().map(|(share, child)| format!("[{share}, {}]", node_js(child))).collect();
+            format!("[{across}, [{}]]", parts.join(", "))
+        }
+    }
+}
+
+/// The script: for each screen, its tiles cleared and built again from its
+/// tree (`others`: the screens not named, the default layout). Splitting a tile without children makes two; splitting the last
+/// child again the same way adds a sibling. Then each line is dragged to its
+/// place (`resizeByPixels` on the right or bottom edge, Qt: 4 and 8).
+fn script(screens: &[(String, String, i32)], (others, others_space): (&str, i32)) -> String {
+    let list: Vec<String> = screens.iter().map(|(name, tree, space)| format!("[{:?}, {tree}, {space}]", name)).collect();
+    format!(
+        r#"const wanted = [{}];
+const others = [{others}, {others_space}];
+function tilesOf(screen) {{
+    let t = null;
+    try {{ t = workspace.tilingForScreen(screen); }} catch (e) {{}}
+    if (!t) try {{ t = workspace.tilingForScreen(screen.name); }} catch (e) {{}}
+    return t;
+}}
+function build(tile, node) {{
+    if (!node) return;
+    const across = node[0], parts = node[1];
+    tile.split(across ? 1 : 2);
+    while (tile.tiles.length < parts.length) tile.tiles[tile.tiles.length - 1].split(across ? 1 : 2);
+    const g = tile.absoluteGeometry;
+    let at = across ? g.x : g.y;
+    const size = across ? g.width : g.height;
+    for (let i = 0; i < parts.length - 1; i++) {{
+        at += parts[i][0] * size;
+        const k = tile.tiles[i].absoluteGeometry;
+        const edge = across ? k.x + k.width : k.y + k.height;
+        tile.tiles[i].resizeByPixels(at - edge, across ? 4 : 8);
+    }}
+    for (let i = 0; i < parts.length; i++) build(tile.tiles[i], parts[i][1]);
+}}
+let report = "ok";
+try {{
+    const screens = workspace.screens || [];
+    const missed = [];
+    for (const screen of screens) {{
+        const named = wanted.find(w => w[0] === screen.name);
+        const [tree, space] = named ? [named[1], named[2]] : others;
+        const tiling = tilesOf(screen);
+        if (!tiling) {{ missed.push(screen.name); continue; }}
+        const root = tiling.rootTile;
+        while (root.tiles.length > 0) root.tiles[root.tiles.length - 1].remove();
+        root.padding = space;
+        build(root, tree);
+    }}
+    if (missed.length > 0) report = "no tiles for " + missed.join(", ");
+}} catch (e) {{
+    report = String(e);
+}}
+callDBus("io.github.Mujtaba1i.Archtoys", "/io/github/Mujtaba1i/Archtoys", "io.github.Mujtaba1i.Archtoys", "ZonesTiles", report);
+"#,
+        list.join(", ")
+    )
+}
+
+/// Sends the layouts to KWin, every screen's (FancyZones off: no tiles). The
+/// script's report comes later (`tiles_reported`).
+pub(super) fn apply(s: &Settings) -> Result<(), String> {
+    if !s.on {
+        return crate::kwin::run(PLUGIN, "tiles", &script(&[], (&node_js(&Node::Zone), 0)));
+    }
+    let wanted: Vec<(String, String, i32)> = s
+        .screens
+        .keys()
+        .map(|name| {
+            let l = &s.layouts[s.layout_for(name).0];
+            (name.clone(), node_js(&l.root), l.space.max(0))
+        })
+        .collect();
+    let first = &s.layouts[0];
+    crate::kwin::run(PLUGIN, "tiles", &script(&wanted, (&node_js(&first.root), first.space.max(0))))
+}
+
+/// The script that gives Win + arrow keys to FancyZones (kept loaded while the switch is on).
+const ARROWS_PLUGIN: &str = "archtoys-zone-keys";
+
+/// KWin's own Meta + arrow shortcuts (Quick Tile), freed while FancyZones has the keys.
+const KWIN_KEYS: [(&str, &str); 4] = [
+    ("Window Quick Tile Left", "Quick Tile Window to the Left"),
+    ("Window Quick Tile Right", "Quick Tile Window to the Right"),
+    ("Window Quick Tile Top", "Quick Tile Window to the Top"),
+    ("Window Quick Tile Bottom", "Quick Tile Window to the Bottom"),
+];
+
+/// FancyZones' own shortcuts (the script registers them), with Qt's key codes for Meta + the arrow.
+const OUR_KEYS: [(&str, &str, &str, i32); 4] = [
+    ("Archtoys zone left", "Archtoys: move the window to the zone on the left", "left", 0x1100_0012),
+    ("Archtoys zone right", "Archtoys: move the window to the zone on the right", "right", 0x1100_0014),
+    ("Archtoys zone up", "Archtoys: move the window to the zone above", "up", 0x1100_0013),
+    ("Archtoys zone down", "Archtoys: move the window to the zone below", "down", 0x1100_0015),
+];
+
+/// A shortcut's keys as kglobalaccel sends them over D-Bus (each key sequence is 4 key codes).
+type Keys = Vec<(Vec<i32>,)>;
+
+fn accel(conn: &Connection) -> Result<Proxy<'_>, String> {
+    Proxy::new(conn, "org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel").map_err(|err| format!("kglobalaccel: {err}"))
+}
+
+fn set_keys(accel: &Proxy, id: [&str; 4], keys: Keys) -> Result<(), String> {
+    let id: Vec<String> = id.iter().map(|s| s.to_string()).collect();
+    accel.call::<_, _, ()>("setForeignShortcutKeys", &(id, keys)).map_err(|err| format!("kglobalaccel: {err}"))
+}
+
+/// The Win + arrow keys script: each key moves the active window to the
+/// nearest of KWin's tiles that way (into the one under its middle first).
+fn arrows_script() -> String {
+    let keys: Vec<String> = OUR_KEYS.iter().map(|(name, text, dir, _)| format!("[{name:?}, {text:?}, {dir:?}]")).collect();
+    format!(
+        r#"const keys = [{}];
+function tilesOf(w) {{
+    const output = w.output || (workspace.screens ? workspace.screens[w.screen] : null);
+    let t = null;
+    try {{ t = workspace.tilingForScreen(output); }} catch (e) {{}}
+    if (!t && output) try {{ t = workspace.tilingForScreen(output.name); }} catch (e) {{}}
+    return t;
+}}
+function leaves(tile, out) {{
+    if (tile.tiles.length === 0) out.push(tile); else for (const t of tile.tiles) leaves(t, out);
+    return out;
+}}
+function next(zones, f, dir) {{
+    const mid = r => [r.x + r.width / 2, r.y + r.height / 2];
+    const near = (a, b, d) => Math.abs(a - b) <= d;
+    const now = zones.findIndex(z => near(z.x, f.x, 24) && near(z.y, f.y, 24) && near(z.width, f.width, 48) && near(z.height, f.height, 48));
+    const [fx, fy] = mid(f);
+    if (now < 0) return zones.findIndex(z => fx >= z.x && fx < z.x + z.width && fy >= z.y && fy < z.y + z.height);
+    const r = zones[now], [cx, cy] = mid(r);
+    let best = -1, bestKey = null;
+    zones.forEach((z, i) => {{
+        if (i === now) return;
+        const [zx, zy] = mid(z);
+        const side = dir === "left" || dir === "right";
+        const ahead = {{left: cx - zx, right: zx - cx, up: cy - zy, down: zy - cy}}[dir];
+        const across = side ? Math.abs(zy - cy) : Math.abs(zx - cx);
+        const shares = side ? z.y < r.y + r.height && z.y + z.height > r.y : z.x < r.x + r.width && z.x + z.width > r.x;
+        if (ahead <= 1) return;
+        const key = [shares ? 0 : 1, ahead + across / 4];
+        if (!bestKey || key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) {{ best = i; bestKey = key; }}
+    }});
+    return best;
+}}
+function move(dir) {{
+    const w = workspace.activeWindow || workspace.activeClient;
+    if (!w || !w.moveable || w.fullScreen) return;
+    const tiling = tilesOf(w);
+    if (!tiling) return;
+    const tiles = leaves(tiling.rootTile, []);
+    const zones = tiles.map(t => t.windowGeometry || t.absoluteGeometry);
+    const i = next(zones, w.frameGeometry, dir);
+    if (i < 0) return;
+    if (w.setMaximize) w.setMaximize(false, false);
+    if ("tile" in w) {{
+        try {{ w.tile = tiles[i]; return; }} catch (e) {{}}
+    }}
+    const g = zones[i];
+    w.frameGeometry = {{x: g.x, y: g.y, width: g.width, height: g.height}};
+}}
+for (const [name, text, dir] of keys) registerShortcut(name, text, "Meta+" + {{left: "Left", right: "Right", up: "Up", down: "Down"}}[dir], () => move(dir));
+"#,
+        keys.join(", ")
+    )
+}
+
+/// Win + arrow keys for FancyZones (`on`), or back to KWin's own Quick Tile shortcuts.
+pub(super) fn arrows(on: bool) -> Result<(), String> {
+    let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
+    let proxy = accel(&conn)?;
+    if on {
+        for (action, text) in KWIN_KEYS {
+            set_keys(&proxy, ["kwin", action, "KWin", text], Vec::new())?;
+        }
+        crate::kwin::run(ARROWS_PLUGIN, "zone-keys", &arrows_script())?;
+        // KWin runs the script a moment later. A shortcut once switched off keeps
+        // its empty keys when registered again: set them once it's there
+        slint::Timer::single_shot(std::time::Duration::from_millis(800), || {
+            let set = || -> Result<(), String> {
+                let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
+                let accel = accel(&conn)?;
+                for (name, text, _, key) in OUR_KEYS {
+                    set_keys(&accel, ["kwin", name, "KWin", text], vec![(vec![key, 0, 0, 0],)])?;
+                }
+                Ok(())
+            };
+            if let Err(err) = set() {
+                super::arrows_failed(err);
+            }
+        });
+        return Ok(());
+    }
+    for (name, text, _, _) in OUR_KEYS {
+        set_keys(&proxy, ["kwin", name, "KWin", text], Vec::new())?;
+    }
+    crate::kwin::unload(ARROWS_PLUGIN);
+    for (action, text) in KWIN_KEYS {
+        let id: Vec<String> = ["kwin", action, "KWin", text].iter().map(|s| s.to_string()).collect();
+        let defaults: Keys = proxy.call("defaultShortcutKeys", &(id,)).map_err(|err| format!("kglobalaccel: {err}"))?;
+        set_keys(&proxy, ["kwin", action, "KWin", text], defaults)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layout_becomes_a_tree_kwin_can_build() {
+        let main = &super::super::layout::presets()[2];
+        let js = node_js(&main.root);
+        assert!(js.starts_with("[true, [[0.6666667, null], [0.33333334, [false, [[0.5, null], [0.5, null]]]]]]"), "{js}");
+        let s = script(&[("DP-1".into(), js, 8)], ("null", 0));
+        assert!(s.contains("[\"DP-1\", [true,") && s.contains(", 8]];"));
+        assert!(s.contains("const others = [null, 0];"));
+        assert!(s.contains("resizeByPixels") && s.contains("root.padding = space"));
+        assert!(s.contains("\"ZonesTiles\", report);"));
+    }
+
+    #[test]
+    fn the_arrow_keys_script_registers_four_shortcuts() {
+        let js = arrows_script();
+        assert_eq!(js.matches("Archtoys: move the window").count(), 4);
+        assert!(js.contains("registerShortcut(name, text, \"Meta+\"") && js.contains("w.frameGeometry ="));
+    }
+
+    #[test]
+    fn the_kwin_version_is_read_from_its_support_information() {
+        let info = "Version\n=======\nKWin version: 5.27.10\nQt Version: 5.15.12\n";
+        assert_eq!(version_in(info), Some(("5.27.10".into(), (5, 27))));
+        assert!(version_in("KWin version: 5.26.5").unwrap().1 < OLDEST);
+        assert!(version_in("  kwin version: 6.2.4").unwrap().1 >= OLDEST);
+        assert_eq!(version_in("Qt Version: 6.8"), None);
+    }
+}
