@@ -192,7 +192,13 @@ pub fn capture_workspace() -> Result<crate::freeze::Screenshot, String> {
     let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
     let proxy = Proxy::new(&conn, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2")
         .map_err(|err| format!("KWin screenshot: {err}"))?;
-    let options: HashMap<&str, Value> = HashMap::from([("include-cursor", Value::from(false)), ("native-resolution", Value::from(true))]);
+    // hide-caller-windows: KWin leaves Archtoys' own windows out unless told not to,
+    // and with Minimize on pick off the window belongs in the frozen screen (issue #54)
+    let options: HashMap<&str, Value> = HashMap::from([
+        ("include-cursor", Value::from(false)),
+        ("native-resolution", Value::from(true)),
+        ("hide-caller-windows", Value::from(false)),
+    ]);
     let reply: Result<HashMap<String, OwnedValue>, zbus::Error> =
         proxy.call("CaptureWorkspace", &(options, Fd::from(std::os::fd::AsFd::as_fd(&writer))));
     drop(writer); // KWin keeps its own copy until it's done: then the reader ends
@@ -231,7 +237,15 @@ fn raw_to_rgba(data: &[u8], width: u32, height: u32, stride: u32, format: u32) -
     Ok(crate::freeze::Screenshot { rgba, width, height })
 }
 
-fn run(plugin: &str, name: &str, js: &str) -> Result<(), String> {
+/// Unloads a script loaded with `run` (nothing happens if it isn't loaded).
+pub(crate) fn unload(plugin: &str) {
+    let Ok(conn) = Connection::session() else { return };
+    if let Ok(scripting) = Proxy::new(&conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting") {
+        let _: Result<bool, _> = scripting.call("unloadScript", &(plugin,));
+    }
+}
+
+pub(crate) fn run(plugin: &str, name: &str, js: &str) -> Result<(), String> {
     // KWin reads the file: in a Flatpak, from the folder the desktop shares with it
     let dir = crate::sandbox::shared_runtime_dir()
         .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from))
