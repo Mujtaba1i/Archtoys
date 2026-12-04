@@ -142,21 +142,124 @@ pub fn tool() -> Option<Tool> {
     *TOOL.get_or_init(find_tool)
 }
 
+/// What a file really is, from its first bytes (v1.0.0): ImageMagick's name
+/// for the format, and the file extensions that name it. Only these are
+/// handed to ImageMagick, always with the format named, so it never guesses
+/// from the name or the contents (a script, an SVG, a PDF are never read).
+pub const PICTURES: [(&str, &[&str]); 9] = [
+    ("PNG", &["png"]),
+    ("JPEG", &["jpg", "jpeg", "jpe", "jfif"]),
+    ("GIF", &["gif"]),
+    ("WEBP", &["webp"]),
+    ("BMP", &["bmp"]),
+    ("TIFF", &["tif", "tiff"]),
+    ("HEIC", &["heic", "heif"]),
+    ("AVIF", &["avif"]),
+    ("JXL", &["jxl"]),
+];
+
+/// The picture format these bytes start, None for anything else.
+pub fn sniff(head: &[u8]) -> Option<&'static str> {
+    let starts = |magic: &[u8]| head.starts_with(magic);
+    if starts(b"\x89PNG\r\n\x1a\n") {
+        return Some("PNG");
+    }
+    if starts(&[0xFF, 0xD8, 0xFF]) {
+        return Some("JPEG");
+    }
+    if starts(b"GIF87a") || starts(b"GIF89a") {
+        return Some("GIF");
+    }
+    if head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        return Some("WEBP");
+    }
+    if starts(b"BM") && head.len() >= 14 {
+        return Some("BMP");
+    }
+    if starts(b"II*\0") || starts(b"MM\0*") {
+        return Some("TIFF");
+    }
+    if starts(&[0xFF, 0x0A]) || starts(b"\0\0\0\x0cJXL \r\n\x87\n") {
+        return Some("JXL");
+    }
+    // ISO boxes: "ftyp" and the brand
+    if head.len() >= 12 && &head[4..8] == b"ftyp" {
+        return match &head[8..12] {
+            b"avif" | b"avis" => Some("AVIF"),
+            b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"msf1" => Some("HEIC"),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Reads a file's first bytes (16 are enough for every format above).
+pub fn read_head(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(16);
+    std::fs::File::open(path).and_then(|f| f.take(16).read_to_end(&mut head)).map_err(|e| e.to_string())?;
+    Ok(head)
+}
+
+/// What to do with a file, from what it is and what its name says.
+#[derive(Debug, PartialEq)]
+pub enum Check {
+    /// a picture, named as one: resize it
+    Fine(&'static str),
+    /// a picture whose name says another picture format: resize it, and say so ("sunset.jpg is a PNG file")
+    Misnamed(&'static str),
+    /// not a picture, or a picture named like something else (notes.txt): left alone, with why
+    LeftAlone(String),
+}
+
+pub fn check(name: &str, head: &[u8]) -> Check {
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let claimed = ext.as_deref().and_then(|e| PICTURES.iter().find(|(_, exts)| exts.contains(&e)).map(|(f, _)| *f));
+    match (sniff(head), claimed, ext) {
+        (None, _, _) => Check::LeftAlone(format!("{name} isn't a picture, so it was left alone")),
+        (Some(real), Some(said), _) if real == said => Check::Fine(real),
+        (Some(real), Some(_), _) => Check::Misnamed(real),
+        // no extension at all: fine, the contents decide
+        (Some(real), None, None) => Check::Fine(real),
+        (Some(real), None, Some(_)) => {
+            Check::LeftAlone(format!("{name} is a {} picture with another kind of name, so it was left alone", label(real)))
+        }
+    }
+}
+
+/// "JPEG" -> "JPG", "WEBP" -> "WebP": the names people know.
+pub fn label(format: &str) -> &str {
+    match format {
+        "JPEG" => "JPG",
+        "WEBP" => "WebP",
+        other => other,
+    }
+}
+
+/// The input as ImageMagick should read it: its real format named in front
+/// ("PNG:/path/pic.jpg", "PNG:-" through stdin).
+fn input_arg(format: &str, path: &Path, stdin: bool) -> String {
+    if stdin {
+        format!("{format}:-")
+    } else {
+        format!("{format}:{}", path.display())
+    }
+}
+
 /// A name ImageMagick would misread ("pic[1].jpg" means its frame 1) goes in through stdin.
 fn needs_stdin(path: &Path) -> bool {
     path.to_string_lossy().contains(['[', ']'])
 }
 
-/// Asks `identify` about a picture. Err: not a picture ImageMagick can read.
-pub fn probe(tool: Tool, path: &Path) -> Result<Info, String> {
+/// Asks `identify` about a picture of the format `real` (from `sniff`).
+/// Err: ImageMagick can't read it.
+pub fn probe(tool: Tool, path: &Path, real: &str) -> Result<Info, String> {
     let mut cmd = tool.command(true);
     cmd.args(["-format", "%m|%w|%h|%x|%U|%[orientation]|%[profiles]\\n"]);
     let stdin = needs_stdin(path);
+    cmd.arg(input_arg(real, path, stdin));
     if stdin {
-        cmd.arg("-");
         cmd.stdin(std::fs::File::open(path).map_err(|e| e.to_string())?);
-    } else {
-        cmd.arg(path);
     }
     let out = cmd.output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -255,7 +358,14 @@ pub fn out_format(spec: &Spec, info: &Info, input: &Path) -> (String, String) {
         Format::Jpg => ("JPEG".into(), "jpg".into()),
         Format::Webp => ("WEBP".into(), "webp".into()),
         Format::Keep => {
-            let ext = input.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| info.format.to_ascii_lowercase());
+            // the name's extension when it names this format, else the format's own (a misnamed one gets its right name)
+            let own = PICTURES.iter().find(|(f, _)| *f == info.format).map(|(_, exts)| exts[0]);
+            let ext = input.extension().map(|e| e.to_string_lossy().to_string());
+            let fits = ext
+                .as_deref()
+                .is_some_and(|e| PICTURES.iter().any(|(f, exts)| *f == info.format && exts.contains(&e.to_ascii_lowercase().as_str())));
+            let ext =
+                if fits { ext.unwrap_or_default() } else { own.map(str::to_string).unwrap_or_else(|| info.format.to_ascii_lowercase()) };
             (info.format.clone(), ext)
         }
     }
@@ -346,11 +456,11 @@ pub fn convert(tool: Tool, spec: &Spec, info: &Info, input: &Path, output: &Path
     let dir = output.parent().unwrap_or(Path::new("."));
     let temp = dir.join(format!(".{}.archtoys-part", output.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
     let mut cmd = tool.command(false);
-    if needs_stdin(input) {
-        cmd.arg("-");
+    let stdin = needs_stdin(input);
+    // read as the format the file really is (Info.format came from sniff, via probe)
+    cmd.arg(input_arg(&info.format, input, stdin));
+    if stdin {
         cmd.stdin(std::fs::File::open(input).map_err(|e| e.to_string())?);
-    } else {
-        cmd.arg(input);
     }
     cmd.args(operations(spec, info, format));
     // the format named in front: the hidden name's extension says nothing
@@ -378,6 +488,41 @@ mod tests {
 
     fn sized(w: f32, h: f32, unit: Unit, mode: Mode) -> Spec {
         Spec { size: Some(Size { w, h, unit, mode, lock: false }), ..Default::default() }
+    }
+
+    #[test]
+    fn files_are_judged_by_their_first_bytes_not_their_name() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F'];
+        let webp = b"RIFF\x24\0\0\0WEBPVP8 ";
+        let avif = b"\0\0\0\x1cftypavif\0\0";
+        assert_eq!(sniff(png), Some("PNG"));
+        assert_eq!(sniff(&jpg), Some("JPEG"));
+        assert_eq!(sniff(webp), Some("WEBP"));
+        assert_eq!(sniff(avif), Some("AVIF"));
+        assert_eq!(sniff(b"<svg xmlns="), None);
+        assert_eq!(sniff(b"%PDF-1.7"), None);
+        assert_eq!(sniff(b"#!/bin/sh\nrm"), None);
+        assert_eq!(sniff(b""), None);
+        assert_eq!(check("pic.png", png), Check::Fine("PNG"));
+        assert_eq!(check("PIC.JPEG", &jpg), Check::Fine("JPEG"));
+        assert_eq!(check("sunset.jpg", png), Check::Misnamed("PNG"));
+        assert_eq!(check("scan", png), Check::Fine("PNG"));
+        assert!(matches!(check("notes.txt", png), Check::LeftAlone(why) if why.contains("PNG picture with another kind of name")));
+        assert!(matches!(check("fake.png", b"#!/bin/sh\n"), Check::LeftAlone(why) if why.contains("isn't a picture")));
+        assert!(matches!(check("drawing.svg", b"<svg "), Check::LeftAlone(_)));
+    }
+
+    #[test]
+    fn imagemagick_is_told_the_real_format() {
+        assert_eq!(input_arg("PNG", Path::new("/p/sunset.jpg"), false), "PNG:/p/sunset.jpg");
+        assert_eq!(input_arg("JPEG", Path::new("/p/a[1].jpg"), true), "JPEG:-");
+        // kept in its format, a misnamed picture gets its right extension
+        let info = Info { format: "PNG".into(), w: 10, h: 10, ppi: None, metadata: false, turned: false };
+        assert_eq!(out_format(&Spec::default(), &info, Path::new("sunset.jpg")), ("PNG".into(), "png".into()));
+        assert_eq!(out_format(&Spec::default(), &info, Path::new("pic.PNG")), ("PNG".into(), "PNG".into()));
+        let jpeg = Info { format: "JPEG".into(), ..info };
+        assert_eq!(out_format(&Spec::default(), &jpeg, Path::new("photo.jpeg")), ("JPEG".into(), "jpeg".into()));
     }
 
     #[test]

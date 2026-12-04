@@ -2,8 +2,7 @@
 // right-click menu. Rust (src/resize/) does the work with ImageMagick. Here:
 // the Turn on dialog on Home, the quick panel (Nautilus, Nemo), the Custom...
 // window and the progress window that ends with a summary.
-import { ComboBox, ScrollView } from "std-widgets.slint";
-import { Skin, PillButton, Switch } from "common.slint";
+import { Skin, CardButton, Segmented } from "common.slint";
 
 // Home's switch and its Turn on dialog (the main window's copy).
 export global Resizer {
@@ -87,16 +86,8 @@ export component Button inherits Rectangle {
 
 component SectionTitle inherits Text {
     color: Skin.text-muted;
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 1.4px;
-}
-
-component Card inherits Rectangle {
-    border-radius: 14px;
-    background: Skin.surface;
-    border-width: 1px;
-    border-color: Skin.border;
+    font-size: 14px;
+    font-weight: 500;
 }
 
 // ---- Home: Turn on ----
@@ -215,7 +206,7 @@ export component ResizePanel inherits Window {
                 horizontal-stretch: 1;
             }
         }
-        SectionTitle { text: "RESIZE"; }
+        SectionTitle { text: "Resize"; }
         HorizontalLayout {
             spacing: 8px;
             Button { text: "25%"; tall: 38px; horizontal-stretch: 1; clicked => { root.act("r25"); } }
@@ -228,14 +219,14 @@ export component ResizePanel inherits Window {
             Button { text: "Fit in 1920 px"; tall: 38px; horizontal-stretch: 1; clicked => { root.act("fit1920"); } }
             Button { text: "Fit in 1280 px"; tall: 38px; horizontal-stretch: 1; clicked => { root.act("fit1280"); } }
         }
-        SectionTitle { text: "CONVERT TO"; }
+        SectionTitle { text: "Convert to"; }
         HorizontalLayout {
             spacing: 8px;
             Button { text: "PNG"; tall: 38px; horizontal-stretch: 1; clicked => { root.act("png"); } }
             Button { text: "JPG"; tall: 38px; horizontal-stretch: 1; clicked => { root.act("jpg"); } }
             Button { text: "WebP"; tall: 38px; horizontal-stretch: 1; clicked => { root.act("webp"); } }
         }
-        if root.presets.length > 0 : SectionTitle { text: "MY PRESETS"; }
+        if root.presets.length > 0 : SectionTitle { text: "My presets"; }
         for preset[i] in root.presets : Button { text: preset; tall: 38px; clicked => { root.act-preset(i); } }
         HorizontalLayout {
             spacing: 8px;
@@ -252,6 +243,8 @@ component Field inherits Rectangle {
     in-out property <string> value;
     // takes the keyboard when it appears (the preset's name)
     in property <bool> autofocus;
+    // the size fields: mono (mockup 24)
+    in property <bool> mono;
     callback edited();
     callback accepted();
     init => {
@@ -259,16 +252,18 @@ component Field inherits Rectangle {
             input.focus();
         }
     }
-    height: 42px;
+    height: 38px;
     border-radius: 9px;
     background: Skin.bg-color;
-    border-width: input.has-focus ? 2px : 1px;
-    border-color: input.has-focus ? Skin.aurora-accent : Skin.pick(#383c46, #d3d7df);
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Skin.aurora-accent : Skin.border-strong;
     input := TextInput {
         x: 12px;
         width: parent.width - 24px;
         text <=> root.value;
-        font-size: 16px;
+        font-family: root.mono ? Skin.mono : Skin.sans;
+        font-size: 15px;
+        font-weight: root.mono ? 500 : 400;
         color: Skin.text-main;
         vertical-alignment: center;
         accessible-label: root.label;
@@ -277,64 +272,32 @@ component Field inherits Rectangle {
     }
 }
 
-// A chain link: on = the proportions stay.
+// A chain link between width and height: on = the proportions stay.
 component LockButton inherits Rectangle {
     in-out property <bool> on;
     callback toggled();
-    width: 44px;
-    height: 42px;
+    width: 34px;
+    height: 34px;
     border-radius: 9px;
-    background: root.on ? Skin.aurora-accent.mix(Skin.surface, 0.18) : Skin.surface;
-    border-width: 1px;
-    border-color: root.on ? Skin.aurora-accent : Skin.pick(#383c46, #d3d7df);
+    background: root.on ? Skin.pick(#26272b, #ffffff) : touch.has-hover ? Skin.surface-hover : Skin.control;
     accessible-role: checkbox;
     accessible-label: "Keep the proportions";
     accessible-checked: root.on;
     accessible-action-default => { root.toggled(); }
-    Path {
-        width: 20px;
-        height: 20px;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        stroke: root.on ? Skin.text-main : Skin.text-muted;
-        stroke-width: 2px;
-        fill: transparent;
-        // two links, joined when on
-        commands: root.on
-            ? "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"
-            : "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7";
+    Image {
+        source: @image-url("link.svg");
+        width: 16px;
+        height: 16px;
+        colorize: root.on ? Skin.aurora-accent : Skin.text-muted;
     }
-    TouchArea { clicked => { root.toggled(); } }
+    touch := TouchArea { clicked => { root.toggled(); } }
 }
 
-component ModeButton inherits Rectangle {
-    in property <string> title;
-    in property <string> line;
-    in property <bool> selected;
-    callback clicked;
-    height: 74px;
-    border-radius: 10px;
-    background: touch.has-hover && !root.selected ? Skin.border : Skin.surface-hover;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Skin.aurora-accent : Skin.pick(#383c46, #d3d7df);
-    accessible-role: button;
-    accessible-label: root.title;
-    accessible-checked: root.selected;
-    accessible-action-default => { root.clicked(); }
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        Text { text: root.title; color: Skin.text-main; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
-        Text { text: root.line; color: Skin.text-muted; font-size: 13px; horizontal-alignment: center; }
-    }
-    touch := TouchArea { clicked => { root.clicked(); } }
-}
-
-// 1 to 100, in the aurora color (the standard slider has its own blue).
+// 1 to 100: the picked color on a dark track, a light knob (mockup 24).
 component QualitySlider inherits Rectangle {
     in-out property <float> value;
     callback changed();
-    height: 28px;
+    height: 30px;
     horizontal-stretch: 1;
     property <float> f: (Math.clamp(root.value, 1, 100) - 1) / 99;
     accessible-role: slider;
@@ -348,29 +311,30 @@ component QualitySlider inherits Rectangle {
         y: (parent.height - self.height) / 2;
         height: 6px;
         border-radius: 3px;
-        background: Skin.track;
+        background: Skin.surface-hover;
     }
     Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2;
-        width: 9px + (root.width - 18px) * root.f;
+        width: root.width * root.f;
         height: 6px;
         border-radius: 3px;
         background: Skin.aurora-accent;
     }
     Rectangle {
-        x: (root.width - self.width) * root.f;
+        x: root.width * root.f - self.width / 2;
         y: (parent.height - self.height) / 2;
         width: 18px;
         height: 18px;
         border-radius: 9px;
-        background: Skin.aurora-accent;
-        border-width: 2px;
-        border-color: Skin.surface;
+        background: Skin.pick(#ecedf0, #ffffff);
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000080;
     }
     touch := TouchArea {
         function set(x: length) {
-            root.value = Math.round(Math.clamp(1 + (x - 9px) / Math.max(1px, root.width - 18px) * 99, 1, 100));
+            root.value = Math.round(Math.clamp(1 + x / Math.max(1px, root.width) * 99, 1, 100));
             root.changed();
         }
         pointer-event(event) => {
@@ -386,14 +350,133 @@ component QualitySlider inherits Rectangle {
     }
 }
 
+// A note over the settings: a warning (amber) or a plain one (mockup 24).
+component Notice inherits Rectangle {
+    in property <bool> warn;
+    in property <string> bold;
+    in property <string> rest;
+    border-radius: 10px;
+    background: root.warn ? #ffb5471a : Skin.control;
+    border-width: root.warn ? 1px : 0px;
+    border-color: #ffb54759;
+    height: row.preferred-height;
+    row := HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            padding-top: 2px;
+            alignment: start;
+            Image {
+                source: root.warn ? @image-url("warn.svg") : @image-url("info.svg");
+                width: 16px;
+                height: 16px;
+                colorize: root.warn ? #ffb547 : Skin.text-muted;
+            }
+        }
+        // the bold part, then the rest (muted in the plain one)
+        Text {
+            text: root.bold + " " + root.rest;
+            color: Skin.text-main;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+// The preset menu: the current one and a chevron, a list under it.
+component PresetPicker inherits Rectangle {
+    in property <[string]> presets;
+    in-out property <int> current;
+    callback picked(int);
+    // a saved preset's trash (row 0 is "None")
+    callback delete(int);
+    height: 36px;
+    width: row.preferred-width + 22px;
+    border-radius: 9px;
+    background: touch.has-hover ? Skin.surface-hover : Skin.control;
+    border-width: 1px;
+    border-color: Skin.pick(#ecedf01a, #16171a1a);
+    accessible-role: combobox;
+    accessible-label: "Preset";
+    accessible-value: root.presets[root.current];
+    row := HorizontalLayout {
+        x: 12px;
+        width: self.preferred-width;
+        spacing: 10px;
+        Text { text: root.presets[root.current]; color: Skin.text-main; font-size: 14px; vertical-alignment: center; }
+        Image { source: @image-url("chevron-down.svg"); width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
+    }
+    touch := TouchArea { clicked => { menu.show(); } }
+    menu := PopupWindow {
+        y: root.height + 6px;
+        width: Math.max(root.width, 200px);
+        height: list.preferred-height;
+        Rectangle {
+            border-radius: 10px;
+            background: Skin.control;
+            border-width: 1px;
+            border-color: Skin.pick(#ecedf01a, #16171a1a);
+        }
+        list := VerticalLayout {
+            padding: 4px;
+            for name[i] in root.presets : Rectangle {
+                height: 32px;
+                border-radius: 7px;
+                background: item.has-hover ? Skin.surface-hover : transparent;
+                Text {
+                    x: 10px;
+                    text: name;
+                    color: i == root.current ? Skin.text-main : Skin.text-muted;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                }
+                item := TouchArea { clicked => { root.current = i; root.picked(i); } }
+                Rectangle {
+                    visible: i > 0 && (item.has-hover || del.has-hover);
+                    x: parent.width - self.width - 2px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 6px;
+                    background: del.has-hover ? #e5484d26 : transparent;
+                    accessible-role: button;
+                    accessible-label: "Delete the preset " + name;
+                    accessible-action-default => { root.delete(i); }
+                    Image {
+                        source: @image-url("trash.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: Skin.pick(#ff7a7a, #d93636);
+                    }
+                    del := TouchArea { clicked => { root.delete(i); } }
+                }
+            }
+        }
+    }
+}
+
+// A label at the left of a row of the settings (78 wide).
+component RowLabel inherits Text {
+    width: 78px;
+    color: Skin.text-muted;
+    font-size: 14px;
+}
+
+// "Custom..." (mockup 24): size, format, quality, where to save, metadata.
 export component ResizeCustom inherits Window {
     title: "Image Resizer";
     icon: @image-url("../packaging/archtoys-64.png");
-    preferred-width: 680px;
+    preferred-width: 600px;
     min-width: 520px;
-    preferred-height: Math.min(list.preferred-height + 80px, 900px);
-    min-height: 420px;
-    background: Skin.bg-color;
+    // as tall as what it shows (no scrolling, no empty space), so it grows when the notes come in
+    min-height: main.preferred-height;
+    max-height: main.preferred-height;
+    max-width: 760px;
+    background: Skin.nav-bg;
+    default-font-family: Skin.sans;
 
     // "3 pictures: beach.jpg, hills.jpg, sunset.png"
     in property <string> files-text;
@@ -419,6 +502,12 @@ export component ResizeCustom inherits Window {
     // "beach.jpg and hills.jpg have metadata" ("" = none has)
     in property <string> meta-text;
     in-out property <bool> strip;
+    // a picture named as something else, left alone ("notes.txt is really a PNG.")
+    in property <string> warn-bold;
+    in property <string> warn-rest;
+    // a picture named as another picture format ("sunset.jpg is a PNG file.")
+    in property <string> info-bold;
+    in property <string> info-rest;
     in-out property <bool> replace-asking;
     in-out property <bool> naming-preset;
     in-out property <string> preset-name;
@@ -430,11 +519,11 @@ export component ResizeCustom inherits Window {
     callback lock-toggled();
     callback changed();
     callback preset-picked(int);
+    callback delete-preset(int);
     callback choose-folder();
     callback save-preset();
     callback start();
     callback cancel();
-
 
     FocusScope {
         key-pressed(event) => {
@@ -451,270 +540,222 @@ export component ResizeCustom inherits Window {
         }
     }
 
-    VerticalLayout {
-        scroll := ScrollView {
-            content-width: self.visible-width;
-            content-height: list.preferred-height;
-            list := VerticalLayout {
-                width: scroll.visible-width;
-                padding: 26px;
-                padding-left: 30px;
-                padding-right: 30px;
+    main := VerticalLayout {
+        alignment: LayoutAlignment.start;
+        list := VerticalLayout {
+                padding: 24px;
+                padding-bottom: 8px;
                 spacing: 18px;
 
                 HorizontalLayout {
-                    spacing: 14px;
-                    Logo { width: 34px; height: 34px; y: 4px; }
+                    spacing: 12px;
                     VerticalLayout {
-                        spacing: 2px;
+                        spacing: 3px;
                         horizontal-stretch: 1;
-                        Text { text: "Image Resizer"; color: Skin.text-main; font-size: 24px; font-weight: 700; }
-                        Text { text: root.files-text; color: Skin.text-muted; font-size: 15px; overflow: elide; }
+                        Text { text: "Image Resizer"; color: Skin.text-main; font-size: 21px; font-weight: 500; }
+                        Text { text: root.files-text; color: Skin.text-muted; font-size: 13px; overflow: elide; }
                     }
-                    if root.presets.length > 0 : HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "Preset"; color: Skin.icon-tint; font-size: 14px; vertical-alignment: center; }
-                        VerticalLayout {
-                            alignment: center;
-                            ComboBox {
-                                width: 170px;
-                                model: root.presets;
-                                current-index <=> root.preset;
-                                selected => { root.preset-picked(self.current-index); }
+                    if root.presets.length > 0 : VerticalLayout {
+                        alignment: LayoutAlignment.start;
+                        PresetPicker {
+                            presets: root.presets;
+                            current <=> root.preset;
+                            picked(i) => { root.preset-picked(i); }
+                            delete(i) => { root.delete-preset(i); }
+                        }
+                    }
+                    if !root.naming-preset : VerticalLayout {
+                        alignment: LayoutAlignment.start;
+                        CardButton {
+                            text: "Save as preset";
+                            icon: @image-url("plus.svg");
+                            compact: true;
+                            clicked => { root.naming-preset = true; root.preset-name = ""; }
+                        }
+                    }
+                }
+
+                // naming the preset, under the header
+                if root.naming-preset : HorizontalLayout {
+                    spacing: 10px;
+                    Field {
+                        label: "Preset name";
+                        value <=> root.preset-name;
+                        autofocus: true;
+                        horizontal-stretch: 1;
+                        accepted => {
+                            if root.preset-name != "" {
+                                root.save-preset();
+                                root.naming-preset = false;
+                            }
+                        }
+                    }
+                    CardButton { text: "Cancel"; clicked => { root.naming-preset = false; } }
+                    CardButton {
+                        text: "Save preset";
+                        primary: true;
+                        clicked => {
+                            if root.preset-name != "" {
+                                root.save-preset();
+                                root.naming-preset = false;
                             }
                         }
                     }
                 }
 
-                // SIZE
-                Card {
-                    height: size-box.preferred-height;
-                    size-box := VerticalLayout {
-                        padding: 18px;
-                        spacing: 14px;
-                        SectionTitle { text: "SIZE"; }
-                        Rectangle {
-                            height: 44px;
-                            border-radius: 10px;
-                            background: Skin.track;
-                            HorizontalLayout {
-                                padding: 3px;
-                                spacing: 3px;
-                                for name[i] in ["Pixels", "Percent", "Centimeters", "Inches"] : Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 8px;
-                                    background: i == root.unit ? Skin.aurora-accent : unit-touch.has-hover ? Skin.surface-hover : transparent;
-                                    accessible-role: button;
-                                    accessible-label: name;
-                                    accessible-checked: i == root.unit;
-                                    accessible-action-default => { root.unit-picked(i); }
-                                    Text {
-                                        text: name;
-                                        color: i == root.unit ? Skin.aurora-ink : Skin.text-main;
-                                        font-size: 15px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    unit-touch := TouchArea { clicked => { root.unit-picked(i); } }
-                                }
-                            }
-                        }
+                if root.warn-bold != "" || root.info-bold != "" : VerticalLayout {
+                    spacing: 10px;
+                    if root.warn-bold != "" : Notice { warn: true; bold: root.warn-bold; rest: root.warn-rest; }
+                    if root.info-bold != "" : Notice { bold: root.info-bold; rest: root.info-rest; }
+                }
+
+                // the rows, 14 apart like the mockup's grid
+                VerticalLayout {
+                spacing: 14px;
+                // size: width, the link, height and the unit, then how it fits
+                HorizontalLayout {
+                    spacing: 14px;
+                    RowLabel { text: "Size"; y: 10px; height: 18px; }
+                    VerticalLayout {
+                        spacing: 10px;
+                        horizontal-stretch: 1;
                         HorizontalLayout {
-                            spacing: 12px;
+                            spacing: 8px;
+                            Field { label: "Width"; mono: true; value <=> root.width-text; horizontal-stretch: 1; edited => { root.width-edited(); } }
                             VerticalLayout {
-                                spacing: 6px;
-                                horizontal-stretch: 1;
-                                Text { text: "Width"; color: Skin.text-muted; font-size: 14px; }
-                                Field { label: "Width"; value <=> root.width-text; edited => { root.width-edited(); } }
-                            }
-                            VerticalLayout {
-                                alignment: end;
+                                alignment: center;
                                 LockButton { on: root.lock; toggled => { root.lock-toggled(); } }
                             }
-                            VerticalLayout {
-                                spacing: 6px;
-                                horizontal-stretch: 1;
-                                Text { text: "Height"; color: Skin.text-muted; font-size: 14px; }
-                                Field { label: "Height"; value <=> root.height-text; edited => { root.height-edited(); } }
+                            Field { label: "Height"; mono: true; value <=> root.height-text; horizontal-stretch: 1; edited => { root.height-edited(); } }
+                            Segmented {
+                                options: ["px", "%", "cm", "in"];
+                                selected: root.unit;
+                                mono: true;
+                                tall: 38px;
+                                picked(i) => { root.unit-picked(i); }
                             }
                         }
-                        Text { text: "Fit"; color: Skin.text-muted; font-size: 14px; }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            ModeButton { title: "Fit"; line: "all of it, inside"; selected: root.mode == 0; horizontal-stretch: 1; clicked => { root.mode = 0; root.changed(); } }
-                            ModeButton { title: "Fill"; line: "fills it, edges cut"; selected: root.mode == 1; horizontal-stretch: 1; clicked => { root.mode = 1; root.changed(); } }
-                            ModeButton { title: "Stretch"; line: "fills it, squashed"; selected: root.mode == 2; horizontal-stretch: 1; clicked => { root.mode = 2; root.changed(); } }
+                        Segmented {
+                            options: ["Fit", "Fill", "Stretch"];
+                            selected: root.mode;
+                            fill: true;
+                            tall: 38px;
+                            picked(i) => { root.mode = i; root.changed(); }
                         }
                     }
                 }
 
-                // FORMAT
-                Card {
-                    height: format-box.preferred-height;
-                    format-box := VerticalLayout {
-                        padding: 18px;
-                        spacing: 14px;
-                        SectionTitle { text: "FORMAT"; }
-                        HorizontalLayout {
-                            spacing: 12px;
-                            ComboBox {
-                                width: 220px;
-                                model: ["Keep each format", "PNG", "JPG", "WebP"];
-                                current-index <=> root.format;
-                                selected => { root.changed(); }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                alignment: LayoutAlignment.start;
-                                Text { text: "About"; color: Skin.icon-tint; font-size: 15px; vertical-alignment: center; }
-                                Text { text: root.estimate-from == "" ? "..." : root.estimate-from; color: Skin.text-main; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                                Text { text: "→"; color: Skin.icon-tint; font-size: 15px; vertical-alignment: center; }
-                                Text { text: root.estimate-to == "" ? "..." : root.estimate-to; color: Skin.aurora-accent; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                            }
+                HorizontalLayout {
+                    spacing: 14px;
+                    RowLabel { text: "Format"; vertical-alignment: center; }
+                    Segmented {
+                        options: ["Keep each", "PNG", "JPG", "WebP"];
+                        selected: root.format;
+                        fill: true;
+                        tall: 38px;
+                        horizontal-stretch: 1;
+                        picked(i) => { root.format = i; root.changed(); }
+                    }
+                }
+
+                // quality: JPG and WebP only
+                if root.format == 2 || root.format == 3 : HorizontalLayout {
+                    spacing: 14px;
+                    height: 30px;
+                    RowLabel { text: "Quality"; vertical-alignment: center; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        horizontal-stretch: 1;
+                        QualitySlider {
+                            value <=> root.quality;
+                            changed => { root.changed(); }
                         }
-                        VerticalLayout {
-                            spacing: 8px;
-                            Text { text: "Quality (JPG and WebP)"; color: Skin.text-muted; font-size: 14px; }
-                            HorizontalLayout {
-                                spacing: 12px;
-                                QualitySlider {
-                                value <=> root.quality;
-                                changed => { root.changed(); }
-                            }
-                                Text {
-                                    text: Math.round(root.quality) + "%";
-                                    color: Skin.text-main;
-                                    font-size: 16px;
-                                    font-weight: 700;
-                                    width: 48px;
-                                    vertical-alignment: center;
+                        Text {
+                            text: Math.round(root.quality);
+                            color: Skin.text-main;
+                            font-family: Skin.mono;
+                            font-size: 15px;
+                            font-weight: 500;
+                            min-width: 26px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 14px;
+                    RowLabel { text: "Save to"; y: 10px; height: 18px; }
+                    VerticalLayout {
+                        spacing: 10px;
+                        horizontal-stretch: 1;
+                        Segmented {
+                            // the chosen folder's path shows in its place
+                            options: ["Next to the originals", root.dest == 1 ? root.dest-text : "Choose folder", "Replace originals"];
+                            selected: root.dest;
+                            fill: true;
+                            tall: 38px;
+                            danger: 2;
+                            picked(i) => {
+                                if i == 1 {
+                                    root.choose-folder();
+                                } else {
+                                    root.dest = i;
+                                    root.changed();
                                 }
                             }
                         }
-                    }
-                }
-
-                // SAVE TO
-                Card {
-                    height: save-box.preferred-height;
-                    save-box := VerticalLayout {
-                        padding: 18px;
-                        spacing: 14px;
-                        SectionTitle { text: "SAVE TO"; }
-                        HorizontalLayout {
+                        if root.meta-text != "" : HorizontalLayout {
                             spacing: 10px;
+                            Text {
+                                text: root.strip ? "The metadata will be removed (place, camera, date)" : root.meta-text;
+                                color: Skin.text-muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
                             Rectangle {
-                                height: 42px;
-                                horizontal-stretch: 1;
-                                border-radius: 9px;
-                                background: root.dest == 2 ? Danger.fill : Skin.bg-color;
+                                height: 30px;
+                                width: strip-text.preferred-width + 24px;
+                                border-radius: 8px;
+                                background: strip-touch.has-hover ? Skin.surface-hover : Skin.control;
                                 border-width: 1px;
-                                border-color: root.dest == 2 ? Danger.border : Skin.pick(#383c46, #d3d7df);
-                                Text {
-                                    x: 12px;
-                                    width: parent.width - 24px;
-                                    text: root.dest-text;
-                                    color: root.dest == 2 ? Danger.text : Skin.icon-tint;
-                                    font-size: 15px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                // back to next to the originals
-                                TouchArea { clicked => { if root.dest != 0 { root.dest = 0; root.changed(); } } }
-                            }
-                            Button { text: "Choose folder"; font: 14px; selected: root.dest == 1; clicked => { root.choose-folder(); } }
-                            Button { text: "Replace originals"; font: 14px; danger: true; clicked => { root.dest = 2; root.changed(); } }
-                        }
-                        if root.meta-text != "" : Rectangle {
-                            height: 56px;
-                            border-radius: 10px;
-                            background: Skin.surface-hover;
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 12px;
-                                spacing: 12px;
-                                Text {
-                                    text: root.strip ? "The metadata will be removed" : root.meta-text;
+                                border-color: Skin.pick(#ecedf01a, #16171a1a);
+                                accessible-role: button;
+                                accessible-label: strip-text.text;
+                                accessible-action-default => { root.strip = !root.strip; root.changed(); }
+                                strip-text := Text {
+                                    text: root.strip ? "Keep it" : "Remove it";
                                     color: Skin.text-main;
-                                    font-size: 15px;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
+                                    font-size: 13px;
                                 }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 30px;
-                                        height: 30px;
-                                        border-radius: 15px;
-                                        background: Skin.aurora-accent.mix(Skin.surface-hover, 0.18);
-                                        border-width: 1px;
-                                        border-color: Skin.aurora-accent;
-                                        accessible-role: button;
-                                        accessible-label: "What Remove it removes";
-                                        accessible-action-default => { tip.show(); }
-                                        Text { text: "i"; color: Skin.text-main; font-size: 14px; font-weight: 700; }
-                                        TouchArea { clicked => { tip.show(); } }
-                                        // above the i, like a tooltip; a click anywhere closes it
-                                        tip := PopupWindow {
-                                            x: parent.width - self.width + 40px;
-                                            y: -self.height - 8px;
-                                            width: 380px;
-                                            height: tip-text.preferred-height;
-                                            Rectangle {
-                                                border-radius: 10px;
-                                                background: Skin.pick(#2f333c, #ffffff);
-                                                border-width: 1px;
-                                                border-color: Skin.pick(#454a56, #d3d7df);
-                                            }
-                                            tip-text := VerticalLayout {
-                                                padding: 12px;
-                                                padding-left: 14px;
-                                                spacing: 3px;
-                                                Text { text: "Removes"; color: Skin.text-main; font-size: 14px; font-weight: 700; }
-                                                Text { text: "The place it was taken (GPS)"; color: Skin.icon-tint; font-size: 14px; }
-                                                Text { text: "The camera or phone, and its settings"; color: Skin.icon-tint; font-size: 14px; }
-                                                Text { text: "The date and time it was taken"; color: Skin.icon-tint; font-size: 14px; }
-                                                Text { text: "The program that made it, and a small preview copy"; color: Skin.icon-tint; font-size: 14px; wrap: word-wrap; }
-                                                Text { text: "Keeps which way up it is (the picture is turned first)"; color: Skin.icon-tint; font-size: 14px; wrap: word-wrap; }
-                                            }
-                                        }
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Button {
-                                        text: root.strip ? "Keep it" : "Remove it";
-                                        tall: 36px;
-                                        font: 14px;
-                                        selected: root.strip;
-                                        clicked => { root.strip = !root.strip; root.changed(); }
-                                    }
-                                }
+                                strip-touch := TouchArea { clicked => { root.strip = !root.strip; root.changed(); } }
                             }
                         }
                     }
                 }
-
-            }
+                }
         }
-        // the buttons stay in sight however long the window is
+        // the size it comes to and the buttons
         VerticalLayout {
-            padding: 16px;
-            padding-left: 30px;
-            padding-right: 30px;
+            padding: 24px;
+            padding-top: 12px;
             spacing: 10px;
-            if root.error != "" : Text { text: root.error; color: Danger.text; font-size: 14px; wrap: word-wrap; }
-
-            if !root.naming-preset : HorizontalLayout {
+            if root.error != "" : Text { text: root.error; color: #ff7a7a; font-size: 14px; wrap: word-wrap; }
+            HorizontalLayout {
                 spacing: 10px;
-                Button { text: "Save as preset"; clicked => { root.naming-preset = true; root.preset-name = ""; } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Cancel"; tall: 44px; clicked => { root.cancel(); } }
-                Button {
+                Text {
+                    text: "About " + (root.estimate-from == "" ? "..." : root.estimate-from) + " → " + (root.estimate-to == "" ? "..." : root.estimate-to);
+                    color: Skin.text-muted;
+                    font-family: Skin.mono;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                CardButton { text: "Cancel"; clicked => { root.cancel(); } }
+                CardButton {
                     text: (root.dest == 2 ? "Replace " : "Resize ") + root.count + (root.count == 1 ? " picture" : " pictures");
-                    tall: 44px;
                     primary: true;
                     clicked => {
                         if root.dest == 2 {
@@ -725,66 +766,40 @@ export component ResizeCustom inherits Window {
                     }
                 }
             }
-            if root.naming-preset : HorizontalLayout {
-                spacing: 10px;
-                Field {
-                    label: "Preset name";
-                    value <=> root.preset-name;
-                    autofocus: true;
-                    horizontal-stretch: 1;
-                    accepted => {
-                        if root.preset-name != "" {
-                            root.save-preset();
-                            root.naming-preset = false;
-                        }
-                    }
-                }
-                Button { text: "Cancel"; clicked => { root.naming-preset = false; } }
-                Button {
-                    text: "Save preset";
-                    primary: true;
-                    clicked => {
-                        if root.preset-name != "" {
-                            root.save-preset();
-                            root.naming-preset = false;
-                        }
-                    }
-                }
-            }
         }
     }
 
     // Replace originals: asked once per job
     if root.replace-asking : Rectangle {
-        background: #05060899;
+        background: #08090a9e;
         TouchArea { }
         Rectangle {
-            width: Math.min(480px, root.width - 32px);
+            width: Math.min(440px, root.width - 32px);
             height: ask.preferred-height;
             background: Skin.surface;
             border-radius: 18px;
             border-width: 1px;
-            border-color: Danger.border;
+            border-color: #ff6b6b59;
             ask := VerticalLayout {
-                padding: 26px;
+                padding: 28px;
                 spacing: 16px;
                 Text {
                     text: "Replace " + root.count + (root.count == 1 ? " picture?" : " pictures?");
                     color: Skin.text-main;
                     font-size: 21px;
-                    font-weight: 700;
+                    font-weight: 500;
                 }
                 Text {
                     text: "The originals are overwritten with the new pictures. They can't be brought back.";
-                    color: Skin.icon-tint;
+                    color: Skin.text-muted;
                     font-size: 15px;
                     wrap: word-wrap;
                 }
                 HorizontalLayout {
                     alignment: end;
                     spacing: 10px;
-                    Button { text: "Cancel"; clicked => { root.replace-asking = false; } }
-                    Button { text: "Replace"; danger: true; clicked => { root.replace-asking = false; root.start(); } }
+                    CardButton { text: "Cancel"; clicked => { root.replace-asking = false; } }
+                    Button { text: "Replace"; danger: true; tall: 40px; clicked => { root.replace-asking = false; root.start(); } }
                 }
             }
         }

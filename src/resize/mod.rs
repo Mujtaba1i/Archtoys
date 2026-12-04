@@ -239,6 +239,12 @@ fn start_paths(action: &str, files: Vec<PathBuf>) {
     }
 }
 
+/// "3 pictures: beach.jpg, hills.jpg, sunset.jpg" (three names at most).
+fn files_line(names: &[String]) -> String {
+    let shown = if names.len() > 3 { format!("{}, ...", names[..3].join(", ")) } else { names.join(", ") };
+    format!("{}: {shown}", count_text(names.len()))
+}
+
 fn count_text(n: usize) -> String {
     if n == 1 {
         "1 picture".into()
@@ -340,13 +346,13 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
-/// "beach.jpg and hills.jpg have metadata", "4 pictures have metadata".
+/// "beach.jpg and hills.jpg have metadata (place, camera, date)", "4 pictures have ...".
 pub fn metadata_text(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [one] => format!("{one} has metadata"),
-        [a, b] => format!("{a} and {b} have metadata"),
-        more => format!("{} pictures have metadata", more.len()),
+        [one] => format!("{one} has metadata (place, camera, date)"),
+        [a, b] => format!("{a} and {b} have metadata (place, camera, date)"),
+        more => format!("{} pictures have metadata (place, camera, date)", more.len()),
     }
 }
 
@@ -577,12 +583,61 @@ fn save_preset() {
     });
 }
 
+/// The trash in the preset menu: `i` counts "None" as 0.
+fn delete_preset(i: i32) {
+    let Some(at) = (i as usize).checked_sub(1) else { return };
+    let removed = PRESETS.with(|p| {
+        let mut list = p.borrow_mut();
+        (at < list.len()).then(|| list.remove(at)).is_some()
+    });
+    if !removed {
+        return;
+    }
+    persist();
+    refresh_menus();
+    with_custom(|c| {
+        let current = c.window.get_preset();
+        c.window.set_presets(strings(&custom_preset_list()));
+        // the deleted one shown goes back to "None", one further down moves up
+        c.window.set_preset(match current {
+            n if n == i => 0,
+            n if n > i => n - 1,
+            n => n,
+        });
+    });
+}
+
 fn custom_preset_list() -> Vec<String> {
     let names = preset_names();
     if names.is_empty() {
         return names;
     }
     std::iter::once("None".to_string()).chain(names).collect()
+}
+
+/// Custom's two notes (mockup 24): a picture whose name says it isn't one
+/// (left alone), and one named as another picture format (resized). Each is
+/// (the bold start, the rest), empty when no file is like that.
+/// shortcut: only the first file of each kind is named, list them all if people have many.
+fn notices(files: &[(String, Vec<u8>)]) -> [(String, String); 2] {
+    let mut warn = (String::new(), String::new());
+    let mut info = (String::new(), String::new());
+    for (name, head) in files {
+        let real = magick::sniff(head).map(magick::label);
+        match (magick::check(name, head), real) {
+            (magick::Check::LeftAlone(_), Some(real)) if warn.0.is_empty() => {
+                warn = (format!("{name} is really a {real}."), "Its name says it isn't a picture, so Archtoys leaves it alone".into());
+            }
+            (magick::Check::Misnamed(_), Some(real)) if info.0.is_empty() => {
+                info = (
+                    format!("{name} is a {real} file."),
+                    format!("It's resized like the others, and kept as a {real} when the format is Keep each"),
+                );
+            }
+            _ => {}
+        }
+    }
+    [warn, info]
 }
 
 fn close_custom() {
@@ -598,8 +653,7 @@ fn open_custom(files: Vec<PathBuf>) {
     let Ok(w) = ResizeCustom::new() else { return };
     copy_skin!(w);
     let names: Vec<String> = files.iter().map(|f| file_name(f)).collect();
-    let shown = if names.len() > 3 { format!("{}, ...", names[..3].join(", ")) } else { names.join(", ") };
-    w.set_files_text(format!("{}: {shown}", count_text(files.len())).into());
+    w.set_files_text(files_line(&names).into());
     w.set_count(files.len() as i32);
     w.set_presets(strings(&custom_preset_list()));
     w.on_unit_picked(unit_picked);
@@ -620,6 +674,7 @@ fn open_custom(files: Vec<PathBuf>) {
     });
     w.on_choose_folder(choose_folder);
     w.on_save_preset(save_preset);
+    w.on_delete_preset(delete_preset);
     w.on_cancel(close_custom);
     w.on_start(|| {
         let Some((files, spec, dest)) = with_custom(|c| (c.files.clone(), spec_from(&c.window), dest_from(c))) else { return };
@@ -644,8 +699,21 @@ fn open_custom(files: Vec<PathBuf>) {
                 weak.upgrade_in_event_loop(|w| w.set_error("ImageMagick isn't installed. Turn Image Resizer on again in Archtoys.".into()));
             return;
         };
-        let infos: Vec<(String, Option<Info>)> = files.iter().map(|f| (file_name(f), magick::probe(tool, f).ok())).collect();
+        let infos: Vec<(String, Option<Info>)> = files.iter().map(|f| (file_name(f), look(tool, f).ok().map(|(info, _)| info))).collect();
+        let heads: Vec<(String, Vec<u8>)> = files.iter().map(|f| (file_name(f), magick::read_head(f).unwrap_or_default())).collect();
+        let [warn, info] = notices(&heads);
+        // the pictures it will resize: not the ones left alone
+        let kept: Vec<String> =
+            heads.iter().filter(|(n, h)| !matches!(magick::check(n, h), magick::Check::LeftAlone(_))).map(|(n, _)| n.clone()).collect();
         let _ = weak.upgrade_in_event_loop(move |w| {
+            if !kept.is_empty() {
+                w.set_count(kept.len() as i32);
+                w.set_files_text(files_line(&kept).into());
+            }
+            w.set_warn_bold(warn.0.into());
+            w.set_warn_rest(warn.1.into());
+            w.set_info_bold(info.0.into());
+            w.set_info_rest(info.1.into());
             let first = infos.iter().find_map(|(_, i)| i.clone());
             let with_meta: Vec<String> =
                 infos.iter().filter(|(_, i)| i.as_ref().is_some_and(|i| i.metadata)).map(|(n, _)| n.clone()).collect();
@@ -663,6 +731,8 @@ fn open_custom(files: Vec<PathBuf>) {
 struct Tally {
     done: usize,
     skipped: Vec<String>,
+    /// pictures resized whose name said another format ("sunset.jpg is a PNG file")
+    notes: Vec<String>,
     bytes_in: u64,
     bytes_out: u64,
     stopped: bool,
@@ -723,11 +793,32 @@ fn format_label(format: &str, quality: Option<u8>) -> String {
 }
 
 /// One picture. Err: why it was skipped.
-fn one(tool: Tool, spec: &Spec, dest: &Dest, input: &Path, on_start: &dyn Fn(String)) -> Result<(u64, u64, PathBuf), String> {
+/// What a file is (v1.0.0): read from its first bytes, never from its name,
+/// then asked of ImageMagick with that format named. Err (with why) for
+/// anything that isn't a picture, or a picture named like something else
+/// (notes.txt): it is left alone. A picture named as another picture format
+/// is fine, with a note for the notification.
+fn look(tool: Tool, input: &Path) -> Result<(Info, Option<String>), String> {
+    let name = file_name(input);
+    let head = magick::read_head(input)?;
+    match magick::check(&name, &head) {
+        magick::Check::LeftAlone(why) => Err(why),
+        magick::Check::Fine(real) => Ok((magick::probe(tool, input, real)?, None)),
+        magick::Check::Misnamed(real) => Ok((magick::probe(tool, input, real)?, Some(format!("{name} is a {} file", magick::label(real))))),
+    }
+}
+
+fn one(
+    tool: Tool,
+    spec: &Spec,
+    dest: &Dest,
+    input: &Path,
+    on_start: &dyn Fn(String),
+) -> Result<(u64, u64, PathBuf, Option<String>), String> {
     if input.is_dir() {
         return Err("a folder".into());
     }
-    let info = magick::probe(tool, input)?;
+    let (info, note) = look(tool, input)?;
     let (format, ext) = magick::out_format(spec, &info, input);
     let output = magick::out_path(dest, input, &ext, &|p| p.exists());
     let (w, h) = magick::out_size(spec, &info);
@@ -742,7 +833,7 @@ fn one(tool: Tool, spec: &Spec, dest: &Dest, input: &Path, on_start: &dyn Fn(Str
         let _ = std::fs::remove_file(input);
     }
     let bytes_out = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
-    Ok((bytes_in, bytes_out, output))
+    Ok((bytes_in, bytes_out, output, note))
 }
 
 /// A job longer than this shows its progress window. A quicker one shows
@@ -825,12 +916,16 @@ fn run_job(files: Vec<PathBuf>, spec: Spec, dest: Dest) {
                 });
             };
             match one(tool, &spec, &dest, file, &on_start) {
-                Ok((bytes_in, bytes_out, _)) => {
+                Ok((bytes_in, bytes_out, _, note)) => {
+                    t.notes.extend(note);
                     t.done += 1;
                     t.bytes_in += bytes_in;
                     t.bytes_out += bytes_out;
                 }
-                Err(why) => t.skipped.push(format!("{}: {why}", file_name(file))),
+                Err(why) => {
+                    let name = file_name(file);
+                    t.skipped.push(if why.starts_with(&name) { why } else { format!("{name}: {why}") });
+                }
             }
         }
         finished.store(true, Ordering::SeqCst);
@@ -838,7 +933,10 @@ fn run_job(files: Vec<PathBuf>, spec: Spec, dest: Dest) {
         // nothing resized and not stopped: something's wrong, so it's said even with the notification off
         if notify || (t.done == 0 && !t.stopped) {
             let heading = summary_heading(&spec, total, t.done, t.skipped.len(), t.stopped);
-            let body = [skipped_text(&t.skipped), saved_text(&dest, &t)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+            let body = [skipped_text(&t.skipped), skipped_text(&t.notes), saved_text(&dest, &t)]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>();
             crate::portal::notify(&heading, &body.join("\n"));
         }
     });
@@ -846,6 +944,21 @@ fn run_job(files: Vec<PathBuf>, spec: Spec, dest: Dest) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn custom_names_a_hidden_picture_and_a_misnamed_one() {
+        let png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let files = vec![
+            ("beach.jpg".to_string(), vec![0xFF, 0xD8, 0xFF, 0xE0]),
+            ("notes.txt".to_string(), png.clone()),
+            ("sunset.jpg".to_string(), png),
+        ];
+        let [warn, info] = notices(&files);
+        assert_eq!(warn.0, "notes.txt is really a PNG.");
+        assert_eq!(info.0, "sunset.jpg is a PNG file.");
+        assert_eq!(notices(&files[..1]), [(String::new(), String::new()), (String::new(), String::new())]);
+    }
+
     use super::*;
 
     #[test]
@@ -876,9 +989,9 @@ mod tests {
 
     #[test]
     fn metadata_line_names_up_to_two() {
-        assert_eq!(metadata_text(&["beach.jpg".into(), "hills.jpg".into()]), "beach.jpg and hills.jpg have metadata");
-        assert_eq!(metadata_text(&["a.jpg".into()]), "a.jpg has metadata");
-        assert_eq!(metadata_text(&["a".into(), "b".into(), "c".into()]), "3 pictures have metadata");
+        assert_eq!(metadata_text(&["beach.jpg".into(), "hills.jpg".into()]), "beach.jpg and hills.jpg have metadata (place, camera, date)");
+        assert_eq!(metadata_text(&["a.jpg".into()]), "a.jpg has metadata (place, camera, date)");
+        assert_eq!(metadata_text(&["a".into(), "b".into(), "c".into()]), "3 pictures have metadata (place, camera, date)");
         assert_eq!(metadata_text(&[]), "");
     }
 
