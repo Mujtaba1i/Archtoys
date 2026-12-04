@@ -641,7 +641,8 @@ impl Session {
 
     /// Checks every 15 ms (up to 3 s) until every window is in place (the
     /// same in two checks in a row, so a window still going fullscreen isn't
-    /// measured), then shows each monitor its part of the screenshot, or falls back.
+    /// measured, and matching the screenshot), then shows each monitor its part
+    /// of the screenshot, or falls back.
     fn lay_out(self: Rc<Self>, attempt: u32, previous: Option<Vec<Rect>>) {
         slint::Timer::single_shot(Duration::from_millis(15), move || {
             if self.done.get() {
@@ -649,7 +650,14 @@ impl Session {
             }
             let measured = self.measure();
             let settled = matches!((&measured, &previous), (Ok((now, _, _)), Some(before)) if now == before);
-            let (Ok((rects, units, scales)), true) = (measured.clone(), settled) else {
+            // GNOME on X11 first shows a fullscreen window in the work area (under
+            // its top bar) and can keep it there for two checks on a busy machine:
+            // a size that doesn't match the screenshot yet is waited out too
+            let fitted = match (&measured, settled) {
+                (Ok((rects, _, _)), true) => fit(rects, self.shot.width, self.shot.height),
+                _ => None,
+            };
+            let (Ok((rects, units, scales)), Some(fit)) = (measured.clone(), fitted) else {
                 // KWin 6 can full-screen a window on the monitor it first put it on and
                 // ignore which one it was asked for (two monitors stayed black: issue
                 // #12): ask again for the windows on the wrong one
@@ -659,21 +667,18 @@ impl Session {
                 if attempt < 200 {
                     self.lay_out(attempt + 1, measured.ok().map(|m| m.0));
                 } else {
-                    let why = match &measured {
-                        Err(why) => why.clone(),
-                        Ok((rects, _, _)) => format!("they kept moving ({rects:?})"),
-                    };
-                    eprintln!("freeze picker: the windows didn't cover the monitors in 3 s: {why}, using the other picker");
+                    match &measured {
+                        Ok((rects, _, _)) if settled => eprintln!(
+                            "freeze picker: screenshot {}x{} doesn't match the monitors {rects:?}, using the other picker",
+                            self.shot.width, self.shot.height
+                        ),
+                        Ok((rects, _, _)) => eprintln!(
+                            "freeze picker: the windows didn't cover the monitors in 3 s: they kept moving ({rects:?}), using the other picker"
+                        ),
+                        Err(why) => eprintln!("freeze picker: the windows didn't cover the monitors in 3 s: {why}, using the other picker"),
+                    }
                     self.give_up();
                 }
-                return;
-            };
-            let Some(fit) = fit(&rects, self.shot.width, self.shot.height) else {
-                eprintln!(
-                    "freeze picker: screenshot {}x{} doesn't match the monitors {rects:?}, using the other picker",
-                    self.shot.width, self.shot.height
-                );
-                self.give_up();
                 return;
             };
             for ((window, _), rect) in self.windows.borrow().iter().zip(&rects) {
