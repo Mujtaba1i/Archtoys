@@ -1,5 +1,6 @@
 """Tests for report.py: what the failure issue says in each situation."""
 import os
+import re
 import sys
 import unittest
 
@@ -86,6 +87,13 @@ class Report(unittest.TestCase):
         _, body, _, _ = report.build_report(TAG, URL, results(copr_watch="failure"),
                                             [failure("Start the COPR watcher", "Start the watcher")])
         self.assertIn("Actions → COPR watcher → Run workflow", body)
+
+    def test_every_release_job_is_reported(self):
+        # a job missing here fails without an issue (v1.0.0: the Flatpak sources job)
+        yml = open(os.path.join(os.path.dirname(__file__), "..", "workflows", "release.yml")).read()
+        report_job = yml.split("\n  report:\n", 1)[1]
+        needs = re.search(r"needs: \[(.*?)\]", report_job).group(1)
+        self.assertEqual({n.strip() for n in needs.split(",")}, {j for j, _, _ in report.JOBS})
 
     def test_next_version(self):
         self.assertEqual(report.next_version("v0.3.9"), "v0.3.10")

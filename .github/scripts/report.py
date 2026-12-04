@@ -17,6 +17,7 @@ ICON = {"success": "✅", "failure": "❌", "cancelled": "⚪", "skipped": "⏭�
 JOBS = [
     ("wait-for-ci",     "Wait for CI to pass",            "required"),
     ("prepare",         "Bump version + changelog",       "required"),
+    ("update-flatpak-cargo-sources", "Update Flatpak Cargo sources", "required"),
     ("build-tarball",   "Build binary tarball",           "required"),
     ("build-appimage",  "Build + smoke-test AppImage",    "required"),
     ("build-deb",       "Build + test the .deb",          "optional"),
@@ -35,6 +36,7 @@ OPTIONAL = {j for j, _, k in JOBS if k == "optional"}
 WHAT_HAPPENED = {
     "wait-for-ci":     "CI didn't pass for the commit you tagged (or never ran for it), so the release stopped at the very start.",
     "prepare":         "The release stopped while checking the tag and bumping the version. The error lines below say exactly why (for example, the tag isn't on your newest commit).",
+    "update-flatpak-cargo-sources": "The release stopped while updating the Flatpak Cargo sources: making the list, pushing it to main (the MAIN_PUSH_KEY deploy key) or moving the tag onto it failed.",
     "build-tarball":   "The app failed to build (or failed the glibc check). The AppImage and .deb pack this build, so they wait for it.",
     "build-appimage":  "The AppImage failed to build, failed the glibc check, or crashed in the smoke test.",
     "publish-release": "Creating the GitHub release failed.",
