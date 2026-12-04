@@ -651,10 +651,7 @@ class App:
                         # no real update check: a newer release's bubble would cover the bar
                         ARCHTOYS_UPDATE_API="file:///nonexistent/release.json",
                         # no keyring here: the text history is sealed with a test key (vault.rs)
-                        ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key",
-                        # no input method: the portal starts ibus here, it dies in this bare
-                        # session, and Xlib's filter for it then swallowed the close (WM_DELETE_WINDOW)
-                        XMODIFIERS="@im=none")
+                        ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key")
         self.env.pop("WAYLAND_DISPLAY", None)
         if WAYLAND:
             # KDE Plasma or GNOME: the app's own Wayland window and the desktop's shortcuts; the screen it sees is wl.shot
@@ -718,9 +715,25 @@ class App:
             self.win = (wl.search("^Archtoys$", True) or [self.win])[0]
             wl.places.clear()
 
+    def settle(self, limit=5.0):
+        """X11: wait until the window is shown and stays put. Shown again (after
+        the frozen screen), it's mapped first and then moved and sized: a click
+        in between lands somewhere else, more often the busier the machine is."""
+        if WAYLAND:
+            return
+        last, end = None, time.time() + limit
+        while time.time() < end:
+            shown = str(self.win) in xdo("search", "--onlyvisible", "--name", "^Archtoys$").split()
+            now = self.geometry() if shown else None
+            if now and now == last:
+                return
+            last = now
+            time.sleep(0.2)
+
     def click(self, x, y, button=1, wait=0.6):
         self.come_back()
         self.refind()
+        self.settle()
         # relative to the window itself: a window manager's title bar doesn't shift it
         xdo("mousemove", "--window", self.win, x, y)
         time.sleep(0.4)  # rest on it first, like a hand: some buttons react to the hover
