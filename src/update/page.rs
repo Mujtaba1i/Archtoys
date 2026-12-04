@@ -69,6 +69,9 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + Clone + 'static) {
                         g.set_dialog_open(true);
                     }
                     Ok(_) => g.set_check_status(format!("You're up to date ({})", env!("CARGO_PKG_VERSION")).into()),
+                    Err(e) if crate::fontfind::net::rate_limited(&e) => {
+                        g.set_check_status("GitHub is limiting requests. Try again in an hour.".into())
+                    }
                     Err(_) => g.set_check_status("Couldn't reach GitHub. Try again later.".into()),
                 }
             });
@@ -189,9 +192,16 @@ fn show(ui: &AppWindow, release: &Release) {
     if g.get_state() >= 2 && g.get_state() != 4 {
         return;
     }
-    let notes: Vec<SharedString> = release.notes.iter().map(|n| n.as_str().into()).collect();
+    let changes: Vec<crate::ReleaseNotes> = release
+        .changes
+        .iter()
+        .map(|(version, items)| crate::ReleaseNotes {
+            version: version.as_str().into(),
+            items: ModelRc::from(Rc::new(VecModel::from(items.iter().map(|i| SharedString::from(i.as_str())).collect::<Vec<_>>()))),
+        })
+        .collect();
     g.set_version(release.version.as_str().into());
-    g.set_notes(ModelRc::from(Rc::new(VecModel::from(notes))));
+    g.set_changes(ModelRc::from(Rc::new(VecModel::from(changes))));
     g.set_can_install(super::can_install(installed()));
     g.set_state(1);
 }

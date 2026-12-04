@@ -1,8 +1,10 @@
 //! Updates (v0.8.1): how Archtoys was installed (`installed.rs`), the daily
 //! check, and updating the way it was installed.
 //!
-//! The check asks GitHub for the newest release (its version, notes and
-//! files), once after the start and then once a day, on a background thread.
+//! The check asks GitHub for the list of releases (v1.0.0: one request, as
+//! before for the newest alone): the newest one's version and files, and the
+//! notes of every version newer than this one, once after the start and then
+//! once a day, on a background thread.
 //! No update, no network or any error: nothing is shown. Updating with a
 //! package manager or the .deb is one script run through pkexec, so the
 //! password is asked first; the AppImage replaces its own file (no password).
@@ -26,6 +28,9 @@ pub struct Release {
     pub version: String,
     pub page: String,
     pub notes: Vec<String>,
+    /// Every version newer than the running one, oldest first, with its notes
+    /// (issue #53: someone on 0.8.2 sees what 0.9.0, 0.9.1 and so on brought).
+    pub changes: Vec<(String, Vec<String>)>,
     /// (file name, download link)
     pub assets: Vec<(String, String)>,
 }
@@ -74,12 +79,34 @@ pub fn parse_release(json: &str) -> Option<Release> {
         version: tag.trim_start_matches('v').to_string(),
         page: v["html_url"].as_str().unwrap_or("").to_string(),
         notes: notes(v["body"].as_str().unwrap_or("")),
+        changes: Vec::new(),
         assets,
     })
 }
 
-/// The release notes' first changes, as plain text (no Markdown): the list
-/// before the folded Dependabot panel.
+/// GitHub's list of releases (or one release, as a test hands in): the
+/// newest, with the notes of every version newer than `current`, oldest
+/// first. Drafts and pre-releases don't count.
+pub fn parse_releases(json: &str, current: &str) -> Option<Release> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let list: Vec<Release> = match &v {
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter(|r| !r["draft"].as_bool().unwrap_or(false) && !r["prerelease"].as_bool().unwrap_or(false))
+            .filter_map(|r| parse_release(&r.to_string()))
+            .collect(),
+        _ => vec![parse_release(json)?],
+    };
+    let mut newer: Vec<&Release> = list.iter().filter(|r| is_newer(&r.version, current)).collect();
+    newer.sort_by_key(|r| parse_version(&r.version));
+    let changes = newer.iter().map(|r| (r.version.clone(), r.notes.clone())).collect();
+    let mut newest = list.into_iter().max_by_key(|r| parse_version(&r.version))?;
+    newest.changes = changes;
+    Some(newest)
+}
+
+/// The release notes' changes, as plain text (no Markdown): the list before
+/// the folded Dependabot panel.
 fn notes(body: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in body.lines() {
@@ -91,9 +118,6 @@ fn notes(body: &str) -> Vec<String> {
         let plain = strip_markdown(item);
         if !plain.is_empty() {
             out.push(plain);
-        }
-        if out.len() == 4 {
-            break;
         }
     }
     out
@@ -127,12 +151,84 @@ fn sum_for(sums: &str, file: &str) -> Option<String> {
     })
 }
 
-/// Asks GitHub for the newest release. Blocking: call it off the UI thread.
-/// ARCHTOYS_UPDATE_API replaces the address (tests: a file:// release).
+/// Asks GitHub for the releases: the newest, and what each version since
+/// this one brought. Blocking: call it off the UI thread. ARCHTOYS_UPDATE_API
+/// replaces the address (tests: a file:// release, or a list of them).
 pub fn latest() -> Result<Release, String> {
-    let url = std::env::var("ARCHTOYS_UPDATE_API").unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"));
-    let json = crate::fontfind::net::text(&url)?;
-    parse_release(&json).ok_or_else(|| "GitHub's answer had no version".to_string())
+    let test = std::env::var("ARCHTOYS_UPDATE_API").ok();
+    let url = test.clone().unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases?per_page=30"));
+    match crate::fontfind::net::text(&url) {
+        Ok(json) => parse_releases(&json, env!("CARGO_PKG_VERSION")).ok_or_else(|| "GitHub's answer had no version".to_string()),
+        Err(err) if test.is_none() && crate::fontfind::net::rate_limited(&err) => latest_from_web().ok_or(err),
+        Err(err) => Err(err),
+    }
+}
+
+/// GitHub's API allows 60 asks an hour without an account (one network, all
+/// its computers): when it says no, the same answer from GitHub's web pages,
+/// which don't count. The newest release from where /releases/latest leads
+/// (it skips pre-releases), the notes from the releases' feed, and the files
+/// by their usual names (each download is still checked with SHA256SUMS).
+fn latest_from_web() -> Option<Release> {
+    let out = Command::new("curl")
+        .args(["-fsSL", "-o", "/dev/null", "-w", "%{url_effective}", "--connect-timeout", "10", "--max-time", "20"])
+        .arg(format!("https://github.com/{REPO}/releases/latest"))
+        .output()
+        .ok()?;
+    let page = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let tag = page.rsplit_once("/releases/tag/")?.1.to_string();
+    let version = tag.trim_start_matches('v').to_string();
+    parse_version(&version)?;
+    let feed = crate::fontfind::net::text(&format!("https://github.com/{REPO}/releases.atom")).unwrap_or_default();
+    Some(release_from_feed(&feed, &version, &tag, &page, env!("CARGO_PKG_VERSION")))
+}
+
+/// The release `version` with the notes of every version since `current` (up
+/// to it) from GitHub's releases feed (Atom: each entry's link names its tag,
+/// its notes are the list in its HTML, before a folded panel).
+fn release_from_feed(feed: &str, version: &str, tag: &str, page: &str, current: &str) -> Release {
+    let mut changes: Vec<(String, Vec<String>)> = feed
+        .split("<entry>")
+        .skip(1)
+        .filter_map(|entry| {
+            let v = entry.split_once("/releases/tag/")?.1.split('"').next()?.trim_start_matches('v').to_string();
+            let html = unescape(entry.split_once("<content type=\"html\">")?.1.split("</content>").next()?);
+            let html = html.split("<details").next().unwrap_or("");
+            let notes = html.split("<li>").skip(1).map(|li| unescape(strip_tags(li.split("</li>").next().unwrap_or("")).trim()));
+            Some((v, notes.filter(|n| !n.is_empty()).collect()))
+        })
+        .filter(|(v, _)| is_newer(v, current) && !is_newer(v, version))
+        .collect();
+    changes.sort_by_key(|(v, _)| parse_version(v));
+    let base = format!("https://github.com/{REPO}/releases/download/{tag}");
+    let assets = [format!("archtoys_{version}_amd64.deb"), format!("Archtoys-{version}-x86_64.AppImage"), "SHA256SUMS".to_string()]
+        .map(|name| (name.clone(), format!("{base}/{name}")))
+        .to_vec();
+    Release {
+        version: version.to_string(),
+        page: page.to_string(),
+        notes: changes.iter().find(|(v, _)| v == version).map(|(_, n)| n.clone()).unwrap_or_default(),
+        changes,
+        assets,
+    }
+}
+
+fn strip_tags(html: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in html.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            c if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
 }
 
 /// The newer release, if there is one the user didn't skip.
@@ -439,6 +535,7 @@ mod tests {
             version: "0.8.1".into(),
             page: "https://github.com/Mujtaba1i/Archtoys/releases/tag/v0.8.1".into(),
             notes: vec![],
+            changes: vec![],
             assets: vec![
                 ("archtoys_0.8.1_amd64.deb".into(), "https://example.com/archtoys_0.8.1_amd64.deb".into()),
                 ("SHA256SUMS".into(), "https://example.com/SHA256SUMS".into()),
@@ -468,6 +565,33 @@ mod tests {
         assert_eq!(r.asset("SHA256SUMS"), Some("https://x/SHA256SUMS"));
         assert_eq!(parse_release(r#"{"tag_name":"latest"}"#), None);
         assert_eq!(parse_release("not json"), None);
+    }
+
+    #[test]
+    fn every_version_since_yours_is_listed_oldest_first() {
+        let rel = |v: &str, body: &str, pre: bool| {
+            format!(r#"{{"tag_name":"v{v}","html_url":"https://x/v{v}","body":"{body}","prerelease":{pre},"assets":[]}}"#)
+        };
+        let json = format!(
+            "[{},{},{},{},{}]",
+            rel("0.9.3", "- Starts fast again\\n- CI: steadier", false),
+            rel("1.0.0-rc1", "- a test build", true),
+            rel("0.9.1", "- Flatpak", false),
+            rel("0.9.2", "- Package checks", false),
+            rel("0.8.2", "- Older", false)
+        );
+        let r = parse_releases(&json, "0.8.2").unwrap();
+        assert_eq!(r.version, "0.9.3");
+        assert_eq!(r.page, "https://x/v0.9.3");
+        let versions: Vec<&str> = r.changes.iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(versions, ["0.9.1", "0.9.2", "0.9.3"]);
+        assert_eq!(r.changes[2].1, vec!["Starts fast again", "CI: steadier"]);
+        // one release on its own (the update tests hand in a file)
+        let one = parse_releases(&rel("0.9.3", "- Starts fast again", false), "0.9.1").unwrap();
+        assert_eq!(one.changes, vec![("0.9.3".to_string(), vec!["Starts fast again".to_string()])]);
+        assert!(parse_releases(&json, "0.9.3").unwrap().changes.is_empty());
+        assert_eq!(parse_releases("[]", "0.9.3"), None);
+        assert_eq!(parse_releases("nonsense", "0.9.3"), None);
     }
 
     #[test]
@@ -557,7 +681,30 @@ mod script_syntax {
         }
     }
 
+    #[test]
+    fn the_releases_feed_gives_the_versions_since_this_one() {
+        let entry = |v: &str, items: &str| {
+            format!(
+                "<entry><link rel=\"alternate\" type=\"text/html\" href=\"https://github.com/{REPO}/releases/tag/v{v}\"/>\
+                 <title>Archtoys v{v}</title><content type=\"html\">&lt;h2&gt;Changes&lt;/h2&gt;&lt;ul&gt;{items}&lt;/ul&gt;\
+                 &lt;details&gt;&lt;li&gt;Dependabot&lt;/li&gt;</content></entry>"
+            )
+        };
+        let feed = [
+            entry("1.1.0-rc1", "&lt;li&gt;not out yet&lt;/li&gt;"),
+            entry("1.0.0", "&lt;li&gt;The new look&lt;/li&gt;&lt;li&gt;Fonts &amp;amp; &lt;strong&gt;zones&lt;/strong&gt;&lt;/li&gt;"),
+            entry("0.9.5", "&lt;li&gt;A fix&lt;/li&gt;"),
+            entry("0.9.4", "&lt;li&gt;Already here&lt;/li&gt;"),
+        ]
+        .concat();
+        let r = release_from_feed(&feed, "1.0.0", "v1.0.0", "https://x/v1.0.0", "0.9.4");
+        assert_eq!(r.notes, vec!["The new look", "Fonts & zones"]);
+        assert_eq!(r.changes.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>(), vec!["0.9.5", "1.0.0"]);
+        assert_eq!(r.asset("SHA256SUMS"), Some(format!("https://github.com/{REPO}/releases/download/v1.0.0/SHA256SUMS").as_str()));
+        assert!(r.asset("archtoys_1.0.0_amd64.deb").is_some());
+    }
+
     fn tests_release() -> Release {
-        Release { version: "0.8.1".into(), page: String::new(), notes: vec![], assets: vec![] }
+        Release { version: "0.8.1".into(), page: String::new(), notes: vec![], changes: vec![], assets: vec![] }
     }
 }

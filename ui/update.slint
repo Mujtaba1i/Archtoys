@@ -1,6 +1,13 @@
-// Updates (v0.8.1): the bubble in the title bar and its dialog. Rust
+// Updates (v0.8.1): the sidebar's "Update available" (shell.slint) and its dialog. Rust
 // (src/update/) checks once a day after the start and fills `Updater`.
-import { Skin, PillButton } from "common.slint";
+import { Skin, CardButton } from "common.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// One version's changes in the update dialog (v1.0.0, issue #53)
+export struct ReleaseNotes {
+    version: string,
+    items: [string],
+}
 
 export global Updater {
     // Settings: check for updates once a day
@@ -10,8 +17,8 @@ export global Updater {
     in-out property <bool> dialog-open;
     in property <string> version;
     in property <string> current;
-    // the release notes' first lines
-    in property <[string]> notes;
+    // what each version since yours brought, oldest first
+    in property <[ReleaseNotes]> changes;
     // Archtoys can install it itself (package manager, .deb, AppImage); else only the release page
     in property <bool> can-install;
     // 0 to 1
@@ -32,141 +39,73 @@ export global Updater {
     callback settings-changed();
 }
 
-// A ring that fills with the update's progress (the bubble while updating).
-component Ring inherits Rectangle {
-    in property <float> progress;
-    in property <color> fill;
-    width: 16px;
-    height: 16px;
-    property <float> p: Math.clamp(root.progress, 0.01, 0.999);
-    animate p { duration: 400ms; easing: ease-out; }
-    property <float> angle: root.p * 2 * 3.14159265;
-    Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        stroke: Skin.border;
-        stroke-width: 2.5px;
-        commands: "M 8 2 A 6 6 0 1 1 7.99 2";
-    }
-    Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        stroke: root.fill;
-        stroke-width: 2.5px;
-        commands: "M 8 2 A 6 6 0 \{root.angle > 3.14159265 ? 1 : 0} 1 \{8 + 6 * Math.sin(root.angle * 1rad)} \{8 - 6 * Math.cos(root.angle * 1rad)}";
-    }
-}
-
-// Top right of the title bar: "Update available", or the progress while
-// updating. A click opens the dialog.
-export component UpdateBubble inherits Rectangle {
-    height: 28px;
-    width: row.preferred-width + 24px;
-    border-radius: 14px;
-    background: Skin.aurora-accent.mix(Skin.bg-color, touch.has-hover ? 0.32 : 0.22);
-    border-width: 1px;
-    border-color: Skin.aurora-accent.mix(Skin.bg-color, 0.75);
-    accessible-role: button;
-    accessible-label: row-text.text;
-    accessible-action-default => { Updater.dialog-open = true; }
-    row := HorizontalLayout {
-        x: 10px;
-        spacing: 7px;
-        VerticalLayout {
-            alignment: center;
-            if Updater.state == 2 : Ring {
-                progress: Updater.progress;
-                fill: Skin.aurora-accent;
-            }
-            if Updater.state != 2 : Image {
-                source: @image-url("download.svg");
-                width: 15px;
-                height: 15px;
-                colorize: Skin.aurora-accent;
-            }
-        }
-        row-text := Text {
-            text: Updater.state == 2 ? "Updating \{Math.round(Updater.progress * 100)}%"
-                : Updater.state == 3 ? "Restart to update"
-                : Updater.state == 4 ? "Update failed" : "Update available";
-            color: Skin.text-main;
-            font-size: 13px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    touch := TouchArea { clicked => { Updater.dialog-open = true; } }
-}
-
-// The main button of the dialog, in the aurora's color.
-component AuroraButton inherits Rectangle {
+// A step of the update: done (a check), running (a ring with a dot), failed
+// (a cross) or still to come (a faint ring). Mockups 23b and 29.
+component Step inherits HorizontalLayout {
     in property <string> text;
-    callback clicked;
-    height: 38px;
-    min-width: label.preferred-width + 36px;
-    border-radius: 10px;
-    background: touch.pressed ? Skin.aurora-accent.darker(0.15) : touch.has-hover ? Skin.aurora-accent.brighter(0.08) : Skin.aurora-accent;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    label := Text {
-        width: parent.width;
-        height: parent.height;
+    // 0 to come, 1 running, 2 done, 3 failed
+    in property <int> state;
+    spacing: 12px;
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 10px;
+        background: root.state == 2 ? Skin.surface-hover : root.state == 3 ? #ff6b6b26 : transparent;
+        border-width: root.state == 1 ? 2px : root.state == 0 ? 1.5px : 0px;
+        border-color: root.state == 1 ? Skin.aurora-accent : Skin.pick(#4a4d55, #c5c6c9);
+        if root.state == 1 : Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Skin.aurora-accent; }
+        if root.state == 2 : Image { source: @image-url("check.svg"); width: 12px; height: 12px; colorize: #5ed29a; }
+        if root.state == 3 : Image { source: @image-url("cross.svg"); width: 11px; height: 11px; colorize: #ff7a7a; }
+    }
+    Text {
         text: root.text;
-        color: Skin.aurora-ink;
-        font-size: 14px;
-        font-weight: 700;
-        horizontal-alignment: center;
+        color: root.state == 0 ? Skin.text-faint : Skin.text-main;
+        font-size: 15px;
         vertical-alignment: center;
     }
+}
+
+// A link-like button at the left of the buttons ("Skip this version").
+component TextButton inherits Text {
+    callback clicked;
+    color: touch.has-hover ? Skin.text-main : Skin.text-muted;
+    font-size: 14px;
+    vertical-alignment: center;
+    accessible-role: button;
+    accessible-action-default => { root.clicked(); }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// Over the whole window: the new version and what to do, or the progress.
+// Over the whole window (mockups 23, 23b, 29): the new version and what to
+// do, or the progress, or what went wrong.
 export component UpdateDialog inherits Rectangle {
-    background: #05060899;
-    // a click beside the card closes it (the update goes on, the bubble shows it)
+    background: #08090a9e;
+    // a click beside the card closes it (the update goes on, the sidebar shows it)
     TouchArea { clicked => { Updater.dialog-open = false; } }
 
     card := Rectangle {
-        width: Math.min(560px, root.width - 32px);
+        width: Math.min(520px, root.width - 32px);
         height: body.preferred-height;
         x: (root.width - self.width) / 2;
-        y: Math.max(16px, (root.height - self.height) / 2 - 20px);
+        y: Math.max(16px, (root.height - self.height) / 2);
         background: Skin.surface;
         border-radius: 18px;
         border-width: 1px;
-        border-color: Skin.border;
-        drop-shadow-blur: Skin.real-shadows ? 30px : 0px;
-        drop-shadow-color: #00000080;
-        drop-shadow-offset-y: 12px;
+        border-color: Skin.pick(#ecedf01a, #16171a1a);
+        drop-shadow-blur: Skin.real-shadows ? 60px : 0px;
+        drop-shadow-color: #00000099;
+        drop-shadow-offset-y: 24px;
         TouchArea { }
 
         body := VerticalLayout {
-            padding: 26px;
-            spacing: 18px;
+            padding: 28px;
+            spacing: 20px;
 
-            // the new version
+            // the logo, the new version
             HorizontalLayout {
-                spacing: 16px;
-                Rectangle {
-                    width: 48px;
-                    height: 48px;
-                    border-radius: 13px;
-                    background: Skin.aurora-accent.mix(Skin.surface, 0.14);
-                    border-width: 1px;
-                    border-color: Skin.aurora-accent.mix(Skin.surface, 0.45);
-                    Image {
-                        source: @image-url("download.svg");
-                        width: 24px;
-                        height: 24px;
-                        colorize: Skin.aurora-accent;
-                    }
-                }
+                spacing: 14px;
+                Image { source: @image-url("logo.svg"); width: 48px; height: 48px; }
                 VerticalLayout {
                     alignment: center;
                     spacing: 3px;
@@ -176,53 +115,62 @@ export component UpdateDialog inherits Rectangle {
                             : Updater.state == 4 ? "The update didn't work" : "Archtoys \{Updater.version} is out";
                         color: Skin.text-main;
                         font-size: 21px;
-                        font-weight: 700;
+                        font-weight: 500;
                         wrap: word-wrap;
                     }
                     Text {
                         text: Updater.state == 2 ? "\{Updater.current} to \{Updater.version}"
                             : Updater.state == 3 ? "Restart Archtoys to use it" : "You have \{Updater.current}";
                         color: Skin.text-muted;
-                        font-size: 14px;
+                        font-size: 15px;
                     }
                 }
             }
 
-            // what's new
-            if Updater.state == 1 && Updater.notes.length > 0 : Rectangle {
-                background: Skin.bg-color;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Skin.border;
-                height: notes.preferred-height;
+            // what's new: a dot in the picked color before each line, the
+            // version over its lines when there are several (past 220 px it scrolls)
+            if Updater.state == 1 && Updater.changes.length > 0 : ScrollView {
+                height: Math.min(notes.preferred-height, 220px);
+                content-height: notes.preferred-height;
                 notes := VerticalLayout {
-                    padding: 14px;
-                    spacing: 6px;
-                    for line in Updater.notes : HorizontalLayout {
-                        spacing: 9px;
-                        Text {
-                            text: "•";
+                    width: parent.visible-width;
+                    spacing: 14px;
+                    for release in Updater.changes : VerticalLayout {
+                        spacing: 10px;
+                        if Updater.changes.length > 1 : Text {
+                            text: "v" + release.version;
                             color: Skin.text-muted;
                             font-size: 14px;
+                            font-weight: 500;
                         }
-                        Text {
-                            text: line;
-                            color: Skin.text-main;
-                            font-size: 14px;
-                            wrap: word-wrap;
-                            horizontal-stretch: 1;
+                        for line in release.items : HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                y: 8px;
+                                border-radius: 2px;
+                                background: Skin.aurora-accent;
+                            }
+                            Text {
+                                text: line;
+                                color: Skin.pick(#d6d7dc, #2a2c31);
+                                font-size: 15px;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
                         }
                     }
                 }
             }
 
-            // the progress, and each step
+            // the progress (mockup 23b)
             if Updater.state == 2 : VerticalLayout {
-                spacing: 10px;
+                spacing: 8px;
                 Rectangle {
                     height: 8px;
                     border-radius: 4px;
-                    background: Skin.track;
+                    background: Skin.surface-hover;
                     Rectangle {
                         x: 0;
                         width: parent.width * Math.clamp(Updater.progress, 0, 1);
@@ -235,61 +183,68 @@ export component UpdateDialog inherits Rectangle {
                     Text {
                         text: Updater.step;
                         color: Skin.text-muted;
+                        font-family: Skin.mono;
                         font-size: 13px;
                         horizontal-stretch: 1;
                     }
                     Text {
                         text: "\{Math.round(Updater.progress * 100)}%";
                         color: Skin.text-muted;
+                        font-family: Skin.mono;
                         font-size: 13px;
                     }
                 }
-                for name[i] in Updater.steps : Text {
-                    text: (i < Updater.step-index ? "✓  " : i == Updater.step-index ? "●  " : "○  ") + name;
-                    color: i < Updater.step-index ? #3fae66 : i == Updater.step-index ? Skin.text-main : Skin.text-muted;
-                    font-size: 14px;
+            }
+            // each step: running or still to come, or (failed) done and where it stopped
+            if Updater.state == 2 || (Updater.state == 4 && Updater.steps.length > 0) : VerticalLayout {
+                spacing: 12px;
+                for name[i] in Updater.steps : Step {
+                    text: name;
+                    state: i < Updater.step-index ? 2 : i > Updater.step-index ? 0 : Updater.state == 4 ? 3 : 1;
                 }
             }
 
-            if Updater.state == 4 : Text {
-                text: Updater.error;
-                color: Skin.text-main;
-                font-size: 14px;
-                wrap: word-wrap;
+            // why it didn't work (mockup 29)
+            if Updater.state == 4 : Rectangle {
+                border-radius: 10px;
+                background: #ff6b6b1a;
+                border-width: 1px;
+                border-color: #ff6b6b4d;
+                height: why.preferred-height + 24px;
+                why := Text {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    text: Updater.error;
+                    color: Skin.text-main;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
             }
 
             // the buttons
             HorizontalLayout {
                 spacing: 10px;
-                if Updater.state == 1 : Text {
+                if Updater.state == 1 : TextButton {
                     text: "Skip this version";
-                    color: skip.has-hover ? Skin.text-main : Skin.text-muted;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                    accessible-role: button;
-                    accessible-action-default => { Updater.skip(); }
-                    skip := TouchArea { clicked => { Updater.skip(); } }
+                    clicked => { Updater.skip(); }
+                }
+                if Updater.state == 4 : TextButton {
+                    text: "Release page";
+                    clicked => { Updater.release-page(); }
                 }
                 // pushes the buttons to the right
                 Rectangle { horizontal-stretch: 1; }
-                if Updater.state == 1 || Updater.state == 4 : PillButton {
-                    text: Updater.can-install ? "Release page" : "Later";
-                    height: 38px;
-                    clicked => {
-                        if Updater.can-install {
-                            Updater.release-page();
-                        } else {
-                            Updater.dialog-open = false;
-                        }
-                    }
+                if Updater.state == 1 && Updater.can-install : CardButton {
+                    text: "Release page";
+                    clicked => { Updater.release-page(); }
                 }
-                if (Updater.state == 1 && Updater.can-install) || Updater.state == 4 : PillButton {
+                if Updater.state == 1 || Updater.state == 3 || Updater.state == 4 : CardButton {
                     text: "Later";
-                    height: 38px;
                     clicked => { Updater.dialog-open = false; }
                 }
-                if Updater.state == 1 : AuroraButton {
+                if Updater.state == 1 : CardButton {
                     text: Updater.can-install ? "Update" : "Open the download page";
+                    primary: true;
                     clicked => {
                         if Updater.can-install {
                             Updater.update();
@@ -298,18 +253,18 @@ export component UpdateDialog inherits Rectangle {
                         }
                     }
                 }
-                if Updater.state == 2 : PillButton {
+                if Updater.state == 4 && Updater.can-install : CardButton {
+                    text: "Try again";
+                    primary: true;
+                    clicked => { Updater.update(); }
+                }
+                if Updater.state == 2 : CardButton {
                     text: "Hide";
-                    height: 38px;
                     clicked => { Updater.dialog-open = false; }
                 }
-                if Updater.state == 3 : PillButton {
-                    text: "Later";
-                    height: 38px;
-                    clicked => { Updater.dialog-open = false; }
-                }
-                if Updater.state == 3 : AuroraButton {
+                if Updater.state == 3 : CardButton {
                     text: "Restart now";
+                    primary: true;
                     clicked => { Updater.restart(); }
                 }
             }
