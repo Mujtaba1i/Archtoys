@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        0.9.4
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -150,6 +150,25 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Fri Dec 04 2026 Mujtaba1i <mujtaba1i@github> - 1.0.0-1
+- KDE: the frozen screen keeps the Archtoys window when Minimize on pick is off (#54)
+- CI: the benchmark checks memory over 50 runs, 4K captures and the Screen Ruler's speed, and runs on GNOME too (#55)
+- CI: the GNOME X11 checks run again
+- GNOME: the helper extension is only offered on GNOME 46 and newer
+- Updates: the update dialog shows what's new in the release (#53), and Check now still works while GitHub's API is limiting requests
+- Find the font: Google fonts download without asking GitHub's API, which allows 60 asks an hour (once used up, the guesses weren't drawn and Check now failed)
+- Text Extractor: the history and its pictures are encrypted on disk, and every entry keeps its picture for 30 days
+- Image Resizer: pictures are recognized by what they are, not their name, and the Custom window says what happens to each file
+- Screen Ruler: a measured box can be moved and resized, also with Ctrl + arrows (#56)
+- Color Picker: the scroll wheel zooms the magnifier and a middle click resets it
+- FancyZones (off until switched on): cut each screen into zones, hold Shift while dragging a window to drop it on one, use the Snap Assistant at the top of the screen or Win + arrow keys (KDE Plasma uses KWin's own tiles)
+- The new look: a sidebar, new fonts and icons, and every page redesigned in light and dark
+- README: New look in place
+- Color Picker: a search button beside the hotkey opens the color search, as Ctrl+F does
+- CI: the checks click the Screenshot switch where Home has it now, and the saved window size is above v1.0.0's smallest
+- Frozen screen: waits for GNOME on X11 to make the window full screen, instead of giving up while it's still under the top bar
+- CI: the app runs without an input method, so a dead ibus can't swallow the close button's message
+
 * Wed Dec 02 2026 Mujtaba1i <mujtaba1i@github> - 0.9.4-1
 - GNOME: the Archtoys helper, and captures without the mouse pointer on KDE and GNOME
 - CI: GNOME (Wayland, and with the helper), Awake and Image Resizer checks, and a GNOME check every 3 months
