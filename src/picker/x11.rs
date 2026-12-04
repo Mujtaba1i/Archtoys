@@ -31,7 +31,6 @@ use x11rb::{CURRENT_TIME, NONE};
 
 /// The overlay's smallest size (it gets wider for long values).
 const OVERLAY_WIDTH: i32 = 126;
-const OVERLAY_HEIGHT: i32 = 158;
 const OVERLAY_OFFSET_X: i32 = 20;
 const OVERLAY_OFFSET_Y: i32 = 20;
 
@@ -106,6 +105,9 @@ struct Input {
     left: bool,
     right: bool,
     enter: bool,
+    /// the wheel's notches (up +1, down -1), and the middle button (the zoom back to its default)
+    zoom: i32,
+    zoom_reset: bool,
     dx: i32,
     dy: i32,
 }
@@ -165,7 +167,10 @@ impl PointerGrab {
             match event {
                 Event::ButtonPress(press) => match press.detail {
                     1 => input.left = true,
+                    2 => input.zoom_reset = true,
                     3 => input.right = true,
+                    4 => input.zoom += 1,
+                    5 => input.zoom -= 1,
                     _ => {}
                 },
                 Event::KeyPress(key) => {
@@ -438,9 +443,17 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
         }
         prev_left = left;
         prev_right = right;
+        // the wheel zooms the magnifier, the middle button sets it back
+        let zoomed = input.zoom != 0 || input.zoom_reset;
+        if input.zoom_reset {
+            super::set_zoom(0);
+        }
+        if input.zoom != 0 {
+            super::step_zoom(input.zoom);
+        }
 
-        // Redraw only when the position or the pixels changed.
-        let changed = last.as_ref().map(|(lx, ly, la)| *lx != x || *ly != y || *la != area).unwrap_or(true);
+        // Redraw only when the position, the pixels or the zoom changed.
+        let changed = zoomed || last.as_ref().map(|(lx, ly, la)| *lx != x || *ly != y || *la != area).unwrap_or(true);
         if changed {
             *newest.lock().unwrap() = Some((rgb, area.clone(), x, y));
             if queued.swap(true, Ordering::SeqCst) {
@@ -466,12 +479,14 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
                 }
                 if let Some(overlay) = overlay_weak.upgrade() {
                     overlay.set_magnifier(magnifier_image(&area_for_ui, MAGNIFIER_RADIUS));
+                    overlay.set_magnifier_zoom(super::zoom());
                     overlay.set_preview_color(Color::from_rgb_u8(rgb.0, rgb.1, rgb.2));
                     overlay.set_preview_hex(preview_text(rgb));
+                    overlay.set_preview_name(crate::names::display_name(rgb).into());
                     let scale = overlay.window().scale_factor();
                     // the overlay is wider for long values (logical size, so it's right before the first draw too)
                     let w = (overlay.get_card_width() * scale).ceil() as i32;
-                    let h = (OVERLAY_HEIGHT as f32 * scale).ceil() as i32;
+                    let h = (overlay.get_card_height() * scale).ceil() as i32;
                     let monitor = monitor_at(&monitors, x, y, screen);
                     let (pos_x, pos_y) = overlay_position(x, y, w.max(OVERLAY_WIDTH), h, monitor);
                     overlay.window().set_position(LogicalPosition::new(pos_x as f32 / scale, pos_y as f32 / scale));

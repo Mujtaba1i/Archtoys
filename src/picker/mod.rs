@@ -251,18 +251,44 @@ pub(crate) fn center_rgb(area: &[u8], radius: i32) -> Rgb {
     (area[i], area[i + 1], area[i + 2])
 }
 
-/// How much the magnifier enlarges: each pixel is a 10 x 10 block (110 px for 11 pixels).
-pub(crate) const MAGNIFIER_ZOOM: usize = 10;
+/// How much the magnifier enlarges: each pixel a block this many pixels wide
+/// (10: 110 px for 11 pixels). The scroll wheel changes it while picking,
+/// the middle button sets it back (v1.0.0); the preview stays between 66
+/// and 220 px. Remembered in config.json (picker_zoom).
+pub(crate) const MAGNIFIER_ZOOM: i32 = 16;
+pub(crate) const ZOOM_MIN: i32 = 6;
+pub(crate) const ZOOM_MAX: i32 = 24;
+pub(crate) const ZOOM_STEP: i32 = 2;
+static ZOOM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(MAGNIFIER_ZOOM);
+
+pub(crate) fn zoom() -> i32 {
+    ZOOM.load(Ordering::Relaxed)
+}
+
+/// Sets the zoom (kept within its limits); 0 sets it back to the default.
+pub(crate) fn set_zoom(zoom: i32) {
+    let z = if zoom == 0 { MAGNIFIER_ZOOM } else { zoom.clamp(ZOOM_MIN, ZOOM_MAX) };
+    ZOOM.store(z, Ordering::Relaxed);
+}
+
+/// The wheel: up (+1) enlarges, down (-1) shrinks, one step at a time.
+pub(crate) fn step_zoom(direction: i32) {
+    set_zoom(zoom() + direction.signum() * ZOOM_STEP);
+}
 
 /// The area already enlarged, each pixel a whole block: Slint's own scaling
 /// of a tiny image drifts (its blocks came out 11, 10, ... 7 wide), which put
 /// the marker 2 px off the pixel it picks.
 pub(crate) fn magnifier_image(area: &[u8], radius: i32) -> slint::Image {
+    magnifier_image_at(area, radius, zoom() as usize)
+}
+
+fn magnifier_image_at(area: &[u8], radius: i32, zoom: usize) -> slint::Image {
     let size = (2 * radius + 1) as usize;
-    let big = size * MAGNIFIER_ZOOM;
+    let big = size * zoom;
     let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(big as u32, big as u32);
     for (i, px) in buffer.make_mut_slice().iter_mut().enumerate() {
-        let (x, y) = ((i % big) / MAGNIFIER_ZOOM, (i / big) / MAGNIFIER_ZOOM);
+        let (x, y) = ((i % big) / zoom, (i / big) / zoom);
         let k = (y * size + x) * 4;
         *px = slint::Rgba8Pixel { r: area[k], g: area[k + 1], b: area[k + 2], a: area[k + 3] };
     }
@@ -286,11 +312,34 @@ mod tests {
     }
 
     #[test]
+    fn the_zoom_stays_within_its_limits_and_resets() {
+        set_zoom(10);
+        step_zoom(1);
+        assert_eq!(zoom(), 12);
+        for _ in 0..20 {
+            step_zoom(1);
+        }
+        assert_eq!(zoom(), ZOOM_MAX);
+        for _ in 0..20 {
+            step_zoom(-1);
+        }
+        assert_eq!(zoom(), ZOOM_MIN);
+        set_zoom(0);
+        assert_eq!(zoom(), MAGNIFIER_ZOOM);
+        set_zoom(99);
+        assert_eq!(zoom(), ZOOM_MAX);
+        set_zoom(MAGNIFIER_ZOOM);
+        // bigger blocks, a bigger preview: 11 pixels at 14 px is 154 px
+        let area = vec![80u8; 11 * 11 * 4];
+        assert_eq!(magnifier_image_at(&area, 5, 14).size().width, 154);
+    }
+
+    #[test]
     fn the_magnifier_is_whole_blocks() {
         // 3x3: the center pixel white, the rest gray
         let mut area = vec![80u8; 3 * 3 * 4];
         area[16..20].copy_from_slice(&[255, 255, 255, 255]);
-        let img = magnifier_image(&area, 1);
+        let img = magnifier_image_at(&area, 1, 10);
         let buf = img.to_rgba8().unwrap();
         assert_eq!((buf.width(), buf.height()), (30, 30));
         let at = |x: usize, y: usize| buf.as_slice()[y * 30 + x].r;

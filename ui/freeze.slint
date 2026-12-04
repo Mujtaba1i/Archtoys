@@ -6,12 +6,15 @@
 import { Skin, RingGlow } from "common.slint";
 import { RulerOverlay, RulerBar, RulerLabel } from "ruler.slint";
 
-// --- Pixel magnifier: 11x11 pixels shown 10x larger, center pixel outlined ---
+// --- Pixel magnifier: 11x11 pixels shown `zoom` times larger (16 at first;
+// the scroll wheel changes it while picking), a line between them, the center
+// pixel outlined (mockup 17) ---
 component Magnifier inherits Rectangle {
     in property <image> source;
-    width: 110px;
-    height: 110px;
-    border-radius: 6px;
+    in property <int> zoom: 16;
+    width: root.zoom * 11px;
+    height: root.zoom * 11px;
+    border-radius: 10px;
     clip: true;
     background: #000000;
 
@@ -21,6 +24,22 @@ component Magnifier inherits Rectangle {
         source: root.source;
         image-fit: fill;
         image-rendering: pixelated;
+    }
+    // the mockup's 1 px gaps: the card's color 12% darker
+    property <color> gap: #000000.mix(Skin.surface, 0.12);
+    for i in 10 : Rectangle {
+        x: (i + 1) * root.zoom * 1px - 1px;
+        y: 0;
+        width: 1px;
+        height: root.height;
+        background: root.gap;
+    }
+    for i in 10 : Rectangle {
+        x: 0;
+        y: (i + 1) * root.zoom * 1px - 1px;
+        width: root.width;
+        height: 1px;
+        background: root.gap;
     }
     // the round corners when drawn on the CPU (it clips square): the preview
     // card's color over the image's corners
@@ -32,87 +51,141 @@ component Magnifier inherits Rectangle {
         height: parent.height + 6px;
         border-radius: root.border-radius + 3px;
         border-width: 3px;
-        border-color: Skin.pick(#1f1f1fe6, #ffffffeb);
+        border-color: Skin.surface;
     }
-    // outline of the pixel that will be picked
+    // the pixel that will be picked: a 2 px dark ring in a 1.5 px white one
     Rectangle {
-        x: 49px;
-        y: 49px;
-        width: 12px;
-        height: 12px;
-        border-width: 1px;
+        x: root.zoom * 5px - 2.5px;
+        y: root.zoom * 5px - 2.5px;
+        width: root.zoom * 1px + 3px;
+        height: root.zoom * 1px + 3px;
+        border-width: 1.5px;
         border-color: #ffffff;
         Rectangle {
-            x: 1px;
-            y: 1px;
-            width: 10px;
-            height: 10px;
-            border-width: 1px;
-            border-color: #000000;
+            x: 1.5px;
+            y: 1.5px;
+            width: root.zoom * 1px;
+            height: root.zoom * 1px;
+            border-width: 2px;
+            border-color: #121315;
         }
     }
 }
 
-// --- Preview card: magnifier + swatch + the value in the first format (both pickers) ---
+// --- Preview card: magnifier, swatch, the value in the first format and the
+// color's name (both pickers, mockup 17) ---
 component PreviewCard inherits Rectangle {
     in property <image> magnifier;
+    in property <int> zoom: 16;
     in property <color> preview-color;
     in property <string> preview-hex;
+    in property <string> preview-name;
 
     // wider for long values (CMYK, HSL ...); an even number of pixels, so the
     // centred magnifier sits on whole pixels (else OpenGL blurs its marker)
-    width: 2px * Math.ceil(max(126px, value.preferred-width + 46px) / 2px);
-    height: 158px;
-    border-radius: 8px;
-    // drawn on the CPU, the glow's cover paints it (once: it's see-through)
-    background: Skin.real-shadows ? Skin.pick(#1f1f1fe6, #ffffffeb) : transparent;
+    width: 2px * Math.ceil(max(root.zoom * 11px + 16px, value.preferred-width + 54px, name.preferred-width + 54px) / 2px);
+    height: body.preferred-height;
+    border-radius: 16px;
+    // drawn on the CPU, the glow's cover paints it
+    background: Skin.real-shadows ? Skin.surface : transparent;
     border-width: 1px;
-    border-color: Skin.real-shadows ? #00000030 : transparent;
-    drop-shadow-blur: 10px;
-    drop-shadow-color: Skin.real-shadows ? #00000060 : transparent;
+    border-color: Skin.real-shadows ? Skin.pick(#ecedf01f, #16171a1f) : transparent;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 18px;
+    drop-shadow-color: Skin.real-shadows ? #00000080 : transparent;
     RingGlow {
         width: root.width;
         height: root.height;
-        glow: #00000060;
-        blur: 10px;
+        glow: #00000080;
+        blur: 20px;
+        offset-y: 8px;
         radius: root.border-radius;
-        cover: Skin.pick(#1f1f1fe6, #ffffffeb);
-        cover-border: #00000030;
-        cover-border-width: root.border-width;
+        cover: Skin.surface;
+        cover-border: Skin.pick(#ecedf01f, #16171a1f);
+        cover-border-width: 1px;
     }
 
-    VerticalLayout {
+    body := VerticalLayout {
         padding: 8px;
         spacing: 8px;
         HorizontalLayout {
             alignment: center;
-            Magnifier { source: root.magnifier; }
+            Magnifier { source: root.magnifier; zoom: root.zoom; }
         }
         HorizontalLayout {
-            spacing: 8px;
-            Rectangle {
-                width: 22px;
-                height: 22px;
-                border-radius: 4px;
-                background: root.preview-color;
-                border-width: 1px;
-                border-color: Skin.pick(#ffffff40, #00000026);
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-top: 2px;
+            padding-bottom: 4px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 7px;
+                    background: root.preview-color;
+                    border-width: 1px;
+                    border-color: #ffffff33;
+                }
             }
-            value := Text {
-                text: root.preview-hex;
-                color: Skin.text-main;
-                font-size: 13px;
-                font-weight: 600;
-                vertical-alignment: center;
+            VerticalLayout {
+                alignment: center;
+                value := Text {
+                    text: root.preview-hex;
+                    color: Skin.text-main;
+                    font-family: Skin.mono;
+                    font-size: 17px;
+                    font-weight: 500;
+                }
+                name := Text {
+                    visible: root.preview-name != "";
+                    height: root.preview-name != "" ? self.preferred-height : 0px;
+                    text: root.preview-name;
+                    color: Skin.text-muted;
+                    font-size: 12px;
+                }
             }
         }
+    }
+}
+
+// A key in a hint (the mockups' kbd: padding 2px 7px, a faint ring, a dark line
+// at the bottom). Keycaps needs the main window's Keys, so its own here.
+component Kbd inherits Rectangle {
+    in property <string> text;
+    width: label.preferred-width + 14px;
+    height: 20px;
+    border-radius: 6px;
+    background: Skin.pick(#1a1a1c, #c5c5c3);
+    Rectangle {
+        y: 0;
+        height: parent.height - 1px;
+        border-radius: 6px;
+        background: Skin.pick(#333438, #e1e1df);
+    }
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 5px;
+        background: Skin.control;
+    }
+    label := Text {
+        text: root.text;
+        color: Skin.text-main;
+        font-family: Skin.mono;
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
     }
 }
 
 // --- Live Picker Overlay (X11: follows the cursor) ---
 export component PickerOverlay inherits Window {
     width: card.width;
-    height: 158px;
+    height: card.height;
     background: #00000000;
     no-frame: true;
     always-on-top: true;
@@ -120,13 +193,18 @@ export component PickerOverlay inherits Window {
     in-out property <color> preview-color: #ffffff;
     in-out property <string> preview-hex: "#ffffff";
     in-out property <image> magnifier;
+    in-out property <int> magnifier-zoom: 16;
+    in-out property <string> preview-name;
     // wider for long values; Rust needs it to keep the overlay on the monitor
     out property <length> card-width: card.width;
+    out property <length> card-height: card.height;
 
     card := PreviewCard {
         magnifier: root.magnifier;
+        zoom: root.magnifier-zoom;
         preview-color: root.preview-color;
         preview-hex: root.preview-hex;
+        preview-name: root.preview-name;
     }
 }
 
@@ -162,7 +240,7 @@ export struct TextBox {
     h: length,
 }
 
-// A button on the capture toolbar (always dark: it sits on the screenshot).
+// A button on Text Extractor's toolbar (mockup 26): Copy light, the others flat.
 component CaptureButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
@@ -171,33 +249,133 @@ component CaptureButton inherits Rectangle {
     in property <string> mark;
     out property <bool> hovered: touch.has-hover;
     callback clicked;
-    height: 38px;
-    width: row.preferred-width + 30px;
-    border-radius: 10px;
-    background: root.primary ? (touch.has-hover ? #2a9be0 : #1e8ccf) : (touch.has-hover && root.enabled ? Skin.surface-hover : Skin.surface);
+    height: 36px;
+    width: row.preferred-width + (root.primary ? 28px : 24px);
+    border-radius: 9px;
+    background: root.primary ? (touch.has-hover ? Skin.primary-bg.darker(0.07) : Skin.primary-bg)
+        : touch.has-hover && root.enabled ? Skin.surface-hover : transparent;
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
+    property <color> ink: root.primary ? Skin.primary-ink : root.enabled ? Skin.text-main : Skin.text-faint;
     row := HorizontalLayout {
         alignment: center;
-        spacing: 8px;
+        spacing: 6px;
         if root.mark != "" : Text {
             text: root.mark;
-            color: root.primary ? #ffffff : root.enabled ? Skin.text-main : Skin.pick(#6b7080, #9aa0aa);
-            font-size: 17px;
-            font-weight: 700;
-            font-family: "Noto Serif";
+            color: root.ink;
+            font-size: 14px;
+            font-weight: 600;
+            font-family: "Source Serif 4";
             vertical-alignment: center;
         }
         Text {
             text: root.text;
-            color: root.primary ? #ffffff : root.enabled ? Skin.text-main : Skin.pick(#6b7080, #9aa0aa);
-            font-size: 15px;
-            font-weight: 600;
+            color: root.ink;
+            font-size: 14px;
+            font-weight: root.primary ? 500 : 400;
             vertical-alignment: center;
         }
     }
     touch := TouchArea { clicked => { if root.enabled { root.clicked(); } } }
+}
+
+// The frame of a hint: at the bottom, a bar running out under the line.
+component ToastFrame inherits Rectangle {
+    in property <float> left;
+    in property <length> content-width;
+    width: root.content-width;
+    height: 46px;
+    border-radius: 12px;
+    background: Skin.pick(#1a1b1ef5, #fffffff5);
+    border-width: 1px;
+    border-color: Skin.pick(#ecedf01f, #16171a1f);
+    drop-shadow-blur: 32px;
+    drop-shadow-offset-y: 12px;
+    drop-shadow-color: Skin.real-shadows ? #00000080 : transparent;
+    clip: true;
+    @children
+    Rectangle {
+        // shortcut: inset by the corner radius, as a radius clip draws square here
+        x: 12px;
+        y: 44px;
+        width: (parent.width - 24px) * root.left;
+        height: 2px;
+        background: Skin.aurora-accent;
+    }
+}
+
+// How to use it, at the bottom for 7 s with a bar running out: 0 the color
+// picker (mockup 17), 1 Text Extractor (26), 2 Screenshot to clipboard (19).
+component HintToast inherits Rectangle {
+    in property <int> kind;
+    property <bool> over;
+    property <float> left: 1;
+    init => { self.left = 0; }
+    animate left { duration: 7s; }
+    Timer {
+        interval: 7s;
+        running: !root.over;
+        triggered => { root.over = true; }
+    }
+    if !root.over : Rectangle {
+        if root.kind == 0 : ToastFrame {
+            left: root.left;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 28px;
+            content-width: r0.preferred-width;
+            r0 := HorizontalLayout {
+                y: 0;
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "Click to pick."; }
+                VerticalLayout { alignment: center; Kbd { text: "←"; } }
+                VerticalLayout { alignment: center; Kbd { text: "→"; } }
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "move one pixel,"; }
+                VerticalLayout { alignment: center; Kbd { text: "Enter"; } }
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "picks,"; }
+                VerticalLayout { alignment: center; Kbd { text: "Esc"; } }
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "cancels"; }
+            }
+        }
+        if root.kind == 1 : ToastFrame {
+            left: root.left;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 28px;
+            content-width: r1.preferred-width;
+            r1 := HorizontalLayout {
+                y: 0;
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                VerticalLayout { alignment: center; Kbd { text: "Enter"; } }
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "copies,"; }
+                VerticalLayout { alignment: center; Kbd { text: "Shift"; } }
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "+ drag moves the box,"; }
+                VerticalLayout { alignment: center; Kbd { text: "Esc"; } }
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "cancels"; }
+            }
+        }
+        if root.kind == 2 : ToastFrame {
+            left: root.left;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 28px;
+            content-width: r2.preferred-width;
+            r2 := HorizontalLayout {
+                y: 0;
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "Drag over what to copy,"; }
+                VerticalLayout { alignment: center; Kbd { text: "Esc"; } }
+                Text { color: Skin.text-main; font-size: 14px; vertical-alignment: center; text: "cancels"; }
+            }
+        }
+    }
 }
 
 export component FreezePickerWindow inherits Window {
@@ -217,8 +395,13 @@ export component FreezePickerWindow inherits Window {
     in-out property <int> clip-width;
     in-out property <int> clip-height;
     in-out property <image> magnifier;
+    in-out property <int> magnifier-zoom: 16;
+    // the color picker's magnifier: +1 bigger, -1 smaller, 0 back to the default
+    callback zoom-step(int);
     in-out property <color> preview-color: #000000;
     in-out property <string> preview-hex: "";
+    // "Flamingo Pink", "≈ Hot Pink"
+    in-out property <string> preview-name;
     in-out property <length> cursor-x: -1000px;
     in-out property <length> cursor-y: -1000px;
     // the arrow keys moved the pick point (the mouse pointer stays where it is)
@@ -228,8 +411,6 @@ export component FreezePickerWindow inherits Window {
     // reading the text (Tesseract is running)
     in property <bool> busy: false;
     in property <string> busy-text: "Reading…";
-    // the hint before a drag (the Screenshot to clipboard Micro-toy has its own)
-    in property <string> drag-hint: "Drag over the text · Shift moves the box · Esc cancels";
     // the Screenshot to clipboard Micro-toy: letting go copies the area at
     // once, nothing else (no moving the box with Shift or the arrows, no Enter)
     in property <bool> quick-copy: false;
@@ -280,6 +461,51 @@ export component FreezePickerWindow inherits Window {
     callback ruler-keep();
     // the box being dragged or moved (Bounds); `done` once let go
     callback ruler-box(length, length, length, length, bool);
+    // a press on a kept box (Bounds): Rust makes it the one being edited and
+    // puts it in sel-x/y/w/h; false when no kept box is there (v1.0.0, issue #56)
+    callback ruler-grab(length, length) -> bool;
+    // editing the box after it was drawn: 0 drawing a new one, 1 moving it,
+    // 2 to 9 resizing it by a handle (handle + 2: 0 top left, then clockwise)
+    property <int> edit: 0;
+    property <bool> editable: root.ruler-mode && root.ruler-tool == 0 && root.has-selection;
+    // the handle under a point of the box being edited, -1 for none (a corner
+    // within 8 px, else a side within 6 px)
+    pure function handle-at(px: length, py: length) -> int {
+        if !root.editable { return -1; }
+        if Math.abs(px - root.sel-x) < 8px && Math.abs(py - root.sel-y) < 8px { return 0; }
+        if Math.abs(px - root.sel-x - root.sel-w) < 8px && Math.abs(py - root.sel-y) < 8px { return 2; }
+        if Math.abs(px - root.sel-x - root.sel-w) < 8px && Math.abs(py - root.sel-y - root.sel-h) < 8px { return 4; }
+        if Math.abs(px - root.sel-x) < 8px && Math.abs(py - root.sel-y - root.sel-h) < 8px { return 6; }
+        let along-x = px > root.sel-x && px < root.sel-x + root.sel-w;
+        let along-y = py > root.sel-y && py < root.sel-y + root.sel-h;
+        if along-x && Math.abs(py - root.sel-y) < 6px { return 1; }
+        if along-y && Math.abs(px - root.sel-x - root.sel-w) < 6px { return 3; }
+        if along-x && Math.abs(py - root.sel-y - root.sel-h) < 6px { return 5; }
+        if along-y && Math.abs(px - root.sel-x) < 6px { return 7; }
+        -1
+    }
+    pure function inside(px: length, py: length) -> bool {
+        root.editable && px > root.sel-x && px < root.sel-x + root.sel-w && py > root.sel-y && py < root.sel-y + root.sel-h
+    }
+    // resizes the box by handle `h`, the mouse moved by (dx, dy); never under 4 px
+    function resize-by(h: int, dx: length, dy: length) {
+        if h == 0 || h == 6 || h == 7 {
+            let w = Math.max(4px, root.sel-w - dx);
+            root.sel-x += root.sel-w - w;
+            root.sel-w = w;
+        }
+        if h == 2 || h == 3 || h == 4 {
+            root.sel-w = Math.max(4px, root.sel-w + dx);
+        }
+        if h == 0 || h == 1 || h == 2 {
+            let hh = Math.max(4px, root.sel-h - dy);
+            root.sel-y += root.sel-h - hh;
+            root.sel-h = hh;
+        }
+        if h == 4 || h == 5 || h == 6 {
+            root.sel-h = Math.max(4px, root.sel-h + dy);
+        }
+    }
     // dragging a box: Text Extractor's selection, or the ruler's Bounds
     property <bool> drags: root.text-mode || (root.ruler-mode && root.ruler-tool == 0);
     // "copy", "line" (as one line), "open" (in the app)
@@ -311,7 +537,14 @@ export component FreezePickerWindow inherits Window {
     }
 
     area := TouchArea {
-        mouse-cursor: crosshair;
+        // over the box being edited: move or resize, by the handle under the mouse
+        property <int> hover-handle: root.handle-at(self.mouse-x, self.mouse-y);
+        mouse-cursor: root.edit == 1 ? move
+            : self.hover-handle == 0 || self.hover-handle == 4 ? nwse-resize
+            : self.hover-handle == 2 || self.hover-handle == 6 ? nesw-resize
+            : self.hover-handle == 1 || self.hover-handle == 5 ? ns-resize
+            : self.hover-handle == 3 || self.hover-handle == 7 ? ew-resize
+            : root.inside(self.mouse-x, self.mouse-y) ? move : crosshair;
         // text capture: where the drag started, and the mouse's last place
         property <length> anchor-x;
         property <length> anchor-y;
@@ -338,14 +571,30 @@ export component FreezePickerWindow inherits Window {
                 root.ruler-tolerance-step(event.delta-y > 0 ? 1 : -1);
                 return accept;
             }
+            // the color picker: the wheel zooms the magnifier (up: bigger)
+            if !root.ruler-mode && !root.text-mode && event.delta-y != 0 {
+                root.zoom-step(event.delta-y > 0 ? 1 : -1);
+                return accept;
+            }
             reject
         }
         pointer-event(event) => {
+            if !root.ruler-mode && !root.text-mode && event.button == PointerEventButton.middle && event.kind == PointerEventKind.down {
+                root.zoom-step(0);
+            }
             if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
                 root.cancel-pick();
             }
             if root.drags && root.ruler-mode && event.modifiers.shift && event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 root.ruler-keep();
+            } else if root.ruler-mode && root.ruler-tool == 0 && event.button == PointerEventButton.left && event.kind == PointerEventKind.down
+                && (root.handle-at(self.mouse-x, self.mouse-y) >= 0 || root.inside(self.mouse-x, self.mouse-y) || root.ruler-grab(self.mouse-x, self.mouse-y)) {
+                // the box drawn (or a kept one): move it, or resize it by a handle
+                let h = root.handle-at(self.mouse-x, self.mouse-y);
+                root.edit = h >= 0 ? h + 2 : 1;
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+                root.selecting = true;
             } else if root.drags && event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 self.anchor-x = self.mouse-x;
                 self.anchor-y = self.mouse-y;
@@ -363,7 +612,17 @@ export component FreezePickerWindow inherits Window {
                 }
             }
             // Shift held while dragging moves the rectangle instead of resizing it
-            if root.drags && root.selecting && event.kind == PointerEventKind.move {
+            if root.edit > 0 && root.selecting && event.kind == PointerEventKind.move {
+                if root.edit == 1 {
+                    root.sel-x += self.mouse-x - self.last-x;
+                    root.sel-y += self.mouse-y - self.last-y;
+                } else {
+                    root.resize-by(root.edit - 2, self.mouse-x - self.last-x, self.mouse-y - self.last-y);
+                }
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+                root.ruler-box(root.sel-x, root.sel-y, root.sel-w, root.sel-h, false);
+            } else if root.drags && root.selecting && event.kind == PointerEventKind.move {
                 if event.modifiers.shift && !root.quick-copy {
                     root.sel-x += self.mouse-x - self.last-x;
                     root.sel-y += self.mouse-y - self.last-y;
@@ -381,7 +640,12 @@ export component FreezePickerWindow inherits Window {
                     root.ruler-box(root.sel-x, root.sel-y, root.sel-w, root.sel-h, false);
                 }
             }
-            if root.drags && root.selecting && event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+            if root.edit > 0 && event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                root.edit = 0;
+                root.selecting = false;
+                root.has-selection = true;
+                root.ruler-box(root.sel-x, root.sel-y, root.sel-w, root.sel-h, true);
+            } else if root.drags && root.selecting && event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
                 root.selecting = false;
                 if root.sel-w >= 4px && root.sel-h >= 4px {
                     root.has-selection = true;
@@ -438,6 +702,16 @@ export component FreezePickerWindow inherits Window {
             }
             if root.ruler-mode {
                 if event.modifiers.control {
+                    // Ctrl+arrows: the box in Bounds grows or shrinks by one pixel (ten with Shift)
+                    if root.editable && (event.text == Key.LeftArrow || event.text == Key.RightArrow || event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                        let step = event.modifiers.shift ? 10px : 1px;
+                        if event.text == Key.RightArrow { root.sel-w += step; }
+                        if event.text == Key.LeftArrow { root.sel-w = Math.max(4px, root.sel-w - step); }
+                        if event.text == Key.DownArrow { root.sel-h += step; }
+                        if event.text == Key.UpArrow { root.sel-h = Math.max(4px, root.sel-h - step); }
+                        root.ruler-box(root.sel-x, root.sel-y, root.sel-w, root.sel-h, true);
+                        return accept;
+                    }
                     if event.text == "1" { root.ruler-tool-picked(0); return accept; }
                     if event.text == "2" { root.ruler-tool-picked(1); return accept; }
                     if event.text == "3" { root.ruler-tool-picked(2); return accept; }
@@ -518,63 +792,73 @@ export component FreezePickerWindow inherits Window {
     // --- text capture: dim the rest, outline the selection and the words ---
     if root.text-mode && root.ready : text-overlay := Rectangle {
         property <bool> shown: root.selecting || root.has-selection;
-        property <color> dim: #00000066;
+        // the mockups' rgba(8,9,10,0.55) (Screenshot) and 0.5 (Text Extractor)
+        property <color> dim: root.quick-copy ? #08090a8c : #08090a80;
         // nothing selected yet: the whole screen a little darker
-        if !text-overlay.shown : Rectangle { background: #00000040; }
+        if !text-overlay.shown : Rectangle { background: #08090a40; }
         if text-overlay.shown : Rectangle { x: 0; y: 0; width: root.width; height: root.sel-y; background: text-overlay.dim; }
         if text-overlay.shown : Rectangle { x: 0; y: root.sel-y + root.sel-h; width: root.width; height: root.height - root.sel-y - root.sel-h; background: text-overlay.dim; }
         if text-overlay.shown : Rectangle { x: 0; y: root.sel-y; width: root.sel-x; height: root.sel-h; background: text-overlay.dim; }
         if text-overlay.shown : Rectangle { x: root.sel-x + root.sel-w; y: root.sel-y; width: root.width - root.sel-x - root.sel-w; height: root.sel-h; background: text-overlay.dim; }
 
-        for word in root.words : Rectangle {
-            x: word.x;
-            y: word.y;
-            width: word.w;
-            height: word.h;
-            border-radius: 2px;
-            border-width: 1px;
-            border-color: #1e8ccfe6;
-            background: #1e8ccf24;
-        }
-
-        if text-overlay.shown : Rectangle {
-            x: root.sel-x - 2px;
-            y: root.sel-y - 2px;
-            width: root.sel-w + 4px;
-            height: root.sel-h + 4px;
+        // Text Extractor: a 1.5 px line in the accent, round corners (mockup 26)
+        if text-overlay.shown && !root.quick-copy : Rectangle {
+            x: root.sel-x;
+            y: root.sel-y;
+            width: root.sel-w;
+            height: root.sel-h;
             border-radius: 4px;
-            border-width: 2px;
-            border-color: #1e8ccf;
+            border-width: 1.5px;
+            border-color: Skin.aurora-accent;
         }
-        // the selection's size
-        if text-overlay.shown && root.sel-w > 60px : Rectangle {
-            x: root.sel-x + root.sel-w - self.width;
-            y: root.sel-y - self.height - 6px < 0 ? root.sel-y + 6px : root.sel-y - self.height - 6px;
-            width: size-text.preferred-width + 12px;
-            height: 22px;
-            border-radius: 7px;
-            background: #1e8ccf;
+        // Screenshot: a thin white line, accent corners and the size in pixels (mockup 19)
+        if text-overlay.shown && root.quick-copy : Rectangle {
+            x: root.sel-x;
+            y: root.sel-y;
+            width: root.sel-w;
+            height: root.sel-h;
+            border-width: 1px;
+            border-color: #ffffffcc;
+            for c in 4 : Rectangle {
+                property <bool> right: Math.mod(c, 2) == 1;
+                property <bool> bottom: c >= 2;
+                x: self.right ? parent.width - 12px : -2px;
+                y: self.bottom ? parent.height - 12px : -2px;
+                width: 14px;
+                height: 14px;
+                Rectangle { x: parent.right ? 11px : 0; y: 0; width: 3px; height: 14px; background: Skin.aurora-accent; }
+                Rectangle { x: 0; y: parent.bottom ? 11px : 0; width: 14px; height: 3px; background: Skin.aurora-accent; }
+            }
+        }
+        if text-overlay.shown && root.quick-copy && root.sel-w > 40px : Rectangle {
+            x: root.sel-x;
+            y: root.sel-y - 32px < 0 ? root.sel-y + 8px : root.sel-y - 32px;
+            width: size-text.preferred-width + 16px;
+            height: size-text.preferred-height + 6px;
+            border-radius: 6px;
+            background: #111418;
             size-text := Text {
-                text: Math.round(root.sel-w / 1px) + " × " + Math.round(root.sel-h / 1px);
+                text: Math.round(root.sel-w / 1phx) + " × " + Math.round(root.sel-h / 1phx);
                 color: #ffffff;
-                font-size: 12px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+                font-family: Skin.mono;
+                font-size: 13px;
+                font-weight: 500;
             }
         }
 
         // under the selection, or above it near the bottom of the screen
-        property <length> bar-y: root.sel-y + root.sel-h + 10px + 52px > root.height ? root.sel-y - 10px - 52px : root.sel-y + root.sel-h + 10px;
+        property <length> bar-y: root.sel-y + root.sel-h + 12px + 48px > root.height ? root.sel-y - 12px - 48px : root.sel-y + root.sel-h + 12px;
         // the note, at the bottom of the screen for a few seconds
         if root.text-note != "" : Rectangle {
             x: (root.width - self.width) / 2;
-            y: root.height - self.height - 36px;
+            // above the hint at the bottom
+            y: root.height - self.height - 86px;
             width: note-label.preferred-width + 32px;
             height: 40px;
             border-radius: 12px;
-            background: Skin.surface;
+            background: Skin.pick(#1a1b1ef5, #fffffff5);
             border-width: 1px;
-            border-color: Skin.border;
+            border-color: Skin.pick(#ecedf01f, #16171a1f);
             note-label := Text {
                 text: root.text-note;
                 color: Skin.text-main;
@@ -589,9 +873,9 @@ export component FreezePickerWindow inherits Window {
             width: busy-label.preferred-width + 32px;
             height: 42px;
             border-radius: 12px;
-            background: Skin.surface;
+            background: Skin.pick(#1a1b1ef5, #fffffff5);
             border-width: 1px;
-            border-color: Skin.border;
+            border-color: Skin.pick(#ecedf01f, #16171a1f);
             busy-label := Text {
                 text: root.busy-text;
                 color: Skin.text-main;
@@ -604,32 +888,39 @@ export component FreezePickerWindow inherits Window {
             x: Math.max(8px, Math.min(root.sel-x, root.width - self.width - 8px));
             y: text-overlay.bar-y;
             width: bar.preferred-width;
-            height: 52px;
-            border-radius: 14px;
-            background: Skin.surface;
+            height: 48px;
+            border-radius: 12px;
+            background: Skin.pick(#1a1b1ef5, #fffffff5);
             border-width: 1px;
-            border-color: Skin.border;
+            border-color: Skin.pick(#ecedf01f, #16171a1f);
+            drop-shadow-blur: 36px;
+            drop-shadow-offset-y: 14px;
+            drop-shadow-color: Skin.real-shadows ? #00000080 : transparent;
             bar := HorizontalLayout {
-                padding: 7px;
-                padding-right: 14px;
-                spacing: 7px;
-                CaptureButton { text: "Copy"; primary: true; clicked => { root.tool("copy"); } }
-                CaptureButton { text: "Copy as one line"; clicked => { root.tool("line"); } }
-                CaptureButton { text: "Open"; clicked => { root.tool("open"); } }
-                find-font := CaptureButton { mark: "Aa"; text: "Find font"; enabled: root.font-ok; clicked => { root.tool("font"); } }
+                padding-left: 14px;
+                padding-right: 6px;
+                spacing: 6px;
+                alignment: start;
                 Text {
                     text: root.tools-info;
                     color: Skin.text-muted;
-                    font-size: 14px;
+                    font-family: Skin.mono;
+                    font-size: 13px;
                     vertical-alignment: center;
                 }
+                // the mockup's margin-right: 6px after the info
+                Rectangle { width: 0px; }
+                VerticalLayout { alignment: center; CaptureButton { text: "Copy"; primary: true; clicked => { root.tool("copy"); } } }
+                VerticalLayout { alignment: center; CaptureButton { text: "Copy as one line"; clicked => { root.tool("line"); } } }
+                VerticalLayout { alignment: center; CaptureButton { text: "Open"; clicked => { root.tool("open"); } } }
+                ff := VerticalLayout { alignment: center; find-font := CaptureButton { mark: "Aa"; text: "Find font"; enabled: root.font-ok; clicked => { root.tool("font"); } } }
             }
             // why Find font is grayed out, in a bubble above it (changing the
             // toolbar's text would move the button away from the mouse)
             if find-font.hovered && !root.font-ok : Rectangle {
                 width: why.preferred-width + 24px;
                 height: 34px;
-                x: bar.x + find-font.x + (find-font.width - self.width) / 2;
+                x: bar.x + ff.x + (find-font.width - self.width) / 2;
                 y: -self.height - 8px;
                 border-radius: 10px;
                 background: Skin.surface;
@@ -644,21 +935,6 @@ export component FreezePickerWindow inherits Window {
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-            }
-        }
-        if !root.selecting && !root.has-selection : Rectangle {
-            x: (root.width - self.width) / 2;
-            y: root.height - self.height - 40px;
-            width: hint.preferred-width + 36px;
-            height: 42px;
-            border-radius: 21px;
-            background: Skin.pick(#111216d9, #ffffffe6);
-            hint := Text {
-                text: root.drag-hint;
-                color: Skin.text-main;
-                font-size: 15px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
             }
         }
     }
@@ -683,14 +959,23 @@ export component FreezePickerWindow inherits Window {
 
     if root.preview-hex != "" && !root.text-mode : PreviewCard {
         magnifier: root.magnifier;
+        zoom: root.magnifier-zoom;
         preview-color: root.preview-color;
         preview-hex: root.preview-hex;
-        // beside the cursor; flips to the other side near the screen edges
-        // on whole pixels (the cursor is a pixel's centre), else OpenGL blurs it
+        preview-name: root.preview-name;
+        // under the cursor, a bit to its left (mockup 17), above it near the
+        // bottom; on whole pixels (the cursor is a pixel's centre), else OpenGL blurs it
         property <length> cx: Math.floor(root.cursor-x / 1phx) * 1phx;
         property <length> cy: Math.floor(root.cursor-y / 1phx) * 1phx;
-        x: self.cx + 20px + self.width > root.width ? self.cx - 20px - self.width : self.cx + 20px;
-        y: self.cy + 20px + self.height > root.height ? self.cy - 20px - self.height : self.cy + 20px;
+        x: Math.clamp(self.cx - 86px, 0px, root.width - self.width);
+        y: self.cy + 22px + self.height > root.height ? self.cy - 22px - self.height : self.cy + 22px;
+    }
+
+    // how to use it (made anew at each pick or capture, so its 7 s start then)
+    if root.ready && !root.ruler-mode : HintToast {
+        width: root.width;
+        height: root.height;
+        kind: !root.text-mode ? 0 : root.quick-copy ? 2 : 1;
     }
 
     // --- The Screen Ruler: the lines, boxes and sizes, and the toolbar ---
@@ -702,6 +987,7 @@ export component FreezePickerWindow inherits Window {
         bars: root.ruler-bars;
         labels: root.ruler-labels;
         box-on: root.ruler-tool == 0 && (root.selecting || root.has-selection);
+        handles: root.editable;
         box-x: root.sel-x;
         box-y: root.sel-y;
         box-w: root.sel-w;

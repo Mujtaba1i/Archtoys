@@ -1,7 +1,7 @@
 //! The Color Picker's page: what its buttons, search, editor, format boxes,
 //! shades and history do (wired once at startup, main.rs).
 
-use crate::color::{copy_text, parse_color, scale_rgb, ColorField};
+use crate::color::{copy_text, parse_color, shade_rgb, ColorField};
 use crate::config::{persist_config, HistoryStore};
 use crate::picker::{self, start_picker, PickerSource};
 use crate::ui_state::{
@@ -128,7 +128,7 @@ pub(crate) fn wire(ui: &AppWindow, history_store: &HistoryStore) {
     let shade_history = history_store.clone();
     ui.on_shade_clicked(move |factor| {
         if let Some(ui) = shade_ui.upgrade() {
-            let rgb = scale_rgb(current_rgb(&ui), factor);
+            let rgb = shade_rgb(current_rgb(&ui), factor);
             push_history(&shade_history, rgb);
             sync_history_model(&ui, &shade_history);
             update_ui_colors(&ui, rgb);
@@ -186,9 +186,9 @@ pub(crate) fn wire(ui: &AppWindow, history_store: &HistoryStore) {
         }
     });
     let ed_ui = ui_handle.clone();
-    ui.on_editor_copy(move |key| {
+    ui.on_editor_editing(move |compare| {
         if let Some(ui) = ed_ui.upgrade() {
-            editor::copy(&ui, &key);
+            editor::set_editing(&ui, compare);
         }
     });
     let (ed_ui, ed_history) = (ui_handle.clone(), history_store.clone());
@@ -197,7 +197,7 @@ pub(crate) fn wire(ui: &AppWindow, history_store: &HistoryStore) {
             editor::toggle_compare(&ui, &ed_history);
         }
     });
-    // Pick on the card's right half: the same as the hotkey while Compare is on.
+    // Pick on the card's compare half: the same as the hotkey while Compare is on.
     let (ed_ui, ed_history) = (ui_handle.clone(), history_store.clone());
     ui.on_editor_pick(move || {
         if let Some(ui) = ed_ui.upgrade() {

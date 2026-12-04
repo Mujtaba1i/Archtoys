@@ -336,6 +336,19 @@ type Measured = (Vec<Rect>, Vec<f32>, Vec<f32>);
 thread_local! {
     /// The monitor the next picker window opens full screen on (`window_attributes`).
     static NEXT_MONITOR: RefCell<Option<MonitorHandle>> = const { RefCell::new(None) };
+    /// The next window is a layer over the screens (FancyZones' zones): no window manager frame or focus.
+    static NEXT_LAYER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Makes a window with `make` that opens full screen on `monitor`, or (`layer`)
+/// a layer the window manager leaves alone, placed by the app (X11).
+pub(crate) fn create_on<T>(monitor: Option<MonitorHandle>, layer: bool, make: impl FnOnce() -> T) -> T {
+    NEXT_MONITOR.with(|m| *m.borrow_mut() = monitor);
+    NEXT_LAYER.with(|l| l.set(layer));
+    let made = make();
+    NEXT_MONITOR.with(|m| m.borrow_mut().take());
+    NEXT_LAYER.with(|l| l.set(false));
+    made
 }
 
 /// Slint's hook for every new window (main.rs): a picker window made for a
@@ -344,6 +357,10 @@ thread_local! {
 /// back the frames of a covered window, and its third redraw then waited
 /// forever: the app froze. Asking again later is ignored while full screen.)
 pub(crate) fn window_attributes(attrs: WindowAttributes) -> WindowAttributes {
+    if NEXT_LAYER.with(|l| l.replace(false)) {
+        use slint::winit_030::winit::platform::x11::WindowAttributesExtX11;
+        return attrs.with_override_redirect(true).with_decorations(false);
+    }
     match NEXT_MONITOR.with(|m| m.borrow_mut().take()) {
         Some(monitor) => attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(monitor)))),
         None => attrs,
@@ -443,6 +460,7 @@ impl Session {
         // the app's theme: the toolbars and the preview card follow it (each window has its own Skin)
         if let Some(ui) = self.ui_weak.upgrade() {
             window.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
+            window.global::<crate::Skin>().set_aurora(ui.global::<crate::Skin>().get_aurora());
         }
         window.set_screenshot_image(self.image.clone());
         let i = self.windows.borrow().len();

@@ -11,8 +11,13 @@ use crate::freeze::{self, Screenshot, Session, Toy};
 use crate::{AppWindow, FreezePickerWindow};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{Color, ComponentHandle};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+thread_local! {
+    /// The pick running on the frozen screen, for the magnifier's zoom (UI thread only).
+    static CURRENT: RefCell<Option<Rc<ColorPick>>> = const { RefCell::new(None) };
+}
 
 struct ColorPick {
     history_store: HistoryStore,
@@ -21,6 +26,8 @@ struct ColorPick {
     point: Cell<Option<(i32, i32)>>,
     /// The window showing the preview card.
     shown_on: Cell<Option<usize>>,
+    /// The arrow keys moved the point (the marker shows where).
+    marker: Cell<bool>,
 }
 
 /// Shows the frozen screen for picking a color. UI thread only. `fallback`
@@ -32,7 +39,8 @@ pub(crate) fn show(
     shot: Screenshot,
     fallback: Box<dyn FnOnce()>,
 ) {
-    let toy = Rc::new(ColorPick { history_store, context, point: Cell::new(None), shown_on: Cell::new(None) });
+    let toy = Rc::new(ColorPick { history_store, context, point: Cell::new(None), shown_on: Cell::new(None), marker: Cell::new(false) });
+    CURRENT.with(|c| *c.borrow_mut() = Some(toy.clone()));
     freeze::show(ui_weak, toy, shot, fallback);
 }
 
@@ -60,12 +68,24 @@ fn rgb_at(s: &Session, (ix, iy): (i32, i32)) -> (Vec<u8>, Rgb) {
 impl ColorPick {
     fn finish(&self, s: &Session, outcome: PickOutcome) {
         if s.end() {
+            CURRENT.with(|c| c.borrow_mut().take());
             finish_picker(s.ui_weak.clone(), self.history_store.clone(), self.context, outcome);
         }
     }
 
     /// Shows the preview at the pick point, on the monitor it is on.
+    /// The zoom changed: the preview again, at the same point.
+    fn redraw() {
+        let pick = CURRENT.with(|c| c.borrow().clone());
+        if let (Some(s), Some(pick)) = (freeze::active(), pick) {
+            if s.running() {
+                pick.show_point(&s, pick.marker.get());
+            }
+        }
+    }
+
     fn show_point(&self, s: &Session, marker: bool) {
+        self.marker.set(marker);
         let Some(point) = self.point.get() else { return };
         let Some((i, x, y)) = s.layout.borrow().as_ref().and_then(|l| l.place(point.0, point.1)) else {
             return;
@@ -83,8 +103,10 @@ impl ColorPick {
         w.set_cursor_y(y);
         w.set_marker(marker);
         w.set_magnifier(magnifier_image(&area, MAGNIFIER_RADIUS));
+        w.set_magnifier_zoom(super::zoom());
         w.set_preview_color(Color::from_rgb_u8(rgb.0, rgb.1, rgb.2));
         w.set_preview_hex(preview_text(rgb));
+        w.set_preview_name(crate::names::display_name(rgb).into());
         drop(windows);
         if let Some(ui) = s.ui_weak.upgrade() {
             show_hover(&ui, rgb);
@@ -95,6 +117,15 @@ impl ColorPick {
 impl Toy for ColorPick {
     fn window_created(&self, window: &FreezePickerWindow, _i: usize) {
         window.set_text_mode(false);
+        // the wheel and the middle button zoom the magnifier
+        window.on_zoom_step(|step| {
+            if step == 0 {
+                super::set_zoom(0);
+            } else {
+                super::step_zoom(step);
+            }
+            ColorPick::redraw();
+        });
     }
 
     fn pointer(&self, s: &Rc<Session>, point: (i32, i32)) {
