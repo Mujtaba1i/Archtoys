@@ -176,7 +176,10 @@ class KDE:
         tag = f"E2E{os.getpid()}x{self.scripts}"
         path = os.path.join(self.runtime, f"{tag}.js")
         with open(path, "w") as f:
-            f.write(f"function OUT(s) {{ print('{tag} ' + s); }}\n" + js)
+            # "tag:" then the answer: an empty answer still leaves a line to find
+            # (a trailing space didn't survive into the log, so an empty answer
+            # was never seen and cost the whole 5 s wait, v1.0.1)
+            f.write(f"function OUT(s) {{ print('{tag}:' + s); }}\n" + js)
         # dbus-send: qdbus starts Qt for each call
         bus = ["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting"]
         run(*bus, "org.kde.kwin.Scripting.loadScript", f"string:{path}", f"string:{tag}")
@@ -185,10 +188,11 @@ class KDE:
         def printed():
             with open(self.log_path, "rb") as f:
                 for line in f.read().decode("utf-8", "replace").splitlines():
-                    if f"{tag} " in line:
-                        return line.split(f"{tag} ", 1)[1]
+                    if f"{tag}:" in line:
+                        return [line.split(f"{tag}:", 1)[1]]  # in a list: "" is an answer too
             return None
-        return wait_for(printed, 5, step=0.02) or ""
+        got = wait_for(printed, 5, step=0.02)
+        return got[0] if got else ""
 
     WINDOWS = "(workspace.windowList ? workspace.windowList() : workspace.clientList())"
 
