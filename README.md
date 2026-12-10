@@ -6,7 +6,7 @@
 
 **PowerToys-style tools for Linux, inspired by Microsoft PowerToys.**
 
-**Color Picker** | **Text Extractor** | **Screen Ruler** | **Awake** | **Micro-toys**<br>
+**Color Picker** | **Text Extractor** | **Screen Ruler** | **Awake** | **FancyZones** | **Micro-toys**<br>
 Wayland and X11 | at home on KDE Plasma | works offline
 
 [![Latest release](https://img.shields.io/github/v/release/Mujtaba1i/Archtoys?label=release)](https://github.com/Mujtaba1i/Archtoys/releases/latest)
@@ -35,6 +35,7 @@ Each toy has its own hotkey and works from anywhere. Archtoys lives in the tray,
 | [**Text Extractor**](https://github.com/Mujtaba1i/Archtoys/wiki/Text-Extractor) | Copy the text in any part of the screen, even from images and videos, and find which font it's in | `Ctrl+Super+T` |
 | [**Screen Ruler**](https://github.com/Mujtaba1i/Archtoys/wiki/Screen-Ruler) | Measure anything on screen: a box, the space around a point, a width or a height | `Ctrl+Super+M` |
 | [**Awake**](https://github.com/Mujtaba1i/Archtoys/wiki/Awake) | Keep your computer from sleeping for as long as you choose, with the screen on or off | from the tray |
+| [**FancyZones**](https://github.com/Mujtaba1i/Archtoys/wiki/FancyZones) | Cut each screen into zones and drop windows into them, or drag a window to the top of the screen and pick a zone there | `Shift` while dragging |
 
 | Micro-toy | What it does | Hotkey |
 | --- | --- | --- |
@@ -49,7 +50,7 @@ Each toy has its own hotkey and works from anywhere. Archtoys lives in the tray,
 
 ### Color Picker
 
-A 10x magnifier next to your cursor, on every monitor, and on Wayland too. Every color gets its name (the CSS name, or the closest of ~32,000), its shades and a place in your history, in the formats you choose: HEX, RGB, HSL, HSV, CMYK, OKLCH, OKLab and more. Press `Ctrl+F` to find colors by name, word or code (_sky_, _dark red_, `#FF46A2`), and open the editor to fine-tune one or compare two by their contrast.
+A 10x magnifier next to your cursor, on every monitor, and on Wayland too. Every color gets its name (the CSS name, or the closest of ~32,000), its shades and a place in your history, in the formats you choose: HEX, RGB, HSL, HSV, CMYK, OKLCH, OKLab and more. Press `Ctrl+F` to find colors by name, word or code (_sky_, _dark red_, `#FF46A2`), and open the editor to fine-tune one or compare two by their contrast. Under the shades, **Compare** shows at a glance if white or black text reads well on your color. Click either one to compare with any color you like.
 
 |                                 Light                                 |                                Dark                                 |
 | :-------------------------------------------------------------------: | :-----------------------------------------------------------------: |
@@ -70,6 +71,10 @@ Freeze the screen and measure a button, the gap between two boxes, or a line of 
 ### Awake
 
 Downloading something big, or reading without touching the mouse? Pick 15 minutes, a few hours, until a time, or until you turn it off. Add or take time while it runs, and choose whether the screen stays on too. The cup in the tray opens it in one click.
+
+### FancyZones
+
+Give each screen its own layout of zones: two halves, three columns, a big one with two beside it, or your own, split and resized in the editor. Hold `Shift` while you drag a window and drop it on a zone, or drag it to the top of the screen and drop it on a zone of one of the layouts shown there (the Snap Assistant). `Win` + the arrow keys move a window from zone to zone. Works on KDE Plasma, on GNOME with the Archtoys helper, and on X11.
 
 ### Image Resizer
 
@@ -103,18 +108,10 @@ The **[wiki](https://github.com/Mujtaba1i/Archtoys/wiki)** has everything else:
 ## Roadmap
 
 Archtoys is growing into a **PowerToys-style toolkit for Linux**, one tool at a time.
+What's done is in the toys above, and every release's changes are in [Releases](https://github.com/Mujtaba1i/Archtoys/releases).
 
-- [x] Color search
-- [x] A new look: the color card, shades with names, themes, and a new logo
-- [x] A color editor, and comparing two colors (contrast ratio)
-- [x] **Text Extractor**: select any area of the screen and copy the text in it (OCR)
-- [x] Buy me a coffee button
-- [x] **Screen Ruler**: measure things on screen
-- [x] **Font finder** in Text Extractor: which font a text is in, and its size
-- [x] **Micro-toys**: small hotkey helpers, starting with Screenshot to clipboard 
-- [x] **Awake**: keep your PC from sleeping for as long as you choose
-- [x] **Image Resizer**: resize and convert pictures from the file manager
-- [x] **An APT repository** for Debian and Ubuntu
+- [ ] Hotkeys on X11 that react at once and keep the CPU asleep while you wait
+- [ ] FancyZones that wakes nothing until you drag a window
 - [ ] **Flathub**
 
 Which PowerToys feature do you miss most on Linux? [Open an issue](https://github.com/Mujtaba1i/Archtoys/issues) and say so.
