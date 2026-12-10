@@ -1257,6 +1257,26 @@ def checks():
                 missed.append(n)
             run(BIN, env=app.env, timeout=20)
         return not missed and app.running(), f"closes that left the window open: {missed or 'none'}"
+
+    @test("Window", "shown again after a close, it keeps its smallest size (760 x 560)")
+    def _():
+        # v1.0.1: on Wayland a hidden window is made again, and it lost its limits
+        not_on_kwin6("the window isn't shown again")
+        if GNOME:
+            raise Skip("GNOME Shell's scripts don't give a window's smallest size")
+        win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 5)
+        if not win:
+            return False, "not shown"
+        win = win.split()[0]
+        if WAYLAND:
+            out = wl.script(wl.find(win) + " OUT(w ? [w.minSize.width, w.minSize.height].join(' ') : 'none');")
+            size = tuple(int(float(v)) for v in out.split()) if out and out != "none" else None
+        else:
+            d = display.Display(DISPLAY_NUM)
+            hints = d.create_resource_object("window", int(win)).get_wm_normal_hints()
+            d.close()
+            size = (hints.min_width, hints.min_height) if hints else None
+        return bool(size) and size[0] >= 759 and size[1] >= 559, f"smallest size {size}"
     app.quit()
 
     # ---- pages and Settings (the icons pinned) ------------------------------
@@ -1393,8 +1413,47 @@ def checks():
     ruler_checks(wm)
     micro_checks(wm)
     desktop_checks()
+    if WAYLAND and not GNOME:
+        kde_snap_checks()
     if wm and not WAYLAND and not GNOME_X11:
         wm.terminate()
+
+
+def kde_snap_checks():
+    """KDE Plasma (Wayland), v1.0.1: no Snap Assistant there yet (it comes with
+    Shift in v1.0.2), so a window dragged to the top shows nothing of
+    Archtoys, and KWin moves it as without Archtoys (its own tiles and edge
+    previews untouched)."""
+    halves = {"name": "Halves", "root": {"Split": {"across": True, "parts": [[0.5, "Zone"], [0.5, "Zone"]]}}, "space": 0}
+    app = App(dict(PICKER, window_geometry=[200, 200, 1000, 700], zones={"on": True, "layouts": [halves]}))
+    windows = ("const list = workspace.windowList ? workspace.windowList() : workspace.clientList();"
+               " const box = w => w ? [w.frameGeometry.x, w.frameGeometry.y, w.frameGeometry.width, w.frameGeometry.height].join(' ') : 'none';")
+
+    def frame(caption):
+        out = wl.script(windows + f" OUT(box(list.find(w => w.caption === '{caption}')));")
+        return [int(float(v)) for v in out.split()] if out and out != "none" else None
+
+    @test("FancyZones", "KDE: a window dragged to the top shows nothing of Archtoys, KWin moves it as usual")
+    def _():
+        not_on_kwin6("the drag is only tried on a headless KWin 5")
+        main = wait_for(lambda: frame("Archtoys"), 10)
+        if not main:
+            return False, "no Archtoys window"
+        grab = (main[0] + main[2] // 2, main[1] + 12)  # KWin's title bar
+        xdo("mousemove", *grab)
+        time.sleep(0.3)
+        xdo("mousedown", 1)
+        shown = None
+        for i in range(1, 21):
+            xdo("mousemove", grab[0] - 200 * i // 20, grab[1] - grab[1] * i // 20)
+            time.sleep(0.05)
+            shown = shown or frame("Archtoys Zones")
+        time.sleep(0.5)
+        shown = shown or frame("Archtoys Zones")
+        xdo("mouseup", 1)
+        moved = wait_for(lambda: (lambda f: f if f and f[:2] != main[:2] else None)(frame("Archtoys")), 3)
+        return shown is None and bool(moved), f"Archtoys window during the drag {shown}, the window before {main[:2]}, after {moved}"
+    app.quit()
 
 
 def micro_checks(wm):
