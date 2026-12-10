@@ -874,7 +874,10 @@ def close_window(win):
     proto, delete = d.intern_atom("WM_PROTOCOLS"), d.intern_atom("WM_DELETE_WINDOW")
     w.send_event(protocol.event.ClientMessage(window=w, client_type=proto, data=(32, [delete, X.CurrentTime, 0, 0, 0])),
                  event_mask=X.NoEventMask)
-    d.flush()
+    # sync, not flush: wait until the X server has handled the request. Closing
+    # right after a flush, a busy server can drop the connection first and the
+    # close never reaches Archtoys (the CI flake of v1.0.0, 3 in 20 under load)
+    d.sync()
     d.close()
 
 
@@ -975,6 +978,7 @@ AT = {
     "pen": (725, 366),  # on the middle tile (the color itself)
     "editor_square_light": (520, 120),
     "editor_use": (903, 652),
+    "compare_black": (515, 526),  # Compare: the second color it checks against (v1.0.1)
     "rail_home": (32, 90),
     "rail_picker": (32, 130),
     "rail_text": (32, 170),
@@ -1175,6 +1179,18 @@ def checks():
         got = wait_for(lambda: last_color(app) != before and last_color(app), 4)
         return bool(got) and sum(got) > sum(before), f"before {before}, after {got}"
 
+    @test("Compare", "a click on black opens the editor on it; Use makes it the color Compare checks against")
+    def _():
+        before = last_color(app)
+        app.click(*AT["compare_black"], wait=1.2)
+        app.shot("compare")
+        app.click(*AT["editor_square_light"])
+        app.click(*AT["editor_use"], wait=1.0)
+        got = wait_for(lambda: (app.config().get("compare_colors") or [[255, 255, 255], [0, 0, 0]])[1] != [0, 0, 0]
+                       and app.config()["compare_colors"], 4)
+        after = last_color(app)
+        return bool(got) and got[0] == [255, 255, 255] and after == before, f"compare {got}, color {before} then {after}"
+
     @test("Formats", "a switch in the formats panel (Settings, Customize) turns a format on")
     def _():
         app.click(*AT["rail_settings"], wait=1.2)
@@ -1224,6 +1240,23 @@ def checks():
         win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 5)
         copies = running_copies()
         return bool(win) and app.running() and copies == 1, f"window {bool(win)}, copies {copies}"
+
+    # v1.0.1: one close in a few was lost on busy CI runners (the test's close
+    # helper hung up before the X server took the request). One close can't
+    # catch that, five in a row mostly do.
+    @test("Window", "closed and shown again five times, every close hides it")
+    def _():
+        not_on_kwin6("the window isn't shown again")
+        missed = []
+        for n in range(1, 6):
+            win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 5)
+            if not win:
+                return False, f"not shown again before close {n}"
+            close_window(win.split()[0])
+            if wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 4) is not True:
+                missed.append(n)
+            run(BIN, env=app.env, timeout=20)
+        return not missed and app.running(), f"closes that left the window open: {missed or 'none'}"
     app.quit()
 
     # ---- pages and Settings (the icons pinned) ------------------------------
