@@ -611,8 +611,9 @@ jobs:
         run: bash .github/scripts/tesseract-install-test.sh "${{ matrix.image }}" "${{ matrix.distro }}" preinstalled
 
   # When CI fails on main, an issue says which jobs and steps failed and the
-  # log lines that say why (.github/scripts/ci_issue.py). One at a time: a
-  # later failure adds a comment, and the next green run on main closes it.
+  # log lines that say why (.github/scripts/ci_issue.py). Always the same
+  # issue: a later failure adds a comment (opening it again if it was closed),
+  # and the next green run on main closes it.
   # (A pull request shows its failures on the pull request itself.)
   report:
     name: Report

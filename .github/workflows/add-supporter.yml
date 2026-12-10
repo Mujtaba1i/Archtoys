@@ -61,8 +61,9 @@ jobs:
           git pull --rebase --quiet origin "${GITHUB_REF_NAME:-main}"
           bash .github/scripts/push-main.sh "HEAD:refs/heads/${GITHUB_REF_NAME:-main}"
 
-      # A failure opens an issue (one at a time; it closes itself when a
-      # later run passes), so a supporter is never silently missed.
+      # A failure opens its issue (always the same one, opened again if it was
+      # closed; it closes itself when a later run passes), so a supporter is
+      # never silently missed.
       - name: Report a failure
         if: ${{ failure() }}
         env:

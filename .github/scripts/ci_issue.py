@@ -2,8 +2,9 @@
 """CI's last job on a push to main (and the last step of other automations,
 with ISSUE_TITLE set): when a job failed, opens an issue that
 says which jobs and steps failed, the lines of the log that say why, and
-links to them. One issue at a time: a later failure adds a comment to it,
-and the next run where everything passes closes it.
+links to them. One issue per automation (bot_issue.py): a later failure adds
+a comment to it, opening it again if it was closed, and the next run where
+everything passes closes it.
 
     RESULTS='${{ toJSON(needs) }}' GH_TOKEN=... python3 .github/scripts/ci_issue.py
 
@@ -19,6 +20,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bot_issue  # noqa: E402
 
 TITLE = os.environ.get("ISSUE_TITLE") or "CI failed on main"
 MARKER = "<!-- archtoys-ci-failure -->"
@@ -72,13 +76,14 @@ def main():
     repo, run_id, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
     run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run_id}"
     results = json.loads(os.environ.get("RESULTS", "{}"))
-    open_issue = gh("issue", "list", "--repo", repo, "--state", "open", "--search", f'"{TITLE}" in:title',
-                    "--json", "number,title", "--jq", f'.[] | select(.title == "{TITLE}") | .number').split()
+
+    def run(args):
+        return gh(*args, "--repo", repo)
 
     if not failed_jobs(results):
-        if open_issue:
-            gh("issue", "close", open_issue[0], "--repo", repo, "--comment", f"It passed again (`{sha[:7]}`, [the run]({run_url})).")
-            print(f"passed: closed issue #{open_issue[0]}")
+        done = bot_issue.passed(run, TITLE, f"It passed again (`{sha[:7]}`, [the run]({run_url})).")
+        if done:
+            print(f"passed: {done}")
         return 0
 
     jobs = []
@@ -90,12 +95,7 @@ def main():
         log = gh("api", f"repos/{repo}/actions/jobs/{job['id']}/logs", check=False)
         jobs.append({"name": job["name"], "url": job["html_url"], "steps": steps, "why": why_lines(log)})
     text = body(run_url, sha, jobs)
-    if open_issue:
-        gh("issue", "comment", open_issue[0], "--repo", repo, "--body", still(text))
-        print(f"CI failed again: comment on issue #{open_issue[0]}")
-    else:
-        url = gh("issue", "create", "--repo", repo, "--title", TITLE, "--body", text).strip()
-        print(f"CI failed: opened {url}")
+    print(f"{TITLE}: {bot_issue.failed(run, TITLE, text, still(text))}")
     return 0
 
 

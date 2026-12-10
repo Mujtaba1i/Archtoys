@@ -8,9 +8,10 @@
 # Started by release.yml. You can also run it by hand (Actions, COPR watcher,
 # Run workflow, enter the tag) after you rebuilt something on COPR.
 #
-# It opens ONE issue per tag only when COPR needs your attention (a failed or
-# cancelled build, no build at all, COPR unreachable, a give-up), explains what
-# to do, and closes the issue itself once every RPM is attached.
+# It opens its one issue ("COPR needs attention", opened again for a later tag)
+# only when COPR needs your attention (a failed or cancelled build, no build at
+# all, COPR unreachable, a give-up), explains what to do, and closes the issue
+# itself once every RPM is attached.
 
 name: COPR watcher
 

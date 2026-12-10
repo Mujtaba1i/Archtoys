@@ -9,8 +9,8 @@
 # A package that fails to install points to the pipeline; one that installs but
 # does not start points to the app. It cannot test Wayland behaviour (the
 # screenshot permission, the hotkey, the freeze frame): it only proves that
-# each package installs and starts. One issue per release says what failed; a
-# later run that passes closes it.
+# each package installs and starts. One issue ("Package check failed", opened
+# again for a later failure) says what failed; a later run that passes closes it.
 
 name: Package check
 

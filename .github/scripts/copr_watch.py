@@ -8,8 +8,8 @@
 
 COPR cannot call us back, so we ask it (its public API needs no login).
 Everything the watcher needs to remember lives in COPR, in the GitHub release
-(which RPMs are attached) and in one GitHub issue per tag, so it can be
-restarted at any time. A long wait is a relay of runs that each last under
+(which RPMs are attached) and in one GitHub issue for every tag (v1.0.1:
+one per tag before; each event names its tag), so it can be restarted at any time. A long wait is a relay of runs that each last under
 an hour; every run starts the next one for the same tag.
 
 Settings come from environment variables (see Cfg); the time limits can be
@@ -55,7 +55,7 @@ class Cfg:
         self.optional_re = g("OPTIONAL_CHROOTS", "rawhide")
         self.started = float(g("STARTED") or time.time())      # when watching began
         self.retry_sleep = float(g("HTTP_RETRY_SLEEP", 2))
-        self.issue_title = f"COPR needs attention for {self.tag}"
+        self.issue_title = "COPR needs attention"
 
     @property
     def hours(self):
@@ -327,8 +327,9 @@ def attach_chroot(cfg, chroot, build_id):
 
 
 class Issue:
-    """The single issue for this tag. Events are comments; each carries a
-    hidden marker so it is never posted twice, even across relay runs."""
+    """The single issue of the watcher, reopened for a later tag. Events are
+    comments; each carries a hidden marker with its tag so it is never
+    posted twice, even across relay runs."""
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -362,10 +363,10 @@ class Issue:
 
     def post(self, ev):
         self.load()
-        marker = f"<!-- copr-event:{ev['key']} -->"
+        marker = f"<!-- copr-event:{self.cfg.tag}:{ev['key']} -->"
         if marker in self.text():
             return False
-        body = f"**{ev['headline']}**\n\n{ev['body']}\n\n{marker}"
+        body = f"**{self.cfg.tag}: {ev['headline']}**\n\n{ev['body']}\n\n{marker}"
         if self.number is None:
             intro = (f"The COPR watcher for **{self.cfg.tag}** needs your attention. Later events are added "
                      f"as comments, and this issue closes itself when every RPM is attached.\n\n"

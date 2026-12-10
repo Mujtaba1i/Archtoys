@@ -3,13 +3,19 @@
 says where it stopped, what was already changed, and the exact commands to
 recover. Required parts failing means "the release failed"; optional parts (the
 .deb) failing means "the release is published, only that part is missing". On
-success, close any failure issue left open for this tag."""
+success, close it. One issue for every release (bot_issue.py, v1.0.1): a later
+failure comments on it, opening it again if it was closed."""
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bot_issue  # noqa: E402
+
+ISSUE_TITLE = "Release needs attention"
 
 ICON = {"success": "✅", "failure": "❌", "cancelled": "⚪", "skipped": "⏭️"}
 
@@ -355,16 +361,15 @@ def main():
     with open(summary_path, "a") as f:
         f.write(summary)
 
+    def run(args):
+        return gh(*args, check=False)
+
     if code == 0:
-        # close failure issues from an earlier attempt at this tag, if any
-        issues = gh("issue", "list", "--state", "open", "--search", f'"Release {tag}" in:title',
-                    "--json", "number,title", check=False)
-        for i in json.loads(issues or "[]"):
-            if i["title"].startswith((f"❌ Release {tag} failed", f"⚠️ Release {tag} is published")):
-                gh("issue", "close", str(i["number"]), "--comment", f"Fixed: {run_url} succeeded.", check=False)
+        done = bot_issue.passed(run, ISSUE_TITLE, f"Fixed: {tag} released ({run_url}).")
+        if done:
+            print(done)
         return 0
-    gh("issue", "create", "--title", title, "--body", body)
-    print(title)
+    print(title, bot_issue.failed(run, ISSUE_TITLE, f"## {title}\n\n{body}"))
     return code  # keep the run red
 
 

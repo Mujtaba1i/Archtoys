@@ -4,8 +4,9 @@ release on clean systems and starts the app.
 
   package_check.py plan     print the job matrix: every channel and distro,
                             plus one Fedora job per RPM attached to the release
-  package_check.py report   summarise the run; on failure open (or update) ONE
-                            issue per release, on success close it
+  package_check.py report   summarise the run; on failure comment on the one
+                            "Package check failed" issue (opened, or opened
+                            again, as needed: bot_issue.py), on success close it
 
 A package that fails to build or install points to the pipeline; a package
 that installs but does not start points to the app.
@@ -17,7 +18,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+import bot_issue  # noqa: E402
 from report import api_jobs, gh, log_excerpt  # noqa: E402
+
+ISSUE_TITLE = "Package check failed"
 
 # channel id -> label used in the job name ("<label> on <image>")
 CHANNELS = {
@@ -115,11 +119,6 @@ def build_issue(tag, run_url, failures):
     return title, "\n".join(parts)[:60000]
 
 
-def open_issue_number(title):
-    out = gh("issue", "list", "--state", "open", "--limit", "100", "--json", "number,title", check=False)
-    return next((i["number"] for i in json.loads(out or "[]") if i["title"] == title), None)
-
-
 def main(argv):
     if len(argv) < 2 or argv[1] not in ("plan", "report"):
         print(__doc__)
@@ -145,19 +144,17 @@ def main(argv):
         errors, tail = log_excerpt(repo, job["id"])
         failures.append({"name": job["name"], "step": step, "url": job["html_url"], "errors": errors, "tail": tail})
 
-    title = f"Package check failed for {tag}"
-    number = open_issue_number(title)
+    def run(args):
+        return gh(*args, check=False)
+
     if not failures:
         print(f"Every package of {tag} installs and starts.")
-        if number:
-            gh("issue", "close", str(number), "--comment", f"Fixed: {run_url} passed.", check=False)
+        done = bot_issue.passed(run, ISSUE_TITLE, f"Fixed: {run_url} passed ({tag}).")
+        if done:
+            print(done)
         return 0
     title, body = build_issue(tag, run_url, failures)
-    if number:
-        gh("issue", "comment", str(number), "--body", body)
-    else:
-        gh("issue", "create", "--title", title, "--body", body)
-    print(title)
+    print(title, bot_issue.failed(run, ISSUE_TITLE, f"## {title}\n\n{body}"))
     return 1  # keep the run red
 
 

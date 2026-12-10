@@ -599,7 +599,8 @@ jobs:
           echo "Flathub update started for $TAG (the Flathub update workflow): it opens a pull request on Flathub's repo." >> "$GITHUB_STEP_SUMMARY"
 
   # Always runs last. Writes a summary table on the run page; if anything
-  # failed, opens an issue naming the job + step, with the error log.
+  # failed, opens (or opens again) the one "Release needs attention" issue,
+  # naming the job + step, with the error log.
   report:
     name: Report
     if: always()

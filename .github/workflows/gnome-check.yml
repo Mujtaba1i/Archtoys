@@ -1,13 +1,15 @@
 # The GNOME check (v0.9.4): every 3 months, Archtoys and its GNOME helper on
 # the newest GNOME (Fedora's latest release), because GNOME changes what
-# extensions may do about every 6 months. Only the GNOME checks run there
+# extensions may do about every 6 months. It runs on the 3rd of March, June,
+# September and December at 17:12 UTC (v1.0.1), away from the 1st and the top
+# of the hour, when GitHub delays or drops scheduled runs. Only the GNOME checks run there
 # (e2e_test.py --gnome-only): the first-start card, Turn on, and the helper
 # running, fading the window, putting it back, capturing without the pointer
 # and showing the tray icon.
 #
-# A failure opens one issue ("GNOME check failed"); a later failure comments
-# "Still failing on DATE" on it instead of opening another, and a run that
-# passes closes it. A new GNOME version missing from
+# A failure opens one issue ("GNOME check failed", the same one opened again
+# after it was closed); a later failure while it's open comments "Still
+# failing on DATE" on it, and a run that passes closes it. A new GNOME version missing from
 # gnome-extension/metadata.json ("shell-version") shows up here first.
 # Run it by hand: Actions, GNOME check, Run workflow.
 
@@ -15,7 +17,7 @@ name: GNOME check
 
 on:
   schedule:
-    - cron: "0 6 1 3,6,9,12 *"
+    - cron: "12 17 3 3,6,9,12 *"
   workflow_dispatch:
 
 permissions:
