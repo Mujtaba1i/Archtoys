@@ -284,7 +284,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("archtoys-vault-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (sealed, plain) = (dir.join("text-history.atv"), dir.join("text-history.json"));
-        let key = [3u8; 32];
+        let key = crate::vault::random::<32>().unwrap();
         // an earlier version's plain history is read
         std::fs::write(&plain, r#"[{"text": "from v0.9", "words": 2}]"#).unwrap();
         let (entries, writable) = load_from(&sealed, &plain, Some(&key));
@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(load_from(&sealed, &plain, Some(&key)).0, entries);
         // no key (a locked keyring): nothing shown, and it's never written over
         assert_eq!(load_from(&sealed, &plain, None), (vec![], false));
-        assert_eq!(load_from(&sealed, &plain, Some(&[4u8; 32])), (vec![], false));
+        assert_eq!(load_from(&sealed, &plain, Some(&crate::vault::random::<32>().unwrap())), (vec![], false));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -90,21 +90,9 @@ fn restrict(path: &std::path::Path) {
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
 }
 
-fn random<const N: usize>() -> Result<[u8; N], String> {
+pub(crate) fn random<const N: usize>() -> Result<[u8; N], String> {
     let mut buf = [0u8; N];
-    let mut filled = 0;
-    while filled < N {
-        // SAFETY: the buffer is valid for N - filled bytes from that offset
-        let n = unsafe { libc::getrandom(buf[filled..].as_mut_ptr().cast(), N - filled, 0) };
-        if n < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(format!("no random bytes: {err}"));
-        }
-        filled += n as usize;
-    }
+    getrandom::fill(&mut buf).map_err(|err| format!("no random bytes: {err}"))?;
     Ok(buf)
 }
 
@@ -157,14 +145,15 @@ mod tests {
 
     #[test]
     fn sealed_files_open_only_with_their_key_and_unchanged() {
-        let key = [7u8; 32];
+        // random keys: CodeQL flags a key written in the code, even in a test
+        let key = random::<32>().unwrap();
         let sealed = seal(&key, b"Archtoys reads this text").unwrap();
         assert_eq!(&sealed[..4], b"ATV1");
         assert!(!sealed.windows(8).any(|w| w == b"Archtoys"), "the text must not show in the file");
         assert_eq!(open(&key, &sealed).unwrap(), b"Archtoys reads this text");
         // a new nonce each time: the same text never seals the same way
         assert_ne!(seal(&key, b"same").unwrap(), seal(&key, b"same").unwrap());
-        assert!(open(&[8u8; 32], &sealed).is_err());
+        assert!(open(&random::<32>().unwrap(), &sealed).is_err());
         let mut changed = sealed.clone();
         *changed.last_mut().unwrap() ^= 1;
         assert!(open(&key, &changed).is_err());
