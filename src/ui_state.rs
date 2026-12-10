@@ -333,8 +333,9 @@ pub fn show_window(ui: &AppWindow) {
     if window.is_visible() {
         return;
     }
+    // the smallest size again (app.slint's min-nudge): lost after a hide on Wayland (v1.0.1)
+    ui.set_min_nudge(if ui.get_min_nudge() > 0.0 { 0.0 } else { 0.01 });
     window.show().ok();
-    crate::window::apply_constraints_when_up(ui);
     if let Some(position) = WINDOW_PLACE.with(Cell::take) {
         window.set_position(position); // X11 only; Wayland ignores it
     }

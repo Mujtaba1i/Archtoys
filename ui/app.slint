@@ -42,8 +42,11 @@ export component AppWindow inherits Window {
     icon: @image-url("../packaging/archtoys-256.png");
     preferred-width: 1000px;
     preferred-height: 700px;
-    // the rail and a page beside it (Rust sets the same limits on the window)
-    min-width: 760px;
+    // the rail and a page beside it. `min-nudge`, a hair, changes each time the
+    // window comes back (ui_state::show_window): on Wayland a hidden window is
+    // destroyed, and Slint gives the new one its limits only when they change
+    in property <length> min-nudge;
+    min-width: 760px + root.min-nudge;
     min-height: 560px;
     background: Skin.bg-color;
 
