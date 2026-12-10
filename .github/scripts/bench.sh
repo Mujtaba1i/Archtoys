@@ -366,7 +366,8 @@ leak() {
         line="$line -1"
       fi
     done
-    echo "$line" >> "$OUT/$key.leak"
+    # the count last, for the table: the step that puts the runs together has no LEAK (v1.0.1: it said "after 0 picks")
+    echo "$line $LEAK" >> "$OUT/$key.leak"
     kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; sleep 0.5
   done
 }
@@ -513,7 +514,7 @@ row() { # name formatter metric [key-suffix]
   row "Font finder: peak memory" mb font_peak
   row "Screen Ruler: finding the edges on a 4K screen (slowest point)" us ruler
   if [ "$LEAK" -gt 0 ] || [ -s "$OUT/new.leak" ]; then
-    row "Leak test: memory growth after ${LEAK:-50} picks" grow leak_pick
+    row "Leak test: memory growth after $(awk 'NF > 4 { print $5; exit }' "$OUT/new.leak" 2>/dev/null | grep . || echo "$LEAK") picks" grow leak_pick
     row "Leak test: and after as many text captures" grow leak_text
     row "Leak test: and after as many measures (all three)" grow leak_all
   fi
