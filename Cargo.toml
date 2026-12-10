@@ -20,8 +20,10 @@ cpu = ["slint/renderer-software"]
 [dependencies]
 slint = { version = "1.15.0", default-features = false, features = ["backend-winit", "compat-1-2", "unstable-winit-030"] }
 # text, and pictures for the Screenshot to clipboard Micro-toy (v0.8.0): on
-# Linux image-data only adds the image crate, already built in for Slint
-arboard = { version = "3.2", default-features = false, features = ["image-data"] }
+# Linux image-data only adds the image crate, already built in for Slint.
+# wayland-data-control: Slint 1.18 turned it on for us, 1.19 no longer does,
+# and without it copying on Wayland goes to X11 and is lost (v1.0.1)
+arboard = { version = "3.2", default-features = false, features = ["image-data", "wayland-data-control"] }
 global-hotkey = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -39,6 +41,8 @@ whatlang = "0.18"
 libc = "0.2"
 # Text Extractor's history and pictures, encrypted on disk (v1.0.0)
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+# its key and nonces (v1.0.1); already built in for other crates
+getrandom = "0.4"
 
 [profile.release]
 # No symbol tables in the binary: 28% smaller (27.6 MB -> 19.8 MB) at no build

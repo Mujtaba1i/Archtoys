@@ -6,9 +6,25 @@ use crate::AppWindow;
 use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::ComponentHandle;
 
-/// The window's smallest size (no largest: it can be maximized). In physical
-/// pixels with Slint's scale factor (see `ui_state::to_physical`).
-pub(crate) fn apply_constraints(ui: &AppWindow) {
+/// The window's smallest size (no largest: it can be maximized), once the
+/// window exists. Each show: on Wayland a hidden window is destroyed and the
+/// next show makes a new one, which Slint gives no limits again (v1.0.1: the
+/// window could be shrunk to nothing after it came back from the tray).
+pub(crate) fn apply_constraints_when_up(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    let started = slint::spawn_local(async move {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.window().winit_window().await.is_ok() {
+            apply_constraints(&ui);
+        }
+    });
+    if let Err(err) = started {
+        eprintln!("window: can't set the smallest size once the window is up: {err:?}");
+    }
+}
+
+/// In physical pixels with Slint's scale factor (see `ui_state::to_physical`).
+fn apply_constraints(ui: &AppWindow) {
     let scale = ui.window().scale_factor();
     let limit = |w: f64, h: f64| {
         let size = to_physical((w as f32, h as f32), scale);

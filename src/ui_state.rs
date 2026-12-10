@@ -334,6 +334,7 @@ pub fn show_window(ui: &AppWindow) {
         return;
     }
     window.show().ok();
+    crate::window::apply_constraints_when_up(ui);
     if let Some(position) = WINDOW_PLACE.with(Cell::take) {
         window.set_position(position); // X11 only; Wayland ignores it
     }
@@ -496,6 +497,25 @@ pub fn release_search(ui: &AppWindow) {
         });
         return_free_memory();
     });
+}
+
+/// Screenshots and other big buffers get memory of their own that goes back to
+/// the system when freed. glibc otherwise raises this size to the biggest
+/// buffer freed (a 5 MB screenshot), keeps the next ones in the threads' own
+/// heaps, and malloc_trim can't give those back: about 11 MB stayed after a
+/// few text captures (v1.0.1). Before any other thread runs.
+pub(crate) fn big_buffers_go_back() {
+    #[cfg(target_env = "gnu")]
+    {
+        extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        // SAFETY: mallopt only changes glibc's malloc settings; called first thing in main.
+        unsafe {
+            mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+        }
+    }
 }
 
 /// Hands memory the app freed back to the system. glibc keeps freed memory

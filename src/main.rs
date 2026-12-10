@@ -1,7 +1,10 @@
 // The UI is compiled by the `slint!` macro, not by a build script: the build
 // script route also compiles every image format Slint's compiler can encode (an
 // AV1 video encoder among them), about 60 crates the app never uses.
-slint::slint! { export * from "ui/app.slint"; }
+slint::slint! {
+    #[edition = "1.19"]
+    export * from "ui/app.slint";
+}
 
 mod awake;
 mod color;
@@ -194,6 +197,7 @@ fn open_licenses() {
 
 fn main() -> Result<(), slint::PlatformError> {
     install_panic_hook();
+    ui_state::big_buffers_go_back();
     // 12- or 24-hour times, before any other thread runs (setlocale)
     ocr::history::init_clock();
     // Text Extractor's helpers for CI and scripts: no window, no tray
@@ -371,8 +375,6 @@ fn main() -> Result<(), slint::PlatformError> {
     if ui.get_setting_screenshot_hotkey().trim().is_empty() {
         ui.set_setting_screenshot_hotkey(DEFAULT_SCREENSHOT_HOTKEY_TEXT.into());
     }
-    // the smallest size
-    window::apply_constraints(&ui);
     // a Flatpak asks the desktop's Background portal, only when the switch changes
     if sandbox::flatpak_id().is_none() {
         sync_autostart_entry(ui.get_setting_autostart());
@@ -809,6 +811,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if !start_hidden {
         ui.show()?;
+        window::apply_constraints_when_up(&ui);
         ui_state::restore_size(&ui);
         zones::refresh_when_shown(&ui);
     }
