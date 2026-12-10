@@ -412,33 +412,35 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
 
 /// Wayland doesn't let an app place its window, so Awake's small window (a
 /// click on the tray icon) opened in the middle of the screen. This KWin
-/// script puts it by the mouse, which just clicked the tray icon: above it
-/// when the panel is at the bottom, below it when it's at the top, inside
-/// the screen's work area. Loaded once, at startup (KDE Plasma on Wayland).
+/// script puts it by the mouse, which just clicked the tray icon: on the
+/// panel when it's at the bottom, under it when it's at the top, inside the
+/// screen's work area. Loaded once, at startup (KDE Plasma on Wayland).
 fn place_panel() -> Result<(), String> {
     crate::kwin::run("archtoys-awake-panel", "awake-panel", PANEL_JS)
 }
 
-const PANEL_JS: &str = r#"// AwakePanel's size while a timer runs (340 x 367): room is kept for it from the
-// start, so starting or stopping a timer doesn't move the window under the mouse
-const WIDE = 340, TALL = 367;
+const PANEL_JS: &str = r#"// By the tray icon the mouse just clicked: with the panel at the bottom the
+// window sits right on it and grows upward (a timer started), its bottom edge
+// staying put; with the panel at the top it hangs right under it. Always inside
+// the work area (v1.0.1: room was kept for the taller window, so it floated
+// above the panel while Awake was off).
 function place(w) {
     if (w.caption !== "Archtoys Awake" || w.resourceClass !== "archtoys") return;
     const c = workspace.cursorPos;
     const a = workspace.clientArea(KWin.MaximizeArea, w);
+    const low = c.y > a.y + a.height / 2;
+    const fit = g => {
+        const y = low ? Math.min(c.y - 12, a.y + a.height) - g.height : Math.max(c.y + 12, a.y);
+        return Math.max(a.y, Math.min(y, a.y + a.height - g.height));
+    };
     const g = w.frameGeometry;
-    const tall = Math.max(TALL, g.height);
-    let x = c.x - Math.max(WIDE, g.width) / 2;
-    let y = c.y > a.y + a.height / 2 ? c.y - tall - 12 : c.y + 12;
-    x = Math.max(a.x, Math.min(x, a.x + a.width - Math.max(WIDE, g.width)));
-    y = Math.max(a.y, Math.min(y, a.y + a.height - tall));
-    w.frameGeometry = {x: x, y: y, width: g.width, height: g.height};
-    // its top stays where it is: moved only if it would reach past the work area
+    const x = Math.max(a.x, Math.min(c.x - g.width / 2, a.x + a.width - g.width));
+    w.frameGeometry = {x: x, y: fit(g), width: g.width, height: g.height};
     const changed = w.frameGeometryChanged || w.geometryChanged;
     if (changed) changed.connect(() => {
         const n = w.frameGeometry;
-        const top = Math.max(a.y, Math.min(n.y, a.y + a.height - n.height));
-        if (top !== n.y) w.frameGeometry = {x: n.x, y: top, width: n.width, height: n.height};
+        const y = fit(n);
+        if (y !== n.y) w.frameGeometry = {x: n.x, y: y, width: n.width, height: n.height};
     });
 }
 (workspace.windowAdded || workspace.clientAdded).connect(place);
