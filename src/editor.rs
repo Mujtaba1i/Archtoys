@@ -42,6 +42,9 @@ struct Editor {
     compare: Option<Hsv>,
     /// The next pick goes to the compare half (decided when the pick starts).
     picking: bool,
+    /// Opened from the page's Compare card (v1.0.1): which of its two colors
+    /// the panel changes, and that color. Use saves it there.
+    slot: Option<(i32, Hsv)>,
     revision: i32,
 }
 
@@ -92,6 +95,9 @@ fn editing_compare(ui: &AppWindow) -> bool {
 
 /// The color the panel works on: the second color when editing it, else the edit.
 fn target(ed: &Editor, compare_on: bool) -> Hsv {
+    if let Some((_, hsv)) = ed.slot {
+        return hsv;
+    }
     let edit = ed.edit.unwrap_or_else(|| Hsv::of(committed_rgb()));
     if compare_on {
         ed.compare.unwrap_or(edit)
@@ -101,7 +107,9 @@ fn target(ed: &Editor, compare_on: bool) -> Hsv {
 }
 
 fn set_target(ed: &mut Editor, compare_on: bool, hsv: Hsv) {
-    if compare_on {
+    if let Some((_, slot)) = &mut ed.slot {
+        *slot = hsv;
+    } else if compare_on {
         ed.compare = Some(hsv);
     } else {
         ed.edit = Some(hsv);
@@ -114,10 +122,22 @@ fn set_target(ed: &mut Editor, compare_on: bool, hsv: Hsv) {
 pub fn open(ui: &AppWindow) {
     EDITOR.with(|e| {
         let mut ed = e.borrow_mut();
+        ed.slot = None;
         if ed.edit.is_some() && ed.base != committed_rgb() && ui.get_setting_editor_reset() {
             ed.edit = None;
         }
     });
+    ui.set_editor_slot(-1);
+    refresh(ui, None);
+    ui.set_editor_open(true);
+}
+
+/// A click on one of the Compare card's two colors (0 or 1): the panel opens
+/// on it, and Use makes it the color the card compares against.
+pub fn open_compare(ui: &AppWindow, slot: i32) {
+    let c = if slot == 0 { ui.get_compare_a() } else { ui.get_compare_b() };
+    EDITOR.with(|e| e.borrow_mut().slot = Some((slot, Hsv::of((c.red(), c.green(), c.blue())))));
+    ui.set_editor_slot(slot);
     refresh(ui, None);
     ui.set_editor_open(true);
 }
@@ -129,7 +149,7 @@ pub fn close(ui: &AppWindow) {
 
 /// Cancel: closes; forgets the edit unless "Cancel forgets the edit" is off.
 pub fn cancel(ui: &AppWindow, history: &HistoryStore) {
-    if ui.get_setting_editor_cancel_forgets() {
+    if ui.get_editor_slot() < 0 && ui.get_setting_editor_cancel_forgets() {
         EDITOR.with(|e| e.borrow_mut().edit = None);
         persist_config(ui, history);
     }
@@ -139,6 +159,17 @@ pub fn cancel(ui: &AppWindow, history: &HistoryStore) {
 /// Use: applies the color on show, adds it to history and closes. The edit is
 /// done, so it is forgotten; the compare color stays.
 pub fn use_color(ui: &AppWindow, history: &HistoryStore) {
+    if let Some((slot, hsv)) = EDITOR.with(|e| e.borrow_mut().slot.take()) {
+        let c = color(hsv.rgb());
+        if slot == 0 {
+            ui.set_compare_a(c);
+        } else {
+            ui.set_compare_b(c);
+        }
+        close(ui);
+        persist_config(ui, history);
+        return;
+    }
     let rgb = EDITOR.with(|e| {
         let mut ed = e.borrow_mut();
         let rgb = target(&ed, editing_compare(ui)).rgb();
@@ -224,7 +255,7 @@ pub fn toggle_compare(ui: &AppWindow, history: &HistoryStore) {
 /// Called when a pick starts: true if it picks the compare color (the panel is
 /// open with Compare on), so it must not touch the selected color or history.
 pub fn begin_pick(ui: &AppWindow) -> bool {
-    let to_editor = ui.get_editor_open() && ui.get_setting_editor_compare();
+    let to_editor = ui.get_editor_open() && ui.get_editor_slot() < 0 && ui.get_setting_editor_compare();
     EDITOR.with(|e| e.borrow_mut().picking = to_editor);
     to_editor
 }
@@ -368,6 +399,16 @@ mod tests {
         set_target(&mut ed, true, Hsv::of((30, 58, 138)));
         assert_eq!(target(&ed, true).rgb(), (30, 58, 138));
         assert_eq!(target(&ed, false).rgb(), (200, 40, 40)); // the edit is untouched
+    }
+
+    #[test]
+    fn a_compare_card_color_is_edited_on_its_own() {
+        let mut ed = Editor { edit: Some(Hsv::of((200, 40, 40))), slot: Some((1, Hsv::of((0, 0, 0)))), ..Default::default() };
+        assert_eq!(target(&ed, false).rgb(), (0, 0, 0));
+        set_target(&mut ed, true, Hsv::of((30, 58, 138)));
+        assert_eq!(ed.slot.map(|(i, h)| (i, h.rgb())), Some((1, (30, 58, 138))));
+        assert_eq!(ed.edit.map(Hsv::rgb), Some((200, 40, 40))); // the edit and the editor's own compare stay
+        assert_eq!(ed.compare, None);
     }
 
     #[test]

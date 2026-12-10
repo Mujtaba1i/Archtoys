@@ -211,6 +211,12 @@ export component AppWindow inherits Window {
     // the first two formats (one when only one is on)
     in property <[FieldRow]> editor-fields;
     callback editor-open-requested();
+    // the Compare card's two colors (v1.0.1), and the editor opened on one of
+    // them (-1: on the selected color)
+    in-out property <color> compare-a: #ffffff;
+    in-out property <color> compare-b: #000000;
+    in-out property <int> editor-slot: -1;
+    callback compare-edit(int);
     callback editor-close();
     callback editor-cancel();
     callback editor-use();
@@ -223,7 +229,7 @@ export component AppWindow inherits Window {
     // the panel rises; the right half of the card grows in with Compare on
     property <float> editor-t: root.editor-open ? 1 : 0;
     animate editor-t { duration: 220ms; easing: ease-out; }
-    property <float> compare-t: root.editor-open && root.setting-editor-compare ? 1 : 0;
+    property <float> compare-t: root.editor-open && root.setting-editor-compare && root.editor-slot < 0 ? 1 : 0;
     animate compare-t { duration: 200ms; easing: ease-out; }
     property <length> card-w: picker-page.card-w;
     // the pen's hint shows after the mouse rests on it for a moment
@@ -602,6 +608,9 @@ export component AppWindow inherits Window {
                     copy-value(a0) => { root.copy-value(a0); }
                     current-color: root.current-color;
                     editor-open-requested() => { root.editor-open-requested(); }
+                    compare-a: root.compare-a;
+                    compare-b: root.compare-b;
+                    compare-edit(i) => { root.compare-edit(i); }
                     fields: root.fields;
                     history-clicked(a0) => { root.history-clicked(a0); }
                     history-model: root.history-model;
@@ -924,6 +933,7 @@ export component AppWindow inherits Window {
             editor-use-value: root.editor-use-value;
             editor-v: root.editor-v;
             editor-value: root.editor-value;
+            editor-slot: root.editor-slot;
             setting-editor-compare <=> root.setting-editor-compare;
         }
         // Customize formats (mockup 21): over the page's right part, the whole height

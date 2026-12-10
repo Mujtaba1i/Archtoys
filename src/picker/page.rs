@@ -144,6 +144,12 @@ pub(crate) fn wire(ui: &AppWindow, history_store: &HistoryStore) {
         }
     });
     let ed_ui = ui_handle.clone();
+    ui.on_compare_edit(move |slot| {
+        if let Some(ui) = ed_ui.upgrade() {
+            editor::open_compare(&ui, slot);
+        }
+    });
+    let ed_ui = ui_handle.clone();
     ui.on_editor_close(move || {
         if let Some(ui) = ed_ui.upgrade() {
             editor::close(&ui);

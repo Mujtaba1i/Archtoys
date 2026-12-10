@@ -207,7 +207,7 @@ export component SettingsPage inherits ScrollView {
                     subtitle: "How the picked color fills the big card";
                     Segmented {
                         options: ["Solid", "Gradient"];
-                        swatches: [Skin.aurora, @linear-gradient(180deg, Skin.aurora.mix(#000000, 0.2) 0%, Skin.aurora 45%)];
+                        swatches: [Skin.aurora, @linear-gradient(180deg, Skin.aurora.mix(Skin.pick(#000000, #ffffff), 0.2) 0%, Skin.aurora 45%)];
                         selected: root.setting-card-gradient ? 1 : 0;
                         picked(i) => { root.setting-card-gradient = i == 1; root.settings-changed(); }
                     }

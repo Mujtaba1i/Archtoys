@@ -129,9 +129,11 @@ export component ColorCard inherits Rectangle {
         border-top-right-radius: 16px;
         background: root.shown;
     }
-    // Gradient (Settings): the top 30% darkens toward the edge. The CPU
+    // Gradient (Settings): the top 30% fades toward the edge, darker in dark
+    // mode and lighter in light mode (v1.0.1: always darker before). The CPU
     // renderer draws gradients square, so RoundGradient rounds it; it runs 16px
     // under the caption and is cut there, so only the top corners are round.
+    property <color> edge: Skin.pick(#000000, #ffffff);
     if root.gradient : Rectangle {
         y: 0;
         height: root.caption-y;
@@ -140,7 +142,7 @@ export component ColorCard inherits Rectangle {
             y: 0;
             height: root.caption-y + 16px;
             radius: 16px;
-            fill: @linear-gradient(180deg, root.shown.mix(#000000, 0.58) 0%, root.shown.mix(#000000, 0.7083) 5%, root.shown.mix(#000000, 0.8133) 10%, root.shown.mix(#000000, 0.895) 15%, root.shown.mix(#000000, 0.9533) 20%, root.shown.mix(#000000, 0.9883) 25%, root.shown 30%, root.shown 100%);
+            fill: @linear-gradient(180deg, root.shown.mix(root.edge, 0.58) 0%, root.shown.mix(root.edge, 0.7083) 5%, root.shown.mix(root.edge, 0.8133) 10%, root.shown.mix(root.edge, 0.895) 15%, root.shown.mix(root.edge, 0.9533) 20%, root.shown.mix(root.edge, 0.9883) 25%, root.shown 30%, root.shown 100%);
         }
     }
     // the caption, under the color
@@ -423,13 +425,80 @@ export component ShadeTile inherits Rectangle {
     }
 }
 
-// Compare (mockup 03): the color beside a dark gray, how readable one is on
-// the other (WCAG contrast).
-export component CompareCard inherits Rectangle {
+// One line of the Compare card: the color it is checked against (a button:
+// a click opens the editor to change it), the verdict and the ratio.
+component CompareLine inherits Rectangle {
     in property <color> swatch;
-    property <color> other: #1b1c1f;
+    in property <color> other;
+    callback edit();
     property <float> ratio: Contrast.ratio(root.swatch, root.other);
     property <int> r10: Math.round(root.ratio * 10);
+    property <[string]> digits: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"];
+    property <string> other-text: root.other == #ffffff ? "white" : root.other == #000000 ? "black"
+        : "#" + root.hex(root.other.red) + root.hex(root.other.green) + root.hex(root.other.blue);
+
+    pure function hex(n: int) -> string {
+        return root.digits[Math.floor(n / 16)] + root.digits[Math.mod(n, 16)];
+    }
+
+    height: 24px;
+    Rectangle {
+        x: 0;
+        y: 1px;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: root.other;
+        border-width: other-touch.has-hover ? 1.5px : 1px;
+        border-color: other-touch.has-hover ? Skin.aurora-accent : Skin.pick(#ecedf024, #16171a24);
+        accessible-role: button;
+        accessible-label: "Change the color to compare against (" + root.other-text + ")";
+        accessible-action-default => { root.edit(); }
+        other-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.edit(); }
+        }
+    }
+    HorizontalLayout {
+        x: 34px;
+        width: root.width - self.x - ratio-text.width - 12px;
+        spacing: 6px;
+        Text {
+            text: root.ratio >= 4.5 ? "Good for body text" : root.ratio >= 3 ? "Only for large text and icons" : "Hard to read";
+            color: Skin.text-main;
+            font-size: 15px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: "with " + root.other-text;
+            color: Skin.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ratio-text := Text {
+        x: root.width - self.width;
+        text: Math.floor(root.r10 / 10) + "." + Math.mod(root.r10, 10);
+        color: Skin.text-main;
+        font-family: Skin.mono;
+        font-size: 18px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+}
+
+// Compare (mockup 03): the color beside the two it is checked against, white
+// and black at first (v1.0.1: one dark gray before), how readable it is on
+// each (WCAG contrast). A click on one of the two opens the editor to change it.
+export component CompareCard inherits Rectangle {
+    in property <color> swatch;
+    in property <color> compare-a;
+    in property <color> compare-b;
+    callback edit(int);
 
     height: 74px;
     border-radius: 14px;
@@ -444,68 +513,24 @@ export component CompareCard inherits Rectangle {
         height: 44px;
         border-radius: 10px;
         background: root.swatch;
-    }
-    // the second one overlaps the first by 10, a 2px ring in the card's color between them
-    Rectangle {
-        x: 48px;
-        y: 13px;
-        width: 48px;
-        height: 48px;
-        border-radius: 12px;
-        background: Skin.surface;
-    }
-    Rectangle {
-        x: 50px;
-        y: 15px;
-        width: 44px;
-        height: 44px;
-        border-radius: 10px;
-        background: root.other;
         border-width: 1px;
         border-color: Skin.pick(#ecedf024, #16171a24);
     }
-    Text {
-        x: 110px;
-        y: 17px;
-        height: 22px;
-        width: root.width - self.x - 16px - ratio-text.preferred-width - 16px;
-        text: root.ratio >= 4.5 ? "Good for body text" : root.ratio >= 3 ? "Only for large text and icons" : "Hard to read";
-        color: Skin.text-main;
-        font-size: 15px;
-        font-weight: 500;
-        vertical-alignment: center;
-        overflow: elide;
+    CompareLine {
+        x: 76px;
+        y: 11px;
+        width: parent.width - self.x - 16px;
+        swatch: root.swatch;
+        other: root.compare-a;
+        edit => { root.edit(0); }
     }
-    Text {
-        x: 110px;
+    CompareLine {
+        x: 76px;
         y: 39px;
-        height: 18px;
-        width: root.width - self.x - 16px - ratio-text.preferred-width - 16px;
-        text: "With #1B1C1F, " + (root.ratio < 1.5 ? "they look almost the same" : "they look clearly different");
-        color: Skin.text-muted;
-        font-size: 13px;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    ratio-text := Text {
-        x: root.width - 16px - self.width;
-        y: 13px;
-        height: 32px;
-        text: Math.floor(root.r10 / 10) + "." + Math.mod(root.r10, 10);
-        color: Skin.text-main;
-        font-family: Skin.mono;
-        font-size: 24px;
-        font-weight: 500;
-        vertical-alignment: center;
-    }
-    Text {
-        x: root.width - 16px - self.width;
-        y: 45px;
-        height: 16px;
-        text: "contrast";
-        color: Skin.text-muted;
-        font-size: 12px;
-        vertical-alignment: center;
+        width: parent.width - self.x - 16px;
+        swatch: root.swatch;
+        other: root.compare-b;
+        edit => { root.edit(1); }
     }
 }
 
@@ -653,8 +678,9 @@ export component FormatsPanel inherits Rectangle {
                         }
                     }
                     moved => {
+                        // mouse-y is inside the row, which moves with the drag: add the step to where it is
                         if list.dragged == i {
-                            list.drag-y = Math.clamp(self.mouse-y - self.pressed-y, -i * list.row-h, (root.format-options.length - 1 - i) * list.row-h);
+                            list.drag-y = Math.clamp(list.drag-y + self.mouse-y - self.pressed-y,-i * list.row-h, (root.format-options.length - 1 - i) * list.row-h);
                         }
                     }
                 }
@@ -856,6 +882,8 @@ export component ColorEditor inherits Rectangle {
     in property <float> editor-v;
     in property <string> editor-value;
     in-out property <bool> setting-editor-compare;
+    // opened from the page's Compare card: which of its two colors (-1: not)
+    in property <int> editor-slot: -1;
 
     // the panel takes the keyboard (app.slint, when it opens and after a pick)
     public function focus-keys() {
@@ -1114,14 +1142,14 @@ export component ColorEditor inherits Rectangle {
                     spacing: 12px;
                     Text {
                         horizontal-stretch: 1;
-                        text: "Edit color";
+                        text: root.editor-slot < 0 ? "Edit color" : "Compare against";
                         color: Skin.text-main;
                         font-size: 22px;
                         font-weight: 500;
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    VerticalLayout {
+                    if root.editor-slot < 0 : VerticalLayout {
                         alignment: center;
                         Rectangle {
                             height: 34px;
@@ -1179,7 +1207,7 @@ export component ColorEditor inherits Rectangle {
                 }
 
                 // Compare on: which of the two the panel changes
-                if root.setting-editor-compare : HorizontalLayout {
+                if root.setting-editor-compare && root.editor-slot < 0 : HorizontalLayout {
                     height: 36px;
                     spacing: 10px;
                     alignment: start;
@@ -1565,6 +1593,10 @@ export component ColorPickerPage inherits Rectangle {
     callback copy-value(string);
     in property <color> current-color;
     callback editor-open-requested();
+    // the two colors the Compare card checks against, and a click on one
+    in property <color> compare-a: #ffffff;
+    in property <color> compare-b: #000000;
+    callback compare-edit(int);
     in property <[FieldRow]> fields;
     callback history-clicked(int);
     in property <[color]> history-model;
@@ -1731,7 +1763,12 @@ export component ColorPickerPage inherits Rectangle {
             VerticalLayout {
                 spacing: 10px;
                 SectionLabel { text: "Compare"; }
-                CompareCard { swatch: root.current-color; }
+                CompareCard {
+                    swatch: root.current-color;
+                    compare-a: root.compare-a;
+                    compare-b: root.compare-b;
+                    edit(i) => { root.compare-edit(i); }
+                }
             }
 
             if root.history-model.length > 0 : VerticalLayout {

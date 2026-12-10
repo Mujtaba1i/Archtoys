@@ -131,6 +131,14 @@ pub struct AppConfig {
     /// The color picker's magnifier: how many screen pixels one picked pixel takes (v1.0.0)
     #[serde(default = "default_zoom")]
     pub picker_zoom: i32,
+    /// The two colors the Compare card checks the color against (v1.0.1);
+    /// a click on one opens the editor to change it
+    #[serde(default = "default_compare")]
+    pub compare_colors: [[u8; 3]; 2],
+}
+
+fn default_compare() -> [[u8; 3]; 2] {
+    [[255, 255, 255], [0, 0, 0]]
 }
 
 fn default_zoom() -> i32 {
@@ -207,6 +215,7 @@ impl Default for AppConfig {
             capture_no_cursor: true,
             gnome_card_shown: false,
             picker_zoom: default_zoom(),
+            compare_colors: default_compare(),
         }
     }
 }
@@ -373,6 +382,7 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         capture_no_cursor: ui.global::<crate::Desktop>().get_no_cursor(),
         gnome_card_shown: crate::gnome::card_shown(),
         picker_zoom: crate::picker::zoom(),
+        compare_colors: [ui.get_compare_a(), ui.get_compare_b()].map(|c| [c.red(), c.green(), c.blue()]),
     }
 }
 
@@ -437,6 +447,9 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     crate::picker::NO_CURSOR.store(cfg.capture_no_cursor, std::sync::atomic::Ordering::Relaxed);
     crate::gnome::set_card_shown(cfg.gnome_card_shown);
     crate::picker::set_zoom(cfg.picker_zoom);
+    let [a, b] = cfg.compare_colors.map(|[r, g, b]| slint::Color::from_rgb_u8(r, g, b));
+    ui.set_compare_a(a);
+    ui.set_compare_b(b);
     ui.set_setting_micro_screenshot(cfg.micro_screenshot);
     if !cfg.screenshot_hotkey.trim().is_empty() {
         ui.set_setting_screenshot_hotkey(cfg.screenshot_hotkey.clone().into());
@@ -552,6 +565,7 @@ mod tests {
         let old: AppConfig = serde_json::from_str(r#"{"setting_autocopy":true}"#).unwrap();
         assert!(!old.editor_compare && !old.editor_keep && old.editor_saved.is_none());
         assert!(old.editor_cancel_forgets && old.editor_reset_on_new_color);
+        assert_eq!(old.compare_colors, [[255, 255, 255], [0, 0, 0]]);
     }
 }
 
