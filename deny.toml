@@ -31,10 +31,5 @@ confidence-threshold = 0.9
 [advisories]
 unmaintained = "workspace"
 yanked = "warn"
-ignore = [
-    # quick-xml 0.39: only wayland-scanner uses it, at build time, to read the
-    # Wayland protocol files that come with it; nothing a user opens ever
-    # reaches it. Remove when winit's toolkit moves to quick-xml 0.41 or later.
-    { id = "RUSTSEC-2026-0194", reason = "build time only, reads Wayland's own protocol files" },
-    { id = "RUSTSEC-2026-0195", reason = "build time only, reads Wayland's own protocol files" },
-]
+# (v1.0.1: the quick-xml ignores went, Slint 1.19 brings quick-xml 0.41)
+ignore = []
