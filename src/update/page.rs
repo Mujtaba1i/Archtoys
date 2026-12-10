@@ -180,6 +180,8 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + Clone + 'static) {
                     *found.lock().unwrap() = Some(release.clone());
                     let _ = weak.upgrade_in_event_loop(move |ui| show(&ui, &release));
                 }
+                // GitHub's answer (about 2 MB) is freed, but glibc keeps it for this thread otherwise
+                crate::ui_state::return_free_memory();
             }
             std::thread::sleep(EVERY);
         }
