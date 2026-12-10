@@ -23,6 +23,10 @@ updates:
       # zbus 6 removed zbus::blocking, which Archtoys uses: moving to it is planned work
       - dependency-name: "zbus"
         update-types: ["version-update:semver-major"]
+      # blocking 1.7.0 keeps idle threads waking every 500 ms (smol-rs/blocking#83,
+      # fixed by #84): Archtoys stays on 1.6.2 until a release after it
+      - dependency-name: "blocking"
+        versions: ["1.7.0"]
     commit-message:
       prefix: "Bump"
 
