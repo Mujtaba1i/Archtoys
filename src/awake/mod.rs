@@ -422,25 +422,27 @@ fn place_panel() -> Result<(), String> {
 const PANEL_JS: &str = r#"// By the tray icon the mouse just clicked: with the panel at the bottom the
 // window sits right on it and grows upward (a timer started), its bottom edge
 // staying put; with the panel at the top it hangs right under it. Always inside
-// the work area (v1.0.1: room was kept for the taller window, so it floated
-// above the panel while Awake was off).
+// the work area. Plain numbers, read once when the window opens: a point read
+// from KWin can follow the live value (Plasma 6), and then each click inside
+// the window moved it up to that click whenever it grew or shrank (v1.0.1).
 function place(w) {
     if (w.caption !== "Archtoys Awake" || w.resourceClass !== "archtoys") return;
-    const c = workspace.cursorPos;
-    const a = workspace.clientArea(KWin.MaximizeArea, w);
-    const low = c.y > a.y + a.height / 2;
-    const fit = g => {
-        const y = low ? Math.min(c.y - 12, a.y + a.height) - g.height : Math.max(c.y + 12, a.y);
-        return Math.max(a.y, Math.min(y, a.y + a.height - g.height));
+    const mouse = workspace.cursorPos, cx = mouse.x, cy = mouse.y;
+    const area = workspace.clientArea(KWin.MaximizeArea, w);
+    const ax = area.x, ay = area.y, aw = area.width, ah = area.height;
+    const low = cy > ay + ah / 2;
+    const fit = h => {
+        const y = low ? Math.min(cy - 12, ay + ah) - h : Math.max(cy + 12, ay);
+        return Math.max(ay, Math.min(y, ay + ah - h));
     };
-    const g = w.frameGeometry;
-    const x = Math.max(a.x, Math.min(c.x - g.width / 2, a.x + a.width - g.width));
-    w.frameGeometry = {x: x, y: fit(g), width: g.width, height: g.height};
+    const first = w.frameGeometry, width = first.width, height = first.height;
+    const x = Math.max(ax, Math.min(cx - width / 2, ax + aw - width));
+    w.frameGeometry = {x: x, y: fit(height), width: width, height: height};
     const changed = w.frameGeometryChanged || w.geometryChanged;
     if (changed) changed.connect(() => {
-        const n = w.frameGeometry;
-        const y = fit(n);
-        if (y !== n.y) w.frameGeometry = {x: n.x, y: y, width: n.width, height: n.height};
+        const n = w.frameGeometry, nx = n.x, ny = n.y, nw = n.width, nh = n.height;
+        const y = fit(nh);
+        if (y !== ny) w.frameGeometry = {x: nx, y: y, width: nw, height: nh};
     });
 }
 (workspace.windowAdded || workspace.clientAdded).connect(place);
@@ -517,6 +519,15 @@ pub(crate) fn tray_screen(on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_script_reads_the_mouse_once() {
+        // the mouse only when the window opens, as numbers: a re-fit that reads
+        // it again follows the clicks inside the window upward (v1.0.1)
+        assert_eq!(PANEL_JS.matches("cursorPos").count(), 1);
+        let handler = PANEL_JS.split("changed.connect").nth(1).unwrap();
+        assert!(!handler.contains("cursorPos") && !handler.contains("mouse"));
+    }
 
     #[test]
     fn time_left_reads_like_a_clock() {
