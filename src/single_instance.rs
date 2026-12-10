@@ -187,6 +187,22 @@ impl Remote {
         let _ = slint::invoke_from_event_loop(crate::zones::gnome_dropped);
     }
 
+    /// FancyZones' drag script on KDE Plasma (zones/kde.rs): a step of a
+    /// window move, "DP-1;x,y,w,h;x,y,w,h;x,y" (the screen, its work area, the pointer).
+    fn kde_zone_drag(&self, step: &str) {
+        let Some(drag) = crate::zones::kde_drag(step) else { return };
+        let _ = slint::invoke_from_event_loop(move || crate::zones::kde_dragged(drag));
+    }
+
+    /// The drag script: the window was dropped. Where it goes, "x,y,w,h" ("" nowhere).
+    fn kde_zone_drop(&self) -> String {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = slint::invoke_from_event_loop(move || {
+            let _ = tx.send(crate::zones::kde_dropped());
+        });
+        rx.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or_default()
+    }
+
     /// The GNOME helper: Win + an arrow key ("left", "right", "up", "down") on the
     /// focused window on monitor `connector`, its frame and the work area.
     fn zone_arrow(&self, connector: &str, dir: &str, frame: Vec<i32>, work: Vec<i32>) {

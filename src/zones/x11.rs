@@ -110,14 +110,26 @@ pub(super) fn monitors() -> Vec<(String, i32, i32, i32, i32, f64)> {
         .collect()
 }
 
+/// The watching thread, woken when the settings change (it sleeps while FancyZones is off).
+static THREAD: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+
 pub(super) fn start() {
     let started = std::thread::Builder::new().name("zones-x11".into()).spawn(|| {
         if let Err(err) = watch() {
             eprintln!("zones: stopped following window drags: {err}");
         }
     });
-    if let Err(err) = started {
-        eprintln!("zones: couldn't follow window drags: {err}");
+    match started {
+        Ok(handle) => {
+            let _ = THREAD.set(handle.thread().clone());
+        }
+        Err(err) => eprintln!("zones: couldn't follow window drags: {err}"),
+    }
+}
+
+pub(super) fn wake() {
+    if let Some(thread) = THREAD.get() {
+        thread.unpark();
     }
 }
 
@@ -213,9 +225,10 @@ fn watch() -> Result<(), String> {
             let _ = slint::invoke_from_event_loop(move || super::arrow(window, frame, dir, work));
         }
         if !on {
-            // FancyZones off: no drags followed, the pointer isn't asked about
+            // FancyZones off: no drags followed, no keys taken, so nothing to do
+            // until the settings change (they wake it)
             drag = None;
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::park();
             continue;
         }
         std::thread::sleep(Duration::from_millis(if drag.as_ref().is_some_and(|d| d.moving) { 40 } else { 60 }));

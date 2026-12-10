@@ -261,6 +261,86 @@ pub(super) fn arrows(on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The script that follows window drags for the Snap Assistant (v1.0.1:
+/// before, KDE Plasma only had KWin's Shift-drag tiles, so dragging a window
+/// to the top of the screen showed nothing). Kept loaded while FancyZones is on.
+const DRAG_PLUGIN: &str = "archtoys-zone-drag";
+
+/// Each step of a window move: the screen (its name, geometry and work area)
+/// and the pointer go to Archtoys (`KdeZoneDrag`, "DP-1;x,y,w,h;x,y,w,h;x,y"),
+/// which draws the strip. The drop asks Archtoys where the window goes
+/// (`KdeZoneDrop`: "x,y,w,h", or "" for nowhere). Text both ways: KWin sends
+/// JavaScript numbers as doubles. Plasma 6 and 5 name the signals and lists
+/// differently. The overlay Archtoys draws stays on top and out of the taskbar.
+const DRAG_JS: &str = r#"const svc = ["io.github.Mujtaba1i.Archtoys", "/io/github/Mujtaba1i/Archtoys", "io.github.Mujtaba1i.Archtoys"];
+const rect = g => [g.x, g.y, g.width, g.height].map(Math.round).join(",");
+let dragged = null;
+function step(w) {
+    if (dragged !== w) return;
+    const output = w.output || (workspace.screens ? workspace.screens[w.screen] : null);
+    const name = output && output.name ? output.name : String(w.screen);
+    const p = workspace.cursorPos;
+    const at = [name, rect(workspace.clientArea(KWin.ScreenArea, w)), rect(workspace.clientArea(KWin.MaximizeArea, w)),
+        Math.round(p.x) + "," + Math.round(p.y)];
+    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrag", at.join(";"));
+}
+function dropped(w) {
+    if (dragged !== w) return;
+    dragged = null;
+    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrop", function (text) {
+        const to = String(text || "").split(",").map(Number);
+        if (to.length !== 4 || !(to[2] > 0)) return;
+        if (w.setMaximize) w.setMaximize(false, false);
+        try { if (w.tile) w.tile = null; } catch (e) {}
+        w.frameGeometry = {x: to[0], y: to[1], width: to[2], height: to[3]};
+    });
+}
+function watch(w) {
+    if (w.caption === "Archtoys Zones" && w.resourceClass === "archtoys") {
+        w.keepAbove = true;
+        w.skipTaskbar = true;
+        w.skipSwitcher = true;
+        w.skipPager = true;
+        return;
+    }
+    if (!w.normalWindow) return;
+    const started = w.interactiveMoveResizeStarted || w.clientStartUserMovedResized;
+    const stepped = w.interactiveMoveResizeStepped || w.clientStepUserMovedResized;
+    const finished = w.interactiveMoveResizeFinished || w.clientFinishUserMovedResized;
+    if (!started || !stepped || !finished) return;
+    started.connect(() => { if (w.move) dragged = w; });
+    stepped.connect(() => step(w));
+    finished.connect(() => dropped(w));
+}
+(workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(watch);
+(workspace.windowAdded || workspace.clientAdded).connect(watch);
+"#;
+
+/// A step of the drag script: the screen's name, its geometry and work area,
+/// and the pointer (KWin's logical pixels).
+pub(crate) type Drag = (String, (i32, i32, i32, i32), (i32, i32, i32, i32), (i32, i32));
+
+pub(crate) fn parse_drag(text: &str) -> Option<Drag> {
+    let mut parts = text.split(';');
+    let name = parts.next()?.to_string();
+    let mut nums =
+        || -> Option<Vec<i32>> { parts.next()?.split(',').map(|n| n.trim().parse::<f64>().ok().map(|v| v.round() as i32)).collect() };
+    let (screen, work, at) = (nums()?, nums()?, nums()?);
+    match (screen.as_slice(), work.as_slice(), at.as_slice()) {
+        (&[x, y, w, h], &[ax, ay, aw, ah], &[px, py]) => Some((name, (x, y, w, h), (ax, ay, aw, ah), (px, py))),
+        _ => None,
+    }
+}
+
+/// Follows window drags for the Snap Assistant (`on`), or stops.
+pub(super) fn follow_drags(on: bool) -> Result<(), String> {
+    if on {
+        return crate::kwin::run(DRAG_PLUGIN, "zone-drag", DRAG_JS);
+    }
+    crate::kwin::unload(DRAG_PLUGIN);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +362,21 @@ mod tests {
         let js = arrows_script();
         assert_eq!(js.matches("Archtoys: move the window").count(), 4);
         assert!(js.contains("registerShortcut(name, text, \"Meta+\"") && js.contains("w.frameGeometry ="));
+    }
+
+    #[test]
+    fn a_drag_step_is_read() {
+        let d = parse_drag("DP-1;0,0,2560,1440;0,0,2560,1396.5;812,0").unwrap();
+        assert_eq!(d, ("DP-1".into(), (0, 0, 2560, 1440), (0, 0, 2560, 1397), (812, 0)));
+        assert_eq!(parse_drag("DP-1;0,0,1,1;0,0,1"), None);
+        assert_eq!(parse_drag(""), None);
+    }
+
+    #[test]
+    fn the_drag_script_reports_to_archtoys_on_plasma_6_and_5() {
+        assert!(DRAG_JS.contains("\"KdeZoneDrag\", at.join(\";\"))") && DRAG_JS.contains("\"KdeZoneDrop\", function (text)"));
+        assert!(DRAG_JS.contains("interactiveMoveResizeStepped || w.clientStepUserMovedResized"));
+        assert!(DRAG_JS.contains("w.caption === \"Archtoys Zones\""));
     }
 
     #[test]
