@@ -753,6 +753,14 @@ pub(crate) fn id_at(index: i32) -> Option<u64> {
     HISTORY.with(|h| h.borrow().as_ref()?.get(usize::try_from(index).ok()?).map(|e| e.time))
 }
 
+/// Opens the entry at `index` and shows it. Slint fires `changed detail`
+/// only when the number ends up different, so an entry opened again (or a
+/// new one at the same place) would show nothing new: the page is told here.
+pub(crate) fn open_entry(ui: &AppWindow, index: i32) {
+    ui.set_text_detail(index);
+    ui.global::<crate::FontFinder>().invoke_opened(index);
+}
+
 /// "Find the font" on an entry without one (v1.0.0): its kept picture is read
 /// again for the words' boxes, the entry becomes a font entry, and it opens
 /// (opening it starts the search).
@@ -788,8 +796,7 @@ pub(crate) fn find_font(ui: &AppWindow, index: i32) {
             sync_history(&ui);
             if let Some(i) = index {
                 ui.invoke_go(2);
-                ui.set_text_detail(-1);
-                ui.set_text_detail(i as i32);
+                open_entry(&ui, i as i32);
             }
         });
     });

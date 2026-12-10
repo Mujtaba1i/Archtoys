@@ -354,7 +354,7 @@ impl Toy for TextCapture {
             _ => {
                 if let Some(ui) = s.ui_weak.upgrade() {
                     ui.invoke_go(2);
-                    ui.set_text_detail(0);
+                    crate::ocr::open_entry(&ui, 0);
                 }
                 // shown and brought to the front once the capture has ended
                 self.state.open_app.set(true);

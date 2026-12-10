@@ -314,8 +314,7 @@ pub(crate) fn find_from_capture(ui: &AppWindow, reading: &crate::ocr::Reading, s
     SAMPLE.with(|s| s.borrow_mut().clear());
     ui.invoke_go(2);
     // opening it (index 0) shows it: opened() starts the search
-    ui.set_text_detail(-1);
-    ui.set_text_detail(0);
+    crate::ocr::open_entry(ui, 0);
 }
 
 /// An entry opened on Text Extractor's page: a font entry shows its part.
