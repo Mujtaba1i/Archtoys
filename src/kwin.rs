@@ -53,6 +53,33 @@ pub fn kde_wayland() -> bool {
     wayland() && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_ascii_uppercase().contains("KDE"))
 }
 
+/// Plasma's clipboard history (Meta+V) keeps no pictures unless "Image data
+/// copied explicitly" is on, and it's off by default: Screenshot to clipboard
+/// switched on turns it on too, when it's off. Never off again (v1.0.1). Its
+/// setting is SaveImages in klipperrc, and Klipper reads it again on
+/// reloadConfig (Plasma 6.3 and later; before, at its next start).
+pub(crate) fn keep_clipboard_images() {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_ascii_uppercase().contains("KDE"));
+    if !kde || crate::sandbox::flatpak_id().is_some() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let key = ["--file", "klipperrc", "--group", "General", "--key", "SaveImages"];
+        // no kreadconfig6: Plasma 5, whose clipboard has no such setting
+        let Ok(read) = std::process::Command::new("kreadconfig6").args(key).args(["--default", "false"]).output() else { return };
+        if String::from_utf8_lossy(&read.stdout).trim() == "true" {
+            return;
+        }
+        let wrote = std::process::Command::new("kwriteconfig6").args(key).args(["--type", "bool", "true"]).status();
+        if !wrote.is_ok_and(|s| s.success()) {
+            return eprintln!("screenshot: couldn't turn on images in Plasma's clipboard history");
+        }
+        if let Ok(conn) = Connection::session() {
+            let _ = conn.call_method(Some("org.kde.klipper"), "/klipper", Some("org.kde.klipper.klipper"), "reloadConfig", &());
+        }
+    });
+}
+
 /// The GNOME helper does it (on X11 the app places its own window).
 fn gnome() -> bool {
     wayland() && crate::gnome::active()

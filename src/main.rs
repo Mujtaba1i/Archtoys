@@ -652,6 +652,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = micro_ui.upgrade() else { return };
         ui.set_setting_micro_screenshot(on);
         micro_service.set_active(3, on);
+        if on {
+            kwin::keep_clipboard_images();
+        }
         persist_config(&ui, &micro_history);
     });
 
@@ -811,7 +814,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if !start_hidden {
         ui.show()?;
-        window::apply_constraints_when_up(&ui);
         ui_state::restore_size(&ui);
         zones::refresh_when_shown(&ui);
     }
