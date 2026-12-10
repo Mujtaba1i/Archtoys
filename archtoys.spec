@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -150,6 +150,28 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Thu Dec 10 2026 Mujtaba1i <mujtaba1i@github> - 1.0.1-1
+- Slint 1.19 (PR #62): copying on Wayland works again, the window keeps its smallest size on every show, and big buffers give their memory back
+- Updates: the memory of GitHub's answer goes back to the system after each check
+- Text history: the key comes from getrandom and the tests use random keys (CodeQL)
+- Text Extractor: Find font and Search again open the font finder again
+- Color Picker: Compare checks against white and black (click one to change it), the formats drag smoothly, and the card's gradient goes lighter in light mode
+- Awake: the tray window opens above the panel and grows upward
+- FancyZones: the Snap Assistant works on KDE Plasma, and the X11 watcher sleeps while FancyZones is off
+- CI: the close check waits for the X server (the X11 flake), and Compare and five closes in a row are checked
+- CI: each automation reuses one issue, and the GNOME check runs at 17:12 UTC on the 3rd
+- Dependabot: skips blocking 1.7.0 (its idle threads wake every 500 ms), the lock file keeps 1.6.2 until a fixed release
+- CI: the benchmark's leak line says how many picks it made
+- README: FancyZones, Compare against white and black, and a shorter roadmap (only what is next)
+- Security: serde_json 1.0.157 (RUSTSEC-2026-0649 and two more), and the quick-xml ignores go (Slint 1.19 brings 0.41)
+- Screenshot to clipboard: switching it on also turns on images in Plasma's clipboard history (Meta+V), never off again
+- Window: it keeps its smallest size when it comes back from the tray on Wayland (Slint makes it again without its limits), set by Slint itself, nothing done to the shown window
+- Awake: the tray window stays where it opened when a length is clicked (it climbed to the top on Plasma 6)
+- FancyZones: the Snap Assistant can be switched off, and on KDE Plasma (Wayland) it waits for v1.0.2 (with Shift), so KWin's own tiles and previews work as before
+- CI: the window keeps its smallest size after a close, and on KDE a dragged window shows nothing of Archtoys
+- README: the Snap Assistant on GNOME and X11, on KDE Plasma in v1.0.2
+- CI: an empty answer from a KWin script is seen at once, so the Plasma 5 window checks no longer run out of time
+
 * Fri Dec 04 2026 Mujtaba1i <mujtaba1i@github> - 1.0.0-1
 - KDE: the frozen screen keeps the Archtoys window when Minimize on pick is off (#54)
 - CI: the benchmark checks memory over 50 runs, 4K captures and the Screen Ruler's speed, and runs on GNOME too (#55)
