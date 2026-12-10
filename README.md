@@ -74,7 +74,7 @@ Downloading something big, or reading without touching the mouse? Pick 15 minute
 
 ### FancyZones
 
-Give each screen its own layout of zones: two halves, three columns, a big one with two beside it, or your own, split and resized in the editor. Hold `Shift` while you drag a window and drop it on a zone, or drag it to the top of the screen and drop it on a zone of one of the layouts shown there (the Snap Assistant). `Win` + the arrow keys move a window from zone to zone. Works on KDE Plasma, on GNOME with the Archtoys helper, and on X11.
+Give each screen its own layout of zones: two halves, three columns, a big one with two beside it, or your own, split and resized in the editor. Hold `Shift` while you drag a window and drop it on a zone, or drag it to the top of the screen and drop it on a zone of one of the layouts shown there (the Snap Assistant). `Win` + the arrow keys move a window from zone to zone. Works on KDE Plasma, on GNOME with the Archtoys helper, and on X11 (the Snap Assistant on GNOME and X11, on KDE Plasma it comes in v1.0.2).
 
 ### Image Resizer
 
