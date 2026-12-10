@@ -274,7 +274,14 @@ const DRAG_PLUGIN: &str = "archtoys-zone-drag";
 /// differently. The overlay Archtoys draws stays on top and out of the taskbar.
 const DRAG_JS: &str = r#"const svc = ["io.github.Mujtaba1i.Archtoys", "/io/github/Mujtaba1i/Archtoys", "io.github.Mujtaba1i.Archtoys"];
 const rect = g => [g.x, g.y, g.width, g.height].map(Math.round).join(",");
+const nums = t => { const n = String(t || "").split(",").map(Number); return n.length === 4 && n[2] > 0 ? n : null; };
 let dragged = null;
+// Archtoys' small window (the tab, or the strip), and where its last answer put it
+let zones = null;
+let panel = null;
+function placeZones() {
+    if (zones && panel) zones.frameGeometry = {x: panel[0], y: panel[1], width: panel[2], height: panel[3]};
+}
 function step(w) {
     if (dragged !== w) return;
     const output = w.output || (workspace.screens ? workspace.screens[w.screen] : null);
@@ -282,11 +289,17 @@ function step(w) {
     const p = workspace.cursorPos;
     const at = [name, rect(workspace.clientArea(KWin.ScreenArea, w)), rect(workspace.clientArea(KWin.MaximizeArea, w)),
         Math.round(p.x) + "," + Math.round(p.y)];
-    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrag", at.join(";"));
+    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrag", at.join(";"), function (text) {
+        if (dragged !== w) return;
+        const answer = String(text || "").split(";");
+        panel = nums(answer[1]);
+        placeZones();
+    });
 }
 function dropped(w) {
     if (dragged !== w) return;
     dragged = null;
+    panel = null;
     callDBus(svc[0], svc[1], svc[2], "KdeZoneDrop", function (text) {
         const to = String(text || "").split(",").map(Number);
         if (to.length !== 4 || !(to[2] > 0)) return;
@@ -301,6 +314,8 @@ function watch(w) {
         w.skipTaskbar = true;
         w.skipSwitcher = true;
         w.skipPager = true;
+        zones = w;
+        placeZones();
         return;
     }
     if (!w.normalWindow) return;
@@ -314,6 +329,7 @@ function watch(w) {
 }
 (workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(watch);
 (workspace.windowAdded || workspace.clientAdded).connect(watch);
+(workspace.windowRemoved || workspace.clientRemoved).connect(w => { if (w === zones) zones = null; });
 "#;
 
 /// A step of the drag script: the screen's name, its geometry and work area,
@@ -374,7 +390,12 @@ mod tests {
 
     #[test]
     fn the_drag_script_reports_to_archtoys_on_plasma_6_and_5() {
-        assert!(DRAG_JS.contains("\"KdeZoneDrag\", at.join(\";\"))") && DRAG_JS.contains("\"KdeZoneDrop\", function (text)"));
+        assert!(
+            DRAG_JS.contains("\"KdeZoneDrag\", at.join(\";\"), function (text)") && DRAG_JS.contains("\"KdeZoneDrop\", function (text)")
+        );
+        // never KWin's outline: it's the one KWin's own tiles and edge previews use (v1.0.1)
+        assert!(!DRAG_JS.contains("Outline"));
+        assert!(DRAG_JS.contains("zones = w;") && DRAG_JS.contains("if (w === zones) zones = null;"));
         assert!(DRAG_JS.contains("interactiveMoveResizeStepped || w.clientStepUserMovedResized"));
         assert!(DRAG_JS.contains("w.caption === \"Archtoys Zones\""));
     }

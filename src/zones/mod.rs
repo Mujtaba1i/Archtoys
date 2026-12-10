@@ -33,11 +33,13 @@ pub struct Settings {
     /// held while dragging to show the zones: Shift, Ctrl, Alt or Super
     pub key: String,
     pub win_arrows: bool,
+    /// the Snap Assistant: a window dragged to the top shows layouts to drop it on (v1.0.1: can be off)
+    pub snap: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { on: false, layouts: layout::presets(), screens: BTreeMap::new(), key: "Shift".into(), win_arrows: false }
+        Settings { on: false, layouts: layout::presets(), screens: BTreeMap::new(), key: "Shift".into(), win_arrows: false, snap: true }
     }
 }
 
@@ -319,6 +321,9 @@ pub fn refresh(ui: &AppWindow) {
     g.set_key(if kde { "Shift".into() } else { s.key.clone().into() });
     g.set_key_fixed(kde);
     g.set_win_arrows(s.win_arrows);
+    g.set_snap_assist(s.snap);
+    // KDE Plasma on Wayland has no Snap Assistant yet (sync_desktop_with)
+    g.set_snap_available(x11::session() || !kde);
     g.set_on(s.on);
     g.set_note(note().into());
 }
@@ -369,9 +374,13 @@ pub(crate) fn sync_desktop_with(arrows_changed: bool) {
             arrows_failed(err);
         }
     }
-    // KDE Plasma on Wayland: the drags for the Snap Assistant (on X11, x11.rs follows them)
+    // KDE Plasma on Wayland: no Snap Assistant until it shows only while Shift
+    // is held (v1.0.2: a KWin script can't see the keys, an effect can). Until
+    // then the drag script stays unloaded, also one v1.0.1 left running, so
+    // KWin's own tiles and edge previews work as without Archtoys (on X11,
+    // x11.rs follows the drags)
     if kwin && !x11::session() && (arrows_changed || s.on) {
-        if let Err(err) = kde::follow_drags(s.on) {
+        if let Err(err) = kde::follow_drags(false) {
             eprintln!("zones: KWin won't follow window drags: {err}");
         }
     }
@@ -522,6 +531,14 @@ pub(crate) fn install(ui: &AppWindow, save: impl Fn() + 'static) {
         change(|s| s.win_arrows = on);
         persist();
         sync_desktop_with(true);
+        refresh_page();
+    });
+    g.on_snap_assist_changed(move |on| {
+        change(|s| s.snap = on);
+        persist();
+        if !on {
+            hide_overlay();
+        }
         refresh_page();
     });
     refresh(ui);
@@ -698,8 +715,6 @@ fn open_editor(ui: &AppWindow, slot: Option<usize>, layout: Layout) {
 struct Overlay {
     window: ZoneOverlayWindow,
     shown: bool,
-    /// the screen it covers (Wayland: it goes full screen there)
-    screen: String,
 }
 
 /// The drag being followed: the screen the zones show on, where the window
@@ -729,6 +744,27 @@ const STRIP_TOP: f32 = 16.0;
 const STRIP_H: f32 = 100.0;
 const THUMB: (f32, f32) = (132.0, 76.0);
 const STRIP_GAP: f32 = 12.0;
+/// KDE Plasma (Wayland): the tab hanging from the top while a window is
+/// dragged (logical), and how far around it a drag still reaches it.
+const TAB: (f32, f32) = (220.0, 24.0);
+const TAB_REACH: f32 = 24.0;
+
+/// Whether the Snap Assistant's strip shows: switched on, and the pointer at
+/// the screen's top edge, on KDE's tab, or still over the strip it opened.
+fn snap_opens(on: bool, at_top: bool, on_tab: bool, over_strip: bool) -> bool {
+    on && (at_top || on_tab || over_strip)
+}
+
+/// The pointer (logical, from the work area's top left) on KDE's tab, centred at the top.
+fn on_tab(work_w: f32, x: f32, y: f32) -> bool {
+    y <= TAB.1 + TAB_REACH && (x - work_w / 2.0).abs() <= TAB.0 / 2.0 + TAB_REACH
+}
+
+/// The strip's size (logical): every layout's thumb, and the gaps.
+fn strip_size() -> (f32, f32) {
+    (layout::snap_layouts().len() as f32 * (THUMB.0 + STRIP_GAP) + STRIP_GAP, STRIP_H)
+}
+
 /// The zones drawn this far apart (logical), as in the mockup.
 const DRAWN_GAP: f32 = 12.0;
 
@@ -749,9 +785,10 @@ fn snap_target(snaps: &[Layout], work_w: f32, x: f32, y: f32) -> Option<(usize, 
 }
 
 /// The zones for a drag: the pointer at (x, y) on screen `m` (both in the
-/// same pixels), the key `held` or not, `work` the work area if known. None:
-/// nothing shows (no key, not at the top). Keeps the drop's target.
-fn follow(m: &Screen, work: Option<(i32, i32, i32, i32)>, x: i32, y: i32, held: bool) -> Option<Shown> {
+/// same pixels), the key `held` or not, `work` the work area if known, `tab`
+/// KDE's tab at the top (dragging onto it opens the strip). None: nothing
+/// shows (no key, not at the top). Keeps the drop's target.
+fn follow(m: &Screen, work: Option<(i32, i32, i32, i32)>, x: i32, y: i32, held: bool, tab: bool) -> Option<Shown> {
     let s = settings();
     let (wx, wy, ww, wh) = match work {
         Some((ax, ay, aw, ah)) => {
@@ -770,7 +807,8 @@ fn follow(m: &Screen, work: Option<(i32, i32, i32, i32)>, x: i32, y: i32, held: 
     FOLLOWING.with(|f| {
         let mut f = f.borrow_mut();
         // the Snap Assistant: at the screen's top edge, and while over the strip
-        let snap = y <= m.y + 2 || (f.snap && f.screen.as_deref() == Some(m.name.as_str()) && ly < STRIP_TOP + STRIP_H + 48.0);
+        let over_strip = f.snap && f.screen.as_deref() == Some(m.name.as_str()) && ly < STRIP_TOP + STRIP_H + 48.0;
+        let snap = snap_opens(s.snap, y <= m.y + 2, tab && on_tab(ww as f32 / k, lx, ly), over_strip);
         if !snap && !held {
             *f = Following::default();
             return None;
@@ -824,28 +862,68 @@ fn hide_overlay() {
     });
 }
 
-/// X11 and KDE Plasma (Wayland): draws `shown` over screen `m` in the overlay window.
-fn show_overlay(ui: &AppWindow, m: &Screen, shown: &Shown) {
-    let wayland = !x11::session();
+/// The overlay window, made the first time: a layer over the screens (X11),
+/// or KDE's small window (Wayland).
+fn ensure_overlay(ui: &AppWindow, cell: &mut Option<Overlay>, layer: bool) {
+    if cell.is_some() {
+        return;
+    }
+    match crate::freeze::create_on(None, layer, ZoneOverlayWindow::new) {
+        Ok(window) => {
+            window.global::<crate::Skin>().set_real_shadows(!crate::cpu_drawn());
+            window.global::<crate::Skin>().set_aurora(ui.global::<crate::Skin>().get_aurora());
+            window.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
+            let thumbs: Vec<ZoneLayout> = layout::snap_layouts()
+                .iter()
+                .map(|l| ZoneLayout { name: l.name.clone().into(), zones: zone_model(l), own: false })
+                .collect();
+            window.set_layouts(ModelRc::new(VecModel::from(thumbs)));
+            *cell = Some(Overlay { window, shown: false });
+        }
+        Err(err) => eprintln!("zones: overlay window failed: {err:?}"),
+    }
+}
+
+/// KDE Plasma (Wayland): the tab, or the strip with `shown`'s layout and zone
+/// under the pointer, in a small window of `size` (logical pixels) that the
+/// drag script puts at the top of the screen (not loaded until v1.0.2). The strip shows where
+/// the window goes.
+fn show_compact(ui: &AppWindow, shown: Option<&Shown>, size: (f32, f32)) {
     OVERLAY.with(|cell| {
         let mut cell = cell.borrow_mut();
-        if cell.is_none() {
-            let on = if wayland { m.monitor.clone() } else { None };
-            match crate::freeze::create_on(on, !wayland, ZoneOverlayWindow::new) {
-                Ok(window) => {
-                    window.global::<crate::Skin>().set_real_shadows(!crate::cpu_drawn());
-                    window.global::<crate::Skin>().set_aurora(ui.global::<crate::Skin>().get_aurora());
-                    window.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
-                    let thumbs: Vec<ZoneLayout> = layout::snap_layouts()
-                        .iter()
-                        .map(|l| ZoneLayout { name: l.name.clone().into(), zones: zone_model(l), own: false })
-                        .collect();
-                    window.set_layouts(ModelRc::new(VecModel::from(thumbs)));
-                    *cell = Some(Overlay { window, shown: false, screen: String::new() });
-                }
-                Err(err) => return eprintln!("zones: overlay window failed: {err:?}"),
-            }
+        ensure_overlay(ui, &mut cell, false);
+        let Some(o) = cell.as_mut() else { return };
+        let w = &o.window;
+        w.set_compact(true);
+        set_rows(w.get_zones(), Vec::new(), |z| w.set_zones(z));
+        w.set_lit(-1);
+        w.set_snap(shown.is_some());
+        w.set_snap_layout(shown.map_or(-1, |s| s.snap_layout));
+        w.set_snap_zone(shown.map_or(-1, |s| s.snap_zone));
+        let logical = slint::LogicalSize::new(size.0, size.1);
+        if w.window().size() != logical.to_physical(w.window().scale_factor()) {
+            w.window().set_size(logical);
         }
+        if !o.shown {
+            o.shown = true;
+            let _ = w.show();
+            // once winit has made it: the drag's pointer goes through it
+            let weak = w.as_weak();
+            let _ = slint::spawn_local(async move {
+                let Some(window) = weak.upgrade() else { return };
+                if let Ok(win) = window.window().winit_window().await {
+                    let _ = win.set_cursor_hittest(false);
+                }
+            });
+        }
+    });
+}
+
+/// X11: draws `shown` over screen `m` in the overlay window.
+fn show_overlay(ui: &AppWindow, m: &Screen, shown: &Shown) {
+    OVERLAY.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        ensure_overlay(ui, &mut cell, true);
         let Some(o) = cell.as_mut() else { return };
         let w = &o.window;
         let zones: Vec<ZoneRect> = shown.zones.iter().map(|z| px(Rect { x: z[0], y: z[1], w: z[2], h: z[3] })).collect();
@@ -859,27 +937,6 @@ fn show_overlay(ui: &AppWindow, m: &Screen, shown: &Shown) {
         w.set_work_y(shown.work[1]);
         w.set_work_w(shown.work[2]);
         w.set_work_h(shown.work[3]);
-        if wayland {
-            // Wayland: no window places itself, so it goes full screen on its
-            // screen (a hidden window is gone: each show makes it again)
-            if !o.shown || o.screen != m.name {
-                o.shown = true;
-                o.screen = m.name.clone();
-                let monitor = m.monitor.clone();
-                let _ = crate::freeze::create_on(monitor.clone(), false, || w.show());
-                let weak = w.as_weak();
-                let _ = slint::spawn_local(async move {
-                    use slint::winit_030::winit::window::Fullscreen;
-                    let Some(window) = weak.upgrade() else { return };
-                    let Ok(win) = window.window().winit_window().await else { return };
-                    let _ = win.set_cursor_hittest(false);
-                    if monitor.is_some() {
-                        win.set_fullscreen(Some(Fullscreen::Borderless(monitor)));
-                    }
-                });
-            }
-            return;
-        }
         let size = slint::PhysicalSize::new(m.w as u32, m.h as u32);
         let place = slint::PhysicalPosition::new(m.x, m.y);
         if !o.shown || w.window().position() != place || w.window().size() != size {
@@ -910,7 +967,7 @@ fn show_overlay(ui: &AppWindow, m: &Screen, shown: &Shown) {
 pub(crate) fn dragged(x: i32, y: i32, held: bool, work: Option<(i32, i32, i32, i32)>) {
     let Some(ui) = main_window().filter(|_| settings().on) else { return };
     let Some(m) = screens(&ui).into_iter().find(|m| m.contains(x, y)) else { return };
-    match follow(&m, work, x, y, held) {
+    match follow(&m, work, x, y, held, false) {
         Some(shown) => show_overlay(&ui, &m, &shown),
         None => hide_overlay(),
     }
@@ -952,7 +1009,7 @@ pub(crate) fn arrow(window: u32, frame: (i32, i32, i32, i32), dir: layout::Dir, 
 /// work area in GNOME's logical pixels), the pointer at (x, y), the key held or not.
 pub(crate) fn gnome_dragged(connector: &str, monitor: (i32, i32, i32, i32), work: (i32, i32, i32, i32), x: i32, y: i32, held: bool) {
     let m = Screen { name: connector.to_string(), x: monitor.0, y: monitor.1, w: monitor.2, h: monitor.3, scale: 1.0, monitor: None };
-    let shown = follow(&m, Some(work), x, y, held);
+    let shown = follow(&m, Some(work), x, y, held, false);
     let json = match shown {
         Some(shown) => {
             let thumbs: Vec<Vec<[f32; 8]>> = layout::snap_layouts()
@@ -1005,8 +1062,11 @@ pub(crate) use kde::parse_drag as kde_drag;
 /// The drag script: a window is moved on screen `name` (KWin's logical
 /// pixels). Only the Snap Assistant shows here: KWin's own Shift-drag shows
 /// the zones.
-pub(crate) fn kde_dragged((name, (x, y, w, h), work, (px, py)): kde::Drag) {
-    let Some(ui) = main_window().filter(|_| settings().on) else { return };
+pub(crate) fn kde_dragged((name, (x, y, w, h), work, (px, py)): kde::Drag) -> String {
+    let Some(ui) = main_window().filter(|_| settings().on && settings().snap) else {
+        hide_overlay();
+        return String::new();
+    };
     // Plasma 5's scripts don't know the screens' names (it sends its number):
     // then the screen at the pointer, or the first
     let list = screens(&ui);
@@ -1014,10 +1074,21 @@ pub(crate) fn kde_dragged((name, (x, y, w, h), work, (px, py)): kde::Drag) {
     let found = list.iter().find(|s| s.name == name).or_else(|| list.iter().find(at)).or(list.first());
     let (name, monitor) = found.map_or((name, None), |s| (s.name.clone(), s.monitor.clone()));
     let m = Screen { name, x, y, w, h, scale: 1.0, monitor };
-    match follow(&m, Some(work), px, py, false) {
-        Some(shown) => show_overlay(&ui, &m, &shown),
-        None => hide_overlay(),
-    }
+    let shown = follow(&m, Some(work), px, py, false, true);
+    // the strip where the overlay draws it (snap_target's maths), or the tab
+    let (pw, ph) = if shown.is_some() { strip_size() } else { TAB };
+    let top = if shown.is_some() { STRIP_TOP as i32 } else { 0 };
+    let panel = (work.0 + (work.2 - pw as i32) / 2, work.1 + top, pw as i32, ph as i32);
+    show_compact(&ui, shown.as_ref(), (pw, ph));
+    let outline = FOLLOWING.with(|f| f.borrow().target);
+    kde_reply(outline, panel)
+}
+
+/// What the drag script gets back: where the window would go ("" nowhere) and
+/// where the small window goes, "x,y,w,h;x,y,w,h".
+fn kde_reply(outline: Option<(i32, i32, i32, i32)>, panel: (i32, i32, i32, i32)) -> String {
+    let rect = |(x, y, w, h): (i32, i32, i32, i32)| format!("{x},{y},{w},{h}");
+    format!("{};{}", outline.map(rect).unwrap_or_default(), rect(panel))
 }
 
 /// The drag script: the window was dropped. Where it goes, "x,y,w,h" ("" nowhere).
@@ -1064,6 +1135,26 @@ mod tests {
         let back: Settings = serde_json::from_str("{\"key\": \"Alt\"}").unwrap();
         assert_eq!(back.layouts.len(), 4);
         assert_eq!(back.key, "Alt");
+    }
+
+    #[test]
+    fn the_snap_assistant_can_be_switched_off() {
+        assert!(snap_opens(true, true, false, false));
+        assert!(snap_opens(true, false, true, false) && snap_opens(true, false, false, true));
+        assert!(!snap_opens(false, true, true, true));
+        assert!(!snap_opens(true, false, false, false));
+        // configs from before v1.0.1 have no switch: it's on
+        let old: Settings = serde_json::from_str(r#"{"on": true}"#).unwrap();
+        assert!(old.snap);
+    }
+
+    #[test]
+    fn kde_tab_is_reached_around_the_top_middle() {
+        // a 1600 wide work area: the tab 220 wide in the middle, 24 tall
+        assert!(on_tab(1600.0, 800.0, 0.0) && on_tab(1600.0, 800.0 - 110.0 - 20.0, 40.0));
+        assert!(!on_tab(1600.0, 800.0, 60.0) && !on_tab(1600.0, 500.0, 0.0));
+        assert_eq!(kde_reply(Some((0, 30, 800, 970)), (506, 46, 588, 100)), "0,30,800,970;506,46,588,100");
+        assert_eq!(kde_reply(None, (690, 30, 220, 24)), ";690,30,220,24");
     }
 
     #[test]

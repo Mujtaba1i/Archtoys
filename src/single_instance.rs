@@ -188,10 +188,16 @@ impl Remote {
     }
 
     /// FancyZones' drag script on KDE Plasma (zones/kde.rs): a step of a
-    /// window move, "DP-1;x,y,w,h;x,y,w,h;x,y" (the screen, its work area, the pointer).
-    fn kde_zone_drag(&self, step: &str) {
-        let Some(drag) = crate::zones::kde_drag(step) else { return };
-        let _ = slint::invoke_from_event_loop(move || crate::zones::kde_dragged(drag));
+    /// window move, "DP-1;x,y,w,h;x,y,w,h;x,y" (the screen, its work area, the
+    /// pointer). The answer: where the window would go and where Archtoys' small window
+    /// go, "x,y,w,h;x,y,w,h" (see zones::kde_dragged).
+    fn kde_zone_drag(&self, step: &str) -> String {
+        let Some(drag) = crate::zones::kde_drag(step) else { return String::new() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = slint::invoke_from_event_loop(move || {
+            let _ = tx.send(crate::zones::kde_dragged(drag));
+        });
+        rx.recv_timeout(std::time::Duration::from_millis(200)).unwrap_or_default()
     }
 
     /// The drag script: the window was dropped. Where it goes, "x,y,w,h" ("" nowhere).
