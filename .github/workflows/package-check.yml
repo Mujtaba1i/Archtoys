@@ -150,8 +150,8 @@ jobs:
     if: always() && needs.plan.result == 'success'
     needs: [plan, check]
     runs-on: ubuntu-latest
+    # v1.0.2: the machines at the same time (one after the other before)
     strategy:
-      max-parallel: 1
       matrix:
         machine: [1, 2]
     steps:
@@ -168,31 +168,34 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 \
             libgl1 libegl1 libwayland-client0 libwayland-egl1 libfontconfig1 fonts-dejavu-core libgl1-mesa-dri \
-            xvfb xdotool tesseract-ocr time >/dev/null   # Tesseract and GNU time: the text extraction rows
+            xvfb xdotool tesseract-ocr time python3-xlib >/dev/null   # Tesseract and GNU time: the text extraction rows; python3-xlib: closing the window (leak test)
 
       - name: Download this release and the one before
         id: get
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prev="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
+          # v1.0.2: the two releases before this one (prev, and older: a third column)
+          read -r prev older < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
             --json tagName -q '.[].tagName' | { cat; echo "$TAG"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { p = $0 } END { print p }')"
+            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { o = p; p = $0 } END { print p, o }')
           if [ -z "$prev" ]; then
             echo "No earlier release to compare with." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          for t in "$TAG" "$prev"; do
+          for t in "$TAG" "$prev" $older; do
             mkdir -p "$RUNNER_TEMP/$t"
             gh release download "$t" --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -O - | tar xz -C "$RUNNER_TEMP/$t" archtoys
           done
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
+          echo "older=$older" >> "$GITHUB_OUTPUT"
 
       - name: Benchmark (10 times each, the builds taking turns, then the leak test and 4K)
         if: steps.get.outputs.prev != ''
         env:
           NEW_LABEL: ${{ inputs.tag }}
           OLD_LABEL: ${{ steps.get.outputs.prev }}
+          OLDER_LABEL: ${{ steps.get.outputs.older }}
           COLD: 10
           RUNS: 10
           PICKS: 10
@@ -202,15 +205,89 @@ jobs:
           FOURK: 1
         run: |
           mkdir -p bench
-          printf 'NEW_LABEL=%q\nOLD_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" > bench/labels.env
+          printf 'NEW_LABEL=%q\nOLD_LABEL=%q\nOLDER_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" "$OLDER_LABEL" > bench/labels.env
           # this machine's table in its log; the summary gets the one for both machines
           env -u GITHUB_STEP_SUMMARY SAVE="$PWD/bench" xvfb-run -a -s "-screen 0 1280x1024x24" \
-            bash .github/scripts/bench.sh "$RUNNER_TEMP/$TAG/archtoys" "$RUNNER_TEMP/${{ steps.get.outputs.prev }}/archtoys"
+            bash .github/scripts/bench.sh "$RUNNER_TEMP/$TAG/archtoys" "$RUNNER_TEMP/${{ steps.get.outputs.prev }}/archtoys" \
+              ${OLDER_LABEL:+"$RUNNER_TEMP/$OLDER_LABEL/archtoys"}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.get.outputs.prev != ''
         with:
           name: bench-${{ matrix.machine }}
+          path: bench
+          retention-days: 3
+
+  # v1.0.2: the same measurements on Wayland desktops, two machines each, at the
+  # same time as the X11 ones: a headless GNOME Shell (Ubuntu 24.04) and KDE
+  # Plasma 6 (KWin in Fedora), set up the way the end-to-end checks do. Only
+  # what Wayland changes is measured there (idle CPU and wakeups, memory,
+  # threads: bench_desktop.py); the table at the end has them all.
+  benchmark-wayland:
+    name: "Benchmark, ${{ matrix.desktop }} (Wayland), machine ${{ matrix.machine }} of 2"
+    if: always() && needs.plan.result == 'success'
+    needs: [plan, check]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [gnome, kde]
+        machine: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download this release and the two before
+        id: get
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r prev older < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName -q '.[].tagName' | { cat; echo "$TAG"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { o = p; p = $0 } END { print p, o }')
+          [ -n "$prev" ] || { echo "No earlier release to compare with."; exit 0; }
+          for t in "$TAG" "$prev" $older; do
+            mkdir -p "bench-bin/$t"
+            gh release download "$t" --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -O - | tar xz -C "bench-bin/$t" archtoys
+          done
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+          echo "older=$older" >> "$GITHUB_OUTPUT"
+
+      - name: "GNOME (Wayland): measure"
+        if: matrix.desktop == 'gnome' && steps.get.outputs.prev != ''
+        env:
+          PREV: ${{ steps.get.outputs.prev }}
+          OLDER: ${{ steps.get.outputs.older }}
+        run: |
+          docker run -d --name gnome -v "$PWD:/w" -w /w ubuntu:24.04 sleep infinity
+          docker exec gnome bash .github/scripts/gnome-e2e.sh install
+          docker exec -e DESKTOP=gnome -e SAVE=/w/bench -e RUNS=10 -e NEW_LABEL="$TAG" -e OLD_LABEL="$PREV" -e OLDER_LABEL="$OLDER" \
+            -e E2E_SCRIPT=bench_desktop.py gnome bash .github/scripts/gnome-e2e.sh \
+            "bench-bin/$TAG/archtoys" "bench-bin/$PREV/archtoys" ${OLDER:+"bench-bin/$OLDER/archtoys"}
+
+      - name: "KDE Plasma 6 (Wayland, Fedora): measure"
+        if: matrix.desktop == 'kde' && steps.get.outputs.prev != ''
+        env:
+          PREV: ${{ steps.get.outputs.prev }}
+          OLDER: ${{ steps.get.outputs.older }}
+        run: |
+          # privileged: KWin's binary has a file capability a plain container can't run
+          docker run --rm --privileged -v "$PWD:/w" -w /w -e TAG -e PREV -e OLDER fedora:latest bash -c '
+            dnf install -y -q kwin qt6-qttools dbus-daemon dbus-tools fontconfig libX11 libxkbcommon libxkbcommon-x11 \
+              gcc wayland-devel plasma-wayland-protocols-devel python3-pillow procps-ng >/dev/null
+            xml=/usr/share/plasma-wayland-protocols/fake-input.xml
+            wayland-scanner client-header "$xml" /tmp/fake-input.h
+            wayland-scanner private-code "$xml" /tmp/fake-input.c
+            cc -O2 -o /usr/local/bin/wayland-input .github/scripts/wayland-input.c /tmp/fake-input.c -I/tmp -lwayland-client -lm
+            export XDG_RUNTIME_DIR="$(mktemp -d)"
+            chmod 700 "$XDG_RUNTIME_DIR"
+            DESKTOP=kde SAVE=/w/bench RUNS=10 NEW_LABEL="$TAG" OLD_LABEL="$PREV" OLDER_LABEL="$OLDER" \
+              dbus-run-session -- python3 .github/scripts/bench_desktop.py \
+              "bench-bin/$TAG/archtoys" "bench-bin/$PREV/archtoys" ${OLDER:+"bench-bin/$OLDER/archtoys"}'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.get.outputs.prev != ''
+        with:
+          name: bench-${{ matrix.desktop }}-${{ matrix.machine }}
           path: bench
           retention-days: 3
 
@@ -260,7 +337,7 @@ jobs:
   benchmark-report:
     name: "Benchmark: both machines"
     if: always() && needs.benchmark.result == 'success'
-    needs: [benchmark]
+    needs: [benchmark, benchmark-wayland]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -271,15 +348,17 @@ jobs:
         with:
           pattern: bench-*
 
-      - name: Put both machines together
+      - name: Put all the machines together
         id: report
         run: |
           # a broken script turns this step red (slower numbers never do: they only warn)
           set -o pipefail
-          [ -f bench-1/labels.env ] && [ -f bench-2/labels.env ] || { echo "Nothing measured (no earlier release)."; exit 0; }
+          [ -f bench-1/labels.env ] || { echo "Nothing measured (no earlier release)."; exit 0; }
           source bench-1/labels.env
-          export NEW_LABEL OLD_LABEL
-          FROM="$PWD/bench-1:$PWD/bench-2" WARN_FILE="$RUNNER_TEMP/warnings.txt" bash .github/scripts/bench.sh x y | tee "$RUNNER_TEMP/table.txt"
+          export NEW_LABEL OLD_LABEL OLDER_LABEL
+          # every machine that measured (v1.0.2: the X11 ones, and the Wayland desktops' too)
+          FROM="$(ls -d "$PWD"/bench-*/ | sed 's:/$::' | paste -sd: -)"
+          FROM="$FROM" WARN_FILE="$RUNNER_TEMP/warnings.txt" bash .github/scripts/bench.sh x y | tee "$RUNNER_TEMP/table.txt"
           [ -s "$RUNNER_TEMP/warnings.txt" ] && echo "warned=1" >> "$GITHUB_OUTPUT" || true
 
       # only with the secrets set: never a failure, never a red run
