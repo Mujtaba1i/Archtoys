@@ -1,8 +1,10 @@
-"""Tests for bench.sh's drop_outliers: which runs are left out of the table."""
+"""Tests for bench.sh: drop_outliers (which runs are left out of the table) and
+hand_over (a start that would never end is ended)."""
 import os
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +36,24 @@ class Outliers(unittest.TestCase):
 
     def test_failed_runs_are_kept_as_they_are(self):
         self.assertEqual(dropped([-1, 60, 61, 62, 63]), [])
+
+
+HAND_OVER = re.search(r"^hand_over\(\) \{.*?\}$", open(os.path.join(HERE, "bench.sh")).read(), re.M).group(0)
+
+
+class HandOver(unittest.TestCase):
+    def test_a_start_that_never_ends_is_ended(self):
+        # v1.0.2: with no copy running, a second start became the running copy
+        # and the benchmark waited on it for hours
+        t0 = time.time()
+        code = subprocess.run(["bash", "-c", f"{HAND_OVER}\nhand_over sleep 60"]).returncode
+        self.assertEqual(code, 124)
+        self.assertLess(time.time() - t0, 15)
+
+    def test_a_normal_start_returns_at_once(self):
+        t0 = time.time()
+        self.assertEqual(subprocess.run(["bash", "-c", f"{HAND_OVER}\nhand_over true"]).returncode, 0)
+        self.assertLess(time.time() - t0, 2)
 
 
 if __name__ == "__main__":

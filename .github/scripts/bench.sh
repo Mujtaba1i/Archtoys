@@ -391,9 +391,14 @@ at_least() {
   v=$(timeout 5 "$1" --version 2>/dev/null | awk '{ print $2 }')
   [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$2" "$v" | sort -V | head -1)" = "$2" ]
 }
+# hand_over BIN [ARGS]: a second start, which tells the running copy what to do
+# and quits at once. With no copy running it would become the running copy
+# and never quit: the benchmark waited on it for hours (v1.0.2), so it gets
+# 10 s, then it's ended.
+hand_over() { timeout -k 2 10 "$@" >/dev/null 2>&1; }
 leak_one() {  # BIN FLAG: starts FLAG on the running copy, waits for the frozen screen, Esc
   local i
-  "$1" "$2" >/dev/null 2>&1
+  hand_over "$1" "$2"
   for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && break; sleep 0.01; done
   sleep 0.3; xdotool key Escape
   for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 || break; sleep 0.01; done
@@ -425,14 +430,15 @@ leak() {
     local shows=-1 win page
     if kill -0 "$pid" 2>/dev/null && python3 -c 'import Xlib' 2>/dev/null; then
       for n in $(seq 1 "$LEAK"); do
+        kill -0 "$pid" 2>/dev/null || break  # the copy is gone: nothing more to measure
         win=$(xdotool search --onlyvisible --name '^Archtoys$' 2>/dev/null | head -1)
-        [ -n "$win" ] || { HOME="$home" "$bin" >/dev/null 2>&1; sleep 0.5; continue; }
+        [ -n "$win" ] || { HOME="$home" hand_over "$bin"; sleep 0.5; continue; }
         for page in 90 130 170 210 250; do  # Home, Color Picker, Text Extractor, Screen Ruler, Awake
           xdotool mousemove --window "$win" 32 "$page" click 1; sleep 0.15
         done
         close_window "$win"
         for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys$' >/dev/null 2>&1 || break; sleep 0.01; done
-        HOME="$home" "$bin" >/dev/null 2>&1
+        HOME="$home" hand_over "$bin"
         for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys$' >/dev/null 2>&1 && break; sleep 0.01; done
       done
       sleep 2
@@ -475,16 +481,20 @@ used() {
         sleep 0.01
       done
       sleep 8; rss=$(kb "$pid" VmRSS status || echo -1)
+      if ! kill -0 "$pid" 2>/dev/null; then  # it quit: this round measures nothing
+        echo "   $key quit before the round; it said:" >&2; tail -3 "$OUT/app.log" | sed 's/^/     /' >&2
+        echo "-1 -1 -1 -1 $window -1" >> "$OUT/$key.used"; wait "$pid" 2>/dev/null; continue
+      fi
       # a first capture, not measured: the first one after the start also does
       # what's done once a run (Text Extractor asks the package manager about a
       # Tesseract update: apt's own files showed as the capture's 650 KB)
-      HOME="$home" "$bin" --extract >/dev/null 2>&1
+      HOME="$home" hand_over "$bin" --extract
       for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys Picker$' >/dev/null 2>&1 && break; sleep 0.01; done
       sleep 0.5; xdotool key Escape; sleep 3
       # a text capture on the running copy
       w0=$(awk '$1 == "write_bytes:" { print $2 }' "/proc/$pid/io" 2>/dev/null)
       t0=$(now_ms); shown=-1
-      HOME="$home" "$bin" --extract >/dev/null 2>&1
+      HOME="$home" hand_over "$bin" --extract
       for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys Picker$' >/dev/null 2>&1 && { shown=$(( $(now_ms) - t0 )); break; }; sleep 0.01; done
       sleep 0.5; xdotool key Escape
       for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker$' >/dev/null 2>&1 || break; sleep 0.01; done
