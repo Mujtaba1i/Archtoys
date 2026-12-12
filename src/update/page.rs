@@ -199,7 +199,15 @@ fn show(ui: &AppWindow, release: &Release) {
         .iter()
         .map(|(version, items)| crate::ReleaseNotes {
             version: version.as_str().into(),
-            items: ModelRc::from(Rc::new(VecModel::from(items.iter().map(|i| SharedString::from(i.as_str())).collect::<Vec<_>>()))),
+            items: ModelRc::from(Rc::new(VecModel::from(
+                items
+                    .iter()
+                    .map(|i| match i.strip_prefix(super::HEADING) {
+                        Some(title) => crate::NoteLine { text: title.into(), heading: true },
+                        None => crate::NoteLine { text: i.as_str().into(), heading: false },
+                    })
+                    .collect::<Vec<_>>(),
+            ))),
         })
         .collect();
     g.set_version(release.version.as_str().into());

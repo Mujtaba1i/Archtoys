@@ -47,6 +47,10 @@ echo "Version: $CURRENT -> $VERSION   (changes since: ${BASE:-the beginning})"
 LOG="$(git log --reverse --no-merges --format='%an%x09%s' "$RANGE")"
 CHANGES="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" changes)"
 TECHNICAL="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" technical)"
+# v1.0.2: the release's own notes in sections (Features, Fixes, Pull requests
+# from people...), from how each commit subject starts; empty ones aren't shown
+PRS="$(git log --reverse --merges --format='%s%x1f%b%x1e' "$RANGE" | python3 "$(dirname "$0")/release_notes.py" prs)"
+BODY="$(printf '%s\n' "$LOG" | PRS="$PRS" python3 "$(dirname "$0")/release_notes.py" body)"
 [ -n "$CHANGES" ] || CHANGES="Maintenance release"
 echo "Changelog:"; printf '%s\n' "$CHANGES" | sed 's/^/  - /'
 
@@ -149,7 +153,7 @@ fi
   echo "notes<<NOTES_EOF"
   echo "## Changes${PREV:+ since $PREV}"
   echo
-  printf '%s\n' "$CHANGES" | sed 's/^/- /'
+  if [ -n "$BODY" ]; then printf '%s\n' "$BODY"; else echo "- Maintenance release"; fi
   if [ -n "$TECHNICAL" ]; then
     echo
     echo "<details><summary>Technical updates (by Dependabot)</summary>"

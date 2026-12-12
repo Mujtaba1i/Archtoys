@@ -4,9 +4,15 @@ import { Skin, CardButton } from "common.slint";
 import { ScrollView } from "std-widgets.slint";
 
 // One version's changes in the update dialog (v1.0.0, issue #53)
+// a line of a version's notes: a section's title (Features, Fixes...) or a change (v1.0.2)
+export struct NoteLine {
+    text: string,
+    heading: bool,
+}
+
 export struct ReleaseNotes {
     version: string,
-    items: [string],
+    items: [NoteLine],
 }
 
 export global Updater {
@@ -145,15 +151,23 @@ export component UpdateDialog inherits Rectangle {
                         }
                         for line in release.items : HorizontalLayout {
                             spacing: 10px;
-                            Rectangle {
+                            padding-top: line.heading ? 4px : 0px;
+                            if line.heading : Text {
+                                text: line.text;
+                                color: Skin.text-main;
+                                font-size: 14px;
+                                font-weight: 600;
+                                horizontal-stretch: 1;
+                            }
+                            if !line.heading : Rectangle {
                                 width: 6px;
                                 height: 6px;
                                 y: 8px;
                                 border-radius: 2px;
                                 background: Skin.aurora-accent;
                             }
-                            Text {
-                                text: line;
+                            if !line.heading : Text {
+                                text: line.text;
                                 color: Skin.pick(#d6d7dc, #2a2c31);
                                 font-size: 15px;
                                 wrap: word-wrap;

@@ -105,14 +105,23 @@ pub fn parse_releases(json: &str, current: &str) -> Option<Release> {
     Some(newest)
 }
 
+/// A section's title among the notes ("## Fixes"), the lines after it are
+/// its own (v1.0.2: the release notes come in sections). Before v1.0.2 a
+/// release had none: all its lines, untitled.
+pub const HEADING: &str = "## ";
+
 /// The release notes' changes, as plain text (no Markdown): the list before
-/// the folded Dependabot panel.
+/// the folded Dependabot panel, with its sections' titles ("### Fixes").
 fn notes(body: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in body.lines() {
         let line = line.trim();
         if line.starts_with("<details") {
             break;
+        }
+        if let Some(title) = line.strip_prefix("### ") {
+            out.push(format!("{HEADING}{}", strip_markdown(title)));
+            continue;
         }
         let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) else { continue };
         let plain = strip_markdown(item);
@@ -183,6 +192,30 @@ fn latest_from_web() -> Option<Release> {
     Some(release_from_feed(&feed, &version, &tag, &page, env!("CARGO_PKG_VERSION")))
 }
 
+/// A feed entry's notes: its list items, and its sections' titles (<h3>) in
+/// between, in the order they come.
+fn feed_notes(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    loop {
+        let (h3, li) = (rest.find("<h3"), rest.find("<li>"));
+        let (start, close, heading) = match (h3, li) {
+            (Some(h), l) if l.is_none_or(|l| h < l) => (h, "</h3>", true),
+            (_, Some(l)) => (l, "</li>", false),
+            _ => break,
+        };
+        let after = &rest[start..];
+        let open_end = after.find('>').map_or(after.len(), |i| i + 1);
+        let end = after.find(close).unwrap_or(after.len()).max(open_end);
+        let text = unescape(strip_tags(&after[open_end..end]).trim());
+        if !text.is_empty() {
+            out.push(if heading { format!("{HEADING}{text}") } else { text });
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
 /// The release `version` with the notes of every version since `current` (up
 /// to it) from GitHub's releases feed (Atom: each entry's link names its tag,
 /// its notes are the list in its HTML, before a folded panel).
@@ -193,9 +226,7 @@ fn release_from_feed(feed: &str, version: &str, tag: &str, page: &str, current: 
         .filter_map(|entry| {
             let v = entry.split_once("/releases/tag/")?.1.split('"').next()?.trim_start_matches('v').to_string();
             let html = unescape(entry.split_once("<content type=\"html\">")?.1.split("</content>").next()?);
-            let html = html.split("<details").next().unwrap_or("");
-            let notes = html.split("<li>").skip(1).map(|li| unescape(strip_tags(li.split("</li>").next().unwrap_or("")).trim()));
-            Some((v, notes.filter(|n| !n.is_empty()).collect()))
+            Some((v, feed_notes(html.split("<details").next().unwrap_or(""))))
         })
         .filter(|(v, _)| is_newer(v, current) && !is_newer(v, version))
         .collect();
@@ -552,6 +583,18 @@ mod tests {
         assert!(!is_newer("0.7.9", "0.8.0"));
         assert!(!is_newer("v0.8.1-rc1", "0.8.0"));
         assert!(!is_newer("nonsense", "0.8.0"));
+    }
+
+    #[test]
+    fn the_notes_keep_their_sections_from_github_and_from_the_feed() {
+        // v1.0.2: "### Fixes" (GitHub's API) and <h3> (the releases feed) become titles
+        let body =
+            "## Changes since v1.0.1\n\n### Features\n\n- **New** toy\n\n### Fixes\n\n- No freeze\n\n<details>\n- Bump x\n</details>";
+        assert_eq!(notes(body), vec!["## Features", "New toy", "## Fixes", "No freeze"]);
+        let html = "<h3 dir=\"auto\">Features</h3>\n<ul>\n<li>New toy</li>\n</ul>\n<h3>Fixes</h3><ul><li>No &amp; freeze</li></ul>";
+        assert_eq!(feed_notes(html), vec!["## Features", "New toy", "## Fixes", "No & freeze"]);
+        // before v1.0.2: no sections, the lines alone
+        assert_eq!(feed_notes("<ul><li>One</li><li>Two</li></ul>"), vec!["One", "Two"]);
     }
 
     #[test]

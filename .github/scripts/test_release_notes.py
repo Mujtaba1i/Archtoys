@@ -31,5 +31,30 @@ class ReleaseNotes(unittest.TestCase):
         self.assertFalse(any("supporter" in c for c in changes + technical))
 
 
+    # v1.0.2: sections from how a subject starts
+    def test_each_subject_goes_to_its_section_without_its_word(self):
+        self.assertEqual(release_notes.section("FEATURE (Color Picker): Compare with any color"), ("Features", "Color Picker: Compare with any color"))
+        self.assertEqual(release_notes.section("FIX: the window keeps its size"), ("Fixes", "the window keeps its size"))
+        self.assertEqual(release_notes.section("BUG (Awake): the tray window stays put"), ("Fixes", "Awake: the tray window stays put"))
+        self.assertEqual(release_notes.section("CI: steadier checks"), ("CI and tests", "CI: steadier checks"))
+        self.assertEqual(release_notes.section("DEPS: blocking stays on 1.6.2"), ("Dependencies", "blocking stays on 1.6.2"))
+        self.assertEqual(release_notes.section("README: the roadmap"), ("Docs", "README: the roadmap"))
+        # no known word: as it is, in Other changes
+        self.assertEqual(release_notes.section("Color Picker: faster search"), ("Other changes", "Color Picker: faster search"))
+
+    def test_the_body_shows_only_sections_with_something_in_them_in_order(self):
+        body = release_notes.body(["CI: faster", "FIX: no freeze", "FEATURE: new toy"], prs=["#7 Better docs (by sara)"])
+        self.assertEqual(body, "### Features\n\n- new toy\n\n### Fixes\n\n- no freeze\n\n### Pull requests\n\n"
+                               "- #7 Better docs (by sara)\n\n### CI and tests\n\n- CI: faster")
+        self.assertNotIn("Docs", body)
+        self.assertEqual(release_notes.body([]), "")
+
+    def test_only_peoples_pull_requests_are_listed(self):
+        merges = ("Merge pull request #66 from Mujtaba1i/dependabot/cargo/rust-libraries\x1fBump: things\x1e"
+                  "Merge pull request #70 from sara/docs\x1f\nFIX: a typo in the wiki\n\x1e"
+                  "Merge branch 'main'\x1f\x1e")
+        self.assertEqual(release_notes.pull_requests(merges), ["#70 a typo in the wiki (by sara)"])
+
+
 if __name__ == "__main__":
     unittest.main()
