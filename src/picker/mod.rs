@@ -142,7 +142,7 @@ pub(crate) fn take_screenshot(wayland: bool) -> Result<crate::freeze::Screenshot
     if wayland {
         wayland::screenshot()
     } else {
-        x11::capture_screen_to_png().and_then(|path| crate::freeze::load_png(&path))
+        x11::capture_screen()
     }
 }
 

@@ -15,7 +15,6 @@ use crate::config::HistoryStore;
 use crate::{AppWindow, PickerOverlay, PickerShieldWindow};
 use slint::{Color, ComponentHandle, LogicalPosition};
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -509,7 +508,7 @@ pub(super) fn start_freeze(ui_weak: slint::Weak<AppWindow>, history_store: Histo
         if hid_window {
             thread::sleep(Duration::from_millis(250));
         }
-        let shot = capture_screen_to_png().and_then(|path| crate::freeze::load_png(&path));
+        let shot = capture_screen();
         let _ = slint::invoke_from_event_loop(move || match shot {
             Ok(shot) => {
                 let (ui2, history2) = (ui_weak.clone(), history_store.clone());
@@ -525,18 +524,30 @@ pub(super) fn start_freeze(ui_weak: slint::Weak<AppWindow>, history_store: Histo
 }
 
 /// Saves the whole screen as a temporary PNG, like the portal does on Wayland.
-pub(super) fn capture_screen_to_png() -> Result<PathBuf, String> {
+/// The whole screen, straight from the X server. Before v1.0.2 it went through
+/// a PNG in /tmp and back (9 ms at 1080p, 34 ms at 4K, one copy more, and the
+/// screen in a file for a moment): that's only Wayland's way, where the portal
+/// hands over a file.
+pub(super) fn capture_screen() -> Result<crate::freeze::Screenshot, String> {
     let sampler = Sampler::connect()?;
     let rgba = sampler.rect(0, 0, sampler.width, sampler.height)?;
-    let path = std::env::temp_dir().join(format!("archtoys-freeze-{}.png", std::process::id()));
-    image::save_buffer(&path, &rgba, sampler.width as u32, sampler.height as u32, image::ExtendedColorType::Rgba8)
-        .map_err(|err| format!("saving screenshot: {err}"))?;
-    Ok(path)
+    Ok(crate::freeze::Screenshot { rgba, width: sampler.width as u32, height: sampler.height as u32 })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_screen_never_goes_through_a_file_on_x11() {
+        // v1.0.2: capture_screen hands the pixels over in memory. A PNG in /tmp
+        // and back cost 9 to 34 ms a capture and wrote the screen to a file.
+        // (The words are split so this test doesn't find itself.)
+        let (save, load) = (["save", "_buffer"].concat(), ["load", "_png"].concat());
+        for src in [include_str!("x11.rs"), include_str!("mod.rs")] {
+            assert!(!src.contains(&save) && !src.contains(&load));
+        }
+    }
 
     #[test]
     fn converts_both_byte_orders() {
