@@ -80,6 +80,20 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.2" date="2026-12-12">
+      <description>
+        <ul>
+          <li>Hotkeys: on X11 Archtoys waits for its hotkeys instead of looking every 50 ms (20 wakeups a second at idle, now none), and a press is seen at once</li>
+          <li>FancyZones: the Snap Assistant on KDE Plasma 6 while Shift is held, and on X11 drags are followed by events (no wakeups until a drag)</li>
+          <li>Text Extractor, Screen Ruler: on X11 the screen is taken straight from memory, never through a picture file in /tmp</li>
+          <li>Text Extractor: asks the package manager about a Tesseract update once a day, not at every start</li>
+          <li>Updates: the release notes come in sections (Features, Fixes, Pull requests and more), on GitHub and in the update window</li>
+          <li>CI: GNOME's late overview no longer takes the clicks (the GNOME X11 failure), every wait gives a busy machine more time, and FancyZones on X11 and the Snap Assistant on KDE are checked</li>
+          <li>CI: the benchmark compares three releases, also on GNOME and KDE Plasma (Wayland), all machines at once, with new rows (text capture, the hotkey, FancyZones on, disk writes, 2 minutes idle, a full history) and fewer runs dropped as outliers</li>
+          <li>README: the Snap Assistant on KDE Plasma 6, and the roadmap</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-10">
       <description>
         <ul>

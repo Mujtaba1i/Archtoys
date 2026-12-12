@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.0.1
+Version:        1.0.2
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -150,6 +150,16 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Sat Dec 12 2026 Mujtaba1i <mujtaba1i@github> - 1.0.2-1
+- Hotkeys: on X11 Archtoys waits for its hotkeys instead of looking every 50 ms (20 wakeups a second at idle, now none), and a press is seen at once
+- FancyZones: the Snap Assistant on KDE Plasma 6 while Shift is held, and on X11 drags are followed by events (no wakeups until a drag)
+- Text Extractor, Screen Ruler: on X11 the screen is taken straight from memory, never through a picture file in /tmp
+- Text Extractor: asks the package manager about a Tesseract update once a day, not at every start
+- Updates: the release notes come in sections (Features, Fixes, Pull requests and more), on GitHub and in the update window
+- CI: GNOME's late overview no longer takes the clicks (the GNOME X11 failure), every wait gives a busy machine more time, and FancyZones on X11 and the Snap Assistant on KDE are checked
+- CI: the benchmark compares three releases, also on GNOME and KDE Plasma (Wayland), all machines at once, with new rows (text capture, the hotkey, FancyZones on, disk writes, 2 minutes idle, a full history) and fewer runs dropped as outliers
+- README: the Snap Assistant on KDE Plasma 6, and the roadmap
+
 * Thu Dec 10 2026 Mujtaba1i <mujtaba1i@github> - 1.0.1-1
 - Slint 1.19 (PR #62): copying on Wayland works again, the window keeps its smallest size on every show, and big buffers give their memory back
 - Updates: the memory of GitHub's answer goes back to the system after each check
