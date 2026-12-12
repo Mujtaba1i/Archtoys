@@ -279,19 +279,33 @@ let dragged = null;
 // Archtoys' small window (the tab, or the strip), and where its last answer put it
 let zones = null;
 let panel = null;
+let panelText = "";
+// at most ~30 steps a second (v1.0.2: one D-Bus round trip per move made dragging heavy)
+let sent = 0;
+// moved only, never resized: KWin moves a window at once, a resize waits for
+// the app's next frame (Archtoys makes the tab and the strip at their sizes)
 function placeZones() {
-    if (zones && panel) zones.frameGeometry = {x: panel[0], y: panel[1], width: panel[2], height: panel[3]};
+    if (zones && panel) zones.frameGeometry = {x: panel[0], y: panel[1], width: zones.frameGeometry.width, height: zones.frameGeometry.height};
 }
-function step(w) {
-    if (dragged !== w) return;
+// "screen;its area;its work area;pointer", as Archtoys reads it (kde.rs parse_drag)
+function where(w) {
     const output = w.output || (workspace.screens ? workspace.screens[w.screen] : null);
     const name = output && output.name ? output.name : String(w.screen);
     const p = workspace.cursorPos;
-    const at = [name, rect(workspace.clientArea(KWin.ScreenArea, w)), rect(workspace.clientArea(KWin.MaximizeArea, w)),
-        Math.round(p.x) + "," + Math.round(p.y)];
-    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrag", at.join(";"), function (text) {
+    return [name, rect(workspace.clientArea(KWin.ScreenArea, w)), rect(workspace.clientArea(KWin.MaximizeArea, w)),
+        Math.round(p.x) + "," + Math.round(p.y)].join(";");
+}
+function step(w) {
+    if (dragged !== w) return;
+    const now = Date.now();
+    if (now - sent < 33) return;
+    sent = now;
+    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrag", where(w), function (text) {
         if (dragged !== w) return;
         const answer = String(text || "").split(";");
+        // moved only when its place changes
+        if (answer[1] === panelText) return;
+        panelText = answer[1];
         panel = nums(answer[1]);
         placeZones();
     });
@@ -300,9 +314,12 @@ function dropped(w) {
     if (dragged !== w) return;
     dragged = null;
     panel = null;
-    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrop", function (text) {
+    panelText = "";
+    // where it ended: the last step may have been one of those left out
+    callDBus(svc[0], svc[1], svc[2], "KdeZoneDrop", where(w), function (text) {
         const to = String(text || "").split(",").map(Number);
         if (to.length !== 4 || !(to[2] > 0)) return;
+        print("Archtoys FancyZones: dropped in zone " + to.join(","));
         if (w.setMaximize) w.setMaximize(false, false);
         try { if (w.tile) w.tile = null; } catch (e) {}
         w.frameGeometry = {x: to[0], y: to[1], width: to[2], height: to[3]};
@@ -330,6 +347,9 @@ function watch(w) {
 (workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(watch);
 (workspace.windowAdded || workspace.clientAdded).connect(watch);
 (workspace.windowRemoved || workspace.clientRemoved).connect(w => { if (w === zones) zones = null; });
+// the pointer, also when the window doesn't move: with Shift held KWin 6 drags
+// into its own tiles, and then sends no more steps (v1.0.2)
+if (workspace.cursorPosChanged) workspace.cursorPosChanged.connect(() => { if (dragged) step(dragged); });
 "#;
 
 /// A step of the drag script: the screen's name, its geometry and work area,
@@ -391,11 +411,15 @@ mod tests {
     #[test]
     fn the_drag_script_reports_to_archtoys_on_plasma_6_and_5() {
         assert!(
-            DRAG_JS.contains("\"KdeZoneDrag\", at.join(\";\"), function (text)") && DRAG_JS.contains("\"KdeZoneDrop\", function (text)")
+            DRAG_JS.contains("\"KdeZoneDrag\", where(w), function (text)")
+                && DRAG_JS.contains("\"KdeZoneDrop\", where(w), function (text)")
         );
+        // v1.0.2: light while dragging, ~30 steps a second, the small window moved only when its place changes
+        assert!(DRAG_JS.contains("if (now - sent < 33) return;") && DRAG_JS.contains("if (answer[1] === panelText) return;"));
         // never KWin's outline: it's the one KWin's own tiles and edge previews use (v1.0.1)
         assert!(!DRAG_JS.contains("Outline"));
         assert!(DRAG_JS.contains("zones = w;") && DRAG_JS.contains("if (w === zones) zones = null;"));
+        assert!(DRAG_JS.contains("workspace.cursorPosChanged.connect(() => { if (dragged) step(dragged); })"));
         assert!(DRAG_JS.contains("interactiveMoveResizeStepped || w.clientStepUserMovedResized"));
         assert!(DRAG_JS.contains("w.caption === \"Archtoys Zones\""));
     }

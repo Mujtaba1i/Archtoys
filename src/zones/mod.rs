@@ -8,6 +8,7 @@
 //! script follows the drags for the Snap Assistant (v1.0.1).
 
 mod kde;
+mod kde_keys;
 pub mod layout;
 mod x11;
 
@@ -107,6 +108,11 @@ thread_local! {
     static PERSIST: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static EDITOR: RefCell<Option<Edit>> = const { RefCell::new(None) };
     static OVERLAY: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    /// KDE Plasma (Wayland): the tab and the strip, a window each at its own
+    /// size: KWin moves a window at once, but a resize waits for the app's next
+    /// frame (on a headless KWin it never came), so they're never resized (v1.0.2)
+    static KDE_TAB: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    static KDE_STRIP: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     static FOLLOWING: RefCell<Following> = RefCell::new(Following::default());
     /// what the GNOME helper draws now (sent again only when it changes)
     static GNOME_SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
@@ -323,7 +329,11 @@ pub fn refresh(ui: &AppWindow) {
     g.set_win_arrows(s.win_arrows);
     g.set_snap_assist(s.snap);
     // KDE Plasma on Wayland has no Snap Assistant yet (sync_desktop_with)
-    g.set_snap_available(x11::session() || !kde);
+    // KDE Plasma (Wayland): once KWin is found to tell Shift (Plasma 6)
+    g.set_snap_available(x11::session() || !kde || kde_keys::known());
+    if kde && !x11::session() {
+        g.set_snap_text("Snap Assistant: hold Shift while dragging a window, then drag onto the tab at the top".into());
+    }
     g.set_on(s.on);
     g.set_note(note().into());
 }
@@ -374,13 +384,16 @@ pub(crate) fn sync_desktop_with(arrows_changed: bool) {
             arrows_failed(err);
         }
     }
-    // KDE Plasma on Wayland: no Snap Assistant until it shows only while Shift
-    // is held (v1.0.2: a KWin script can't see the keys, an effect can). Until
-    // then the drag script stays unloaded, also one v1.0.1 left running, so
-    // KWin's own tiles and edge previews work as without Archtoys (on X11,
-    // x11.rs follows the drags)
+    // KDE Plasma on Wayland: the Snap Assistant, only while Shift is held
+    // (v1.0.2): KWin's keystate tells Shift (kde_keys.rs), the drag script the
+    // drags. Plasma 5 tells no Shift: nothing shows there (on X11, x11.rs
+    // follows the drags)
     if kwin && !x11::session() && (arrows_changed || s.on) {
-        if let Err(err) = kde::follow_drags(false) {
+        let snap = s.on && s.snap;
+        if snap {
+            kde_keys::start(kde_shift_changed);
+        }
+        if let Err(err) = kde::follow_drags(snap) {
             eprintln!("zones: KWin won't follow window drags: {err}");
         }
     }
@@ -854,7 +867,13 @@ fn drop_target() -> Option<(i32, i32, i32, i32)> {
 }
 
 fn hide_overlay() {
-    OVERLAY.with(|cell| {
+    for cell in [&OVERLAY, &KDE_TAB, &KDE_STRIP] {
+        hide_in(cell);
+    }
+}
+
+fn hide_in(cell: &'static std::thread::LocalKey<RefCell<Option<Overlay>>>) {
+    cell.with(|cell| {
         if let Some(o) = cell.borrow_mut().as_mut().filter(|o| o.shown) {
             o.shown = false;
             let _ = o.window.hide();
@@ -889,7 +908,9 @@ fn ensure_overlay(ui: &AppWindow, cell: &mut Option<Overlay>, layer: bool) {
 /// drag script puts at the top of the screen (not loaded until v1.0.2). The strip shows where
 /// the window goes.
 fn show_compact(ui: &AppWindow, shown: Option<&Shown>, size: (f32, f32)) {
-    OVERLAY.with(|cell| {
+    let (this, other) = if shown.is_some() { (&KDE_STRIP, &KDE_TAB) } else { (&KDE_TAB, &KDE_STRIP) };
+    hide_in(other);
+    this.with(|cell| {
         let mut cell = cell.borrow_mut();
         ensure_overlay(ui, &mut cell, false);
         let Some(o) = cell.as_mut() else { return };
@@ -900,12 +921,10 @@ fn show_compact(ui: &AppWindow, shown: Option<&Shown>, size: (f32, f32)) {
         w.set_snap(shown.is_some());
         w.set_snap_layout(shown.map_or(-1, |s| s.snap_layout));
         w.set_snap_zone(shown.map_or(-1, |s| s.snap_zone));
-        let logical = slint::LogicalSize::new(size.0, size.1);
-        if w.window().size() != logical.to_physical(w.window().scale_factor()) {
-            w.window().set_size(logical);
-        }
         if !o.shown {
             o.shown = true;
+            // its size before it exists: it's made at that size, never resized
+            w.window().set_size(slint::LogicalSize::new(size.0, size.1));
             let _ = w.show();
             // once winit has made it: the drag's pointer goes through it
             let weak = w.as_weak();
@@ -1062,7 +1081,9 @@ pub(crate) use kde::parse_drag as kde_drag;
 /// The drag script: a window is moved on screen `name` (KWin's logical
 /// pixels). Only the Snap Assistant shows here: KWin's own Shift-drag shows
 /// the zones.
-pub(crate) fn kde_dragged((name, (x, y, w, h), work, (px, py)): kde::Drag) -> String {
+pub(crate) fn kde_dragged(drag: kde::Drag) -> String {
+    KDE_DRAG.with(|d| *d.borrow_mut() = Some(drag.clone()));
+    let (name, (x, y, w, h), work, (px, py)) = drag;
     let Some(ui) = main_window().filter(|_| settings().on && settings().snap) else {
         hide_overlay();
         return String::new();
@@ -1074,14 +1095,21 @@ pub(crate) fn kde_dragged((name, (x, y, w, h), work, (px, py)): kde::Drag) -> St
     let found = list.iter().find(|s| s.name == name).or_else(|| list.iter().find(at)).or(list.first());
     let (name, monitor) = found.map_or((name, None), |s| (s.name.clone(), s.monitor.clone()));
     let m = Screen { name, x, y, w, h, scale: 1.0, monitor };
-    let shown = follow(&m, Some(work), px, py, false, true);
-    // the strip where the overlay draws it (snap_target's maths), or the tab
+    // only while Shift is held (v1.0.2): a plain drag is KWin's own, as without Archtoys
+    let shown = if kde_keys::shift() { follow(&m, Some(work), px, py, false, true) } else { None };
+    // the strip where the overlay draws it (snap_target's maths), or the tab;
+    // always said, so the window is put right when Shift shows it
     let (pw, ph) = if shown.is_some() { strip_size() } else { TAB };
     let top = if shown.is_some() { STRIP_TOP as i32 } else { 0 };
     let panel = (work.0 + (work.2 - pw as i32) / 2, work.1 + top, pw as i32, ph as i32);
-    show_compact(&ui, shown.as_ref(), (pw, ph));
-    let outline = FOLLOWING.with(|f| f.borrow().target);
-    kde_reply(outline, panel)
+    if kde_keys::shift() {
+        show_compact(&ui, shown.as_ref(), (pw, ph));
+    } else {
+        FOLLOWING.with(|f| *f.borrow_mut() = Following::default());
+        hide_overlay();
+    }
+    let target = FOLLOWING.with(|f| f.borrow().target);
+    kde_reply(target, panel)
 }
 
 /// What the drag script gets back: where the window would go ("" nowhere) and
@@ -1091,8 +1119,24 @@ fn kde_reply(outline: Option<(i32, i32, i32, i32)>, panel: (i32, i32, i32, i32))
     format!("{};{}", outline.map(rect).unwrap_or_default(), rect(panel))
 }
 
-/// The drag script: the window was dropped. Where it goes, "x,y,w,h" ("" nowhere).
-pub(crate) fn kde_dropped() -> String {
+thread_local! {
+    /// KDE: the drag's last step, for when Shift goes down or up without a move.
+    static KDE_DRAG: RefCell<Option<kde::Drag>> = const { RefCell::new(None) };
+}
+
+/// Shift went down or up (kde_keys.rs): the tab shows or goes now, not at the next move.
+fn kde_shift_changed() {
+    if let Some(drag) = KDE_DRAG.with(|d| d.borrow().clone()) {
+        kde_dragged(drag);
+    }
+}
+
+/// The window was dropped, at `drag` (its last step, so the target is where it ended).
+pub(crate) fn kde_dropped(drag: Option<kde::Drag>) -> String {
+    if let Some(drag) = drag {
+        kde_dragged(drag);
+    }
+    KDE_DRAG.with(|d| d.borrow_mut().take());
     hide_overlay();
     drop_target().map(|(x, y, w, h)| format!("{x},{y},{w},{h}")).unwrap_or_default()
 }

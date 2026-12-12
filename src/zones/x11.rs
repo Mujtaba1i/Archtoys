@@ -1,13 +1,18 @@
-//! FancyZones on X11: a thread asks the X server about 20 times a second
-//! where the pointer is and which buttons and keys are down. When the active
-//! window moves while the left button is down, it's being dragged: the zones
-//! follow (`dragged`), and on the drop the window is moved to its zone with
-//! _NET_MOVERESIZE_WINDOW (the window manager does it, frame included).
+//! FancyZones on X11: a thread waits for the mouse's buttons (XInput 2's raw
+//! events, which come even while the window manager moves a window), and
+//! while the left one is down, for its moves and the keys. When the active
+//! window moves meanwhile, it's being dragged: the zones follow (`dragged`),
+//! and on the drop the window is moved to its zone with _NET_MOVERESIZE_WINDOW
+//! (the window manager does it, frame included). Before v1.0.2 the thread
+//! asked the X server every 60 ms where the pointer was, also with no drag.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
+use x11rb::protocol::xinput::{self, ConnectionExt as _, XIEventMask};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask, GrabMode, ModMask, StackMode, Window,
+    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, GrabMode, ModMask, StackMode, Window,
+    WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -112,6 +117,8 @@ pub(super) fn monitors() -> Vec<(String, i32, i32, i32, i32, f64)> {
 
 /// The watching thread, woken when the settings change (it sleeps while FancyZones is off).
 static THREAD: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+/// Its own window: a message to it ends its wait for X events (wake).
+static WAKER: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn start() {
     let started = std::thread::Builder::new().name("zones-x11".into()).spawn(|| {
@@ -130,6 +137,17 @@ pub(super) fn start() {
 pub(super) fn wake() {
     if let Some(thread) = THREAD.get() {
         thread.unpark();
+    }
+    let waker = WAKER.load(Relaxed);
+    if waker == 0 {
+        return;
+    }
+    // a round trip, not a flush: the message is handled before this connection
+    // goes (v1.0.1's lesson: a busy X server dropped it otherwise)
+    if let Ok((conn, _)) = x11rb::connect(None) {
+        let event = ClientMessageEvent::new(32, waker, AtomEnum::NONE, [0u32; 5]);
+        let _ = conn.send_event(false, waker, EventMask::NO_EVENT, event);
+        let _ = conn.get_input_focus().map(|c| c.reply());
     }
 }
 
@@ -193,6 +211,32 @@ fn watch() -> Result<(), String> {
     let keys = arrow_keys(&conn);
     let mut grabbed = false;
     let mut drag: Option<Drag> = None;
+    // XInput 2: the buttons always, the moves and keys too while the left one is down
+    conn.xinput_xi_query_version(2, 2).map_err(|e| e.to_string())?.reply().map_err(|e| format!("XInput 2: {e}"))?;
+    // what's asked for now: None nothing, Some(dragging); sent only when it changes
+    let mut selected: Option<Option<bool>> = None;
+    let mut select = |what: Option<bool>| {
+        if selected == Some(what) {
+            return;
+        }
+        selected = Some(what);
+        let mut mask = XIEventMask::from(0u32);
+        if let Some(dragging) = what {
+            mask = XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_BUTTON_RELEASE;
+            if dragging {
+                mask = mask | XIEventMask::RAW_MOTION | XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_KEY_RELEASE;
+            }
+        }
+        let masks = [xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: vec![mask] }];
+        let _ = conn.xinput_xi_select_events(root, &masks);
+        let _ = conn.flush();
+    };
+    let waker = conn.generate_id().map_err(|e| e.to_string())?;
+    conn.create_window(0, waker, root, -1, -1, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).map_err(|e| e.to_string())?;
+    conn.flush().map_err(|e| e.to_string())?;
+    WAKER.store(waker, Relaxed);
+    let mut down = false;
+    let mut last_move = Instant::now();
     loop {
         // Win + arrow keys: taken while both switches are on
         let on = super::settings().on;
@@ -208,30 +252,42 @@ fn watch() -> Result<(), String> {
                 let _ = slint::invoke_from_event_loop(super::refresh_page);
             }
         }
-        while let Some(event) = conn.poll_for_event().map_err(|e| e.to_string())? {
-            let Event::KeyPress(key) = event else { continue };
-            let Some(dir) = keys.iter().find(|(code, _)| *code == key.detail).map(|k| k.1) else { continue };
-            let Some(window) = active() else { continue };
-            let mut top = window;
-            while let Some(tree) = conn.query_tree(top).ok().and_then(|c| c.reply().ok()) {
-                if tree.parent == root || tree.parent == 0 {
-                    break;
-                }
-                top = tree.parent;
-            }
-            let Some(g) = conn.get_geometry(top).ok().and_then(|c| c.reply().ok()) else { continue };
-            let frame = (g.x as i32, g.y as i32, g.width as i32, g.height as i32);
-            let work = workarea();
-            let _ = slint::invoke_from_event_loop(move || super::arrow(window, frame, dir, work));
-        }
         if !on {
-            // FancyZones off: no drags followed, no keys taken, so nothing to do
-            // until the settings change (they wake it)
+            // FancyZones off: no drags followed, no keys taken, no X events
+            // asked for: nothing to do until the settings change (they wake it)
             drag = None;
+            down = false;
+            select(None);
             std::thread::park();
             continue;
         }
-        std::thread::sleep(Duration::from_millis(if drag.as_ref().is_some_and(|d| d.moving) { 40 } else { 60 }));
+        select(Some(down));
+        match conn.wait_for_event().map_err(|e| e.to_string())? {
+            Event::KeyPress(key) => {
+                let Some(dir) = keys.iter().find(|(code, _)| *code == key.detail).map(|k| k.1) else { continue };
+                let Some(window) = active() else { continue };
+                let mut top = window;
+                while let Some(tree) = conn.query_tree(top).ok().and_then(|c| c.reply().ok()) {
+                    if tree.parent == root || tree.parent == 0 {
+                        break;
+                    }
+                    top = tree.parent;
+                }
+                let Some(g) = conn.get_geometry(top).ok().and_then(|c| c.reply().ok()) else { continue };
+                let frame = (g.x as i32, g.y as i32, g.width as i32, g.height as i32);
+                let work = workarea();
+                let _ = slint::invoke_from_event_loop(move || super::arrow(window, frame, dir, work));
+                continue;
+            }
+            Event::XinputRawButtonPress(e) if e.detail == 1 => down = true,
+            // the step below sees the button up and puts the window in its zone
+            Event::XinputRawButtonRelease(e) if e.detail == 1 => down = false,
+            // a mouse can send 1000 moves a second: 60 are enough to follow it
+            Event::XinputRawMotion(_) if down && last_move.elapsed() >= Duration::from_millis(16) => last_move = Instant::now(),
+            Event::XinputRawKeyPress(_) | Event::XinputRawKeyRelease(_) if down => {}
+            // the waker's message (the settings changed), a move too soon, the other buttons
+            _ => continue,
+        }
         let p = conn.query_pointer(root).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
         let mask = u16::from(p.mask);
         let (x, y) = (p.root_x as i32, p.root_y as i32);

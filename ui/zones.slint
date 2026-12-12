@@ -65,6 +65,7 @@ export global FancyZones {
     in-out property <bool> snap-assist: true;
     // false where there's no Snap Assistant yet (KDE Plasma on Wayland, until v1.0.2)
     in property <bool> snap-available: true;
+    in property <string> snap-text: "Snap Assistant: drag a window to the top, then onto a zone";
     // FancyZones on (off by default)
     in-out property <bool> on;
     // where zones can't work, why ("" = they can)
@@ -475,8 +476,8 @@ export component ZonesPage inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 1;
-                                Text { text: "Snap Assistant: drag a window to the top, then onto a zone"; color: Skin.text-main; font-size: 15px; }
-                                Text { text: "Off: dragging a window to the top does nothing more"; color: Skin.text-muted; font-size: 13px; }
+                                Text { text: FancyZones.snap-text; color: Skin.text-main; font-size: 15px; }
+                                Text { text: "Off: Archtoys shows nothing more while you drag"; color: Skin.text-muted; font-size: 13px; }
                             }
                             VerticalLayout {
                                 alignment: center;

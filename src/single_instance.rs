@@ -200,11 +200,13 @@ impl Remote {
         rx.recv_timeout(std::time::Duration::from_millis(200)).unwrap_or_default()
     }
 
-    /// The drag script: the window was dropped. Where it goes, "x,y,w,h" ("" nowhere).
-    fn kde_zone_drop(&self) -> String {
+    /// The drag script: the window was dropped, at `step` (its last place, as
+    /// KdeZoneDrag says it). Where it goes, "x,y,w,h" ("" nowhere).
+    fn kde_zone_drop(&self, step: &str) -> String {
+        let drag = crate::zones::kde_drag(step);
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = slint::invoke_from_event_loop(move || {
-            let _ = tx.send(crate::zones::kde_dropped());
+            let _ = tx.send(crate::zones::kde_dropped(drag));
         });
         rx.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or_default()
     }
