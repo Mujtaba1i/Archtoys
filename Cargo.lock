@@ -152,7 +152,6 @@ dependencies = [
  "chacha20poly1305",
  "flate2",
  "getrandom",
- "global-hotkey",
  "image",
  "ksni",
  "libc",
@@ -160,6 +159,8 @@ dependencies = [
  "serde_json",
  "slint",
  "swash",
+ "wayland-client",
+ "wayland-protocols-plasma",
  "whatlang",
  "x11rb 0.14.0",
  "zbus",
@@ -1436,23 +1437,6 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
-
-[[package]]
-name = "global-hotkey"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96daa86bdc1413406daee362a835e52c430c2193e5a5c328d1e522be140d1764"
-dependencies = [
- "crossbeam-channel",
- "keyboard-types",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "once_cell",
- "thiserror 2.0.21",
- "windows-sys 0.59.0",
- "x11rb 0.13.2",
- "xkeysym",
-]
 
 [[package]]
 name = "glow"
@@ -5181,15 +5165,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]

@@ -4,19 +4,21 @@
 //! Two ways to listen for it:
 //! * **Portal** (Wayland): the desktop's GlobalShortcuts portal. Works on
 //!   KDE Plasma 6 and recent GNOME. The desktop may ask once to confirm.
-//! * **X11**: the `global-hotkey` crate. On Wayland it only sees keys that
+//! * **X11**: Archtoys' own (x11.rs, v1.0.2; before, the `global-hotkey`
+//!   crate, which checked every 50 ms). On Wayland it only sees keys that
 //!   the desktop forwards to X11 apps (KDE does this for Ctrl/Alt/Meta combos).
 //!
 //! On Wayland we try the portal first and fall back to X11 if it is missing
 //! or the user declines. `ARCHTOYS_HOTKEY_BACKEND=x11` forces X11.
 
 mod portal;
+mod x11;
 
-use global_hotkey::hotkey::HotKey;
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::str::FromStr;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use x11::HotKey;
 
 pub const DEFAULT_HOTKEY_TEXT: &str = "Ctrl+Super+C";
 pub const DEFAULT_TEXT_HOTKEY_TEXT: &str = "Ctrl+Super+T";
@@ -78,7 +80,7 @@ pub fn parse_hotkey_text(input: &str) -> Result<(HotKey, String), String> {
         return Err("hotkey cannot be empty".to_string());
     }
 
-    // global-hotkey's parser returns errors, never panics (the bug hunt's test checks it)
+    // the parser returns errors, never panics (the bug hunt's test checks it)
     let parsed = HotKey::from_str(&normalized).map_err(|err| format!("invalid hotkey `{normalized}`: {err}"))?;
     Ok((parsed, normalized))
 }
@@ -216,7 +218,7 @@ struct X11Key {
 }
 
 enum Backend {
-    X11 { manager: GlobalHotKeyManager, keys: Arc<Mutex<Vec<X11Key>>> },
+    X11 { manager: x11::Manager, keys: Arc<Mutex<Vec<X11Key>>> },
     Portal(portal::PortalShortcut),
 }
 
@@ -270,17 +272,15 @@ impl HotkeyService {
             eprintln!("hotkey: no X11 display, so no hotkeys (use archtoys --pick or --extract from a desktop shortcut)");
             return (Self { backend: None }, texts);
         }
-        let manager = match GlobalHotKeyManager::new() {
-            Ok(manager) => manager,
+        let (manager, pressed) = match x11::Manager::new() {
+            Ok(made) => made,
             Err(err) => {
                 eprintln!("hotkey: manager init failed: {err}");
                 return (Self { backend: None }, texts);
             }
         };
 
-        // All at once: the library's X11 thread looks for requests only every
-        // 50 ms, and each separate register waits for it (a second hotkey made
-        // the window appear ~50 ms later).
+        // all at once, or one by one with fallbacks when another app has one
         let wanted: Vec<(HotKey, String)> = shortcuts.iter().map(|s| parse_or_default(&s.text, s.default)).collect();
         let all: Vec<HotKey> = wanted.iter().zip(&shortcuts).filter(|(_, s)| s.active).map(|((hotkey, _), _)| *hotkey).collect();
         if manager.register_all(&all).is_ok() {
@@ -289,7 +289,7 @@ impl HotkeyService {
                 .zip(wanted)
                 .map(|(shortcut, (hotkey, text))| X11Key { hotkey, text, trigger: shortcut.trigger, active: shortcut.active })
                 .collect();
-            return Self::listen_x11(manager, keys);
+            return Self::listen_x11(manager, pressed, keys);
         }
         // one is taken (another app has it): register them one by one, with fallbacks
         let mut keys = Vec::new();
@@ -312,21 +312,17 @@ impl HotkeyService {
             };
             keys.push(X11Key { hotkey, text, trigger: shortcut.trigger, active: true });
         }
-        Self::listen_x11(manager, keys)
+        Self::listen_x11(manager, pressed, keys)
     }
 
-    fn listen_x11(manager: GlobalHotKeyManager, keys: Vec<X11Key>) -> (Self, Vec<String>) {
+    fn listen_x11(manager: x11::Manager, pressed: Receiver<u32>, keys: Vec<X11Key>) -> (Self, Vec<String>) {
         let texts = keys.iter().map(|k| k.text.clone()).collect();
 
         let keys = Arc::new(Mutex::new(keys));
         let listen = keys.clone();
         thread::spawn(move || {
-            let receiver = GlobalHotKeyEvent::receiver();
-            while let Ok(event) = receiver.recv() {
-                if event.state != HotKeyState::Pressed {
-                    continue;
-                }
-                let trigger = listen.lock().unwrap().iter().find(|k| k.hotkey.id() == event.id).map(|k| k.trigger.clone());
+            while let Ok(id) = pressed.recv() {
+                let trigger = listen.lock().unwrap().iter().find(|k| k.hotkey.id() == id).map(|k| k.trigger.clone());
                 if let Some(trigger) = trigger {
                     trigger();
                 }

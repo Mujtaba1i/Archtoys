@@ -24,7 +24,6 @@ slint = { version = "1.15.0", default-features = false, features = ["backend-win
 # wayland-data-control: Slint 1.18 turned it on for us, 1.19 no longer does,
 # and without it copying on Wayland goes to X11 and is lost (v1.0.1)
 arboard = { version = "3.2", default-features = false, features = ["image-data", "wayland-data-control"] }
-global-hotkey = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ksni = { version = "0.3.3", default-features = false, features = ["blocking", "async-io"] }
@@ -33,7 +32,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # the font finder (v0.7.5): both already built in for Slint, same versions and features
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 swash = { version = "0.2.10", default-features = false, features = ["render"] }
-x11rb = { version = "0.14.0", features = ["randr"] }
+x11rb = { version = "0.14.0", features = ["randr", "xinput"] }
+# KDE Plasma 6 (Wayland): whether Shift is held, from KWin's keystate (the
+# Snap Assistant, v1.0.2). Both already come with winit: no new crates
+wayland-client = "0.31"
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 zbus = "5.13.2"
 # which language a text is in (Text Extractor); pure Rust, MIT
 whatlang = "0.18"
