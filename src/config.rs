@@ -72,6 +72,9 @@ pub struct AppConfig {
     pub last_page: Option<i32>,
     /// Text Extractor was turned on (Tesseract installed by Archtoys).
     pub text_enabled: bool,
+    /// The last check for a Tesseract update: when (seconds since 1970) and
+    /// what it found (1 up to date, 2 an update); asked again after a day (v1.0.2)
+    pub text_update_check: Option<(u64, i32)>,
     pub text_hotkey: String,
     /// Show the toolbar on the selection (off: copy and close at once).
     #[serde(default = "default_true")]
@@ -189,6 +192,7 @@ impl Default for AppConfig {
             last_picker: None,
             last_page: None,
             text_enabled: false,
+            text_update_check: None,
             text_hotkey: crate::hotkey::DEFAULT_TEXT_HOTKEY_TEXT.to_string(),
             text_tools: true,
             text_stay_minimized: false,
@@ -353,6 +357,7 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         last_picker: crate::diagnostics::picker_to_save(),
         last_page: Some(ui.get_page()),
         text_enabled: crate::ocr::enabled(),
+        text_update_check: crate::ocr::update_check(),
         text_hotkey: ui.get_setting_text_hotkey().to_string(),
         text_tools: ui.get_setting_text_tools(),
         text_stay_minimized: ui.get_setting_text_stay_minimized(),
@@ -414,6 +419,7 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     crate::diagnostics::set_last_picker(cfg.last_picker.clone());
     ui.set_page(cfg.last_page.unwrap_or(0).clamp(0, 5));
     crate::ocr::set_enabled(cfg.text_enabled);
+    crate::ocr::set_update_check(cfg.text_update_check);
     if !cfg.text_hotkey.trim().is_empty() {
         ui.set_setting_text_hotkey(cfg.text_hotkey.clone().into());
     }

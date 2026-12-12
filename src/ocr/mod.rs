@@ -37,6 +37,30 @@ pub(crate) fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::SeqCst);
 }
 
+/// The last Tesseract update check (saved in the config): when, in seconds
+/// since 1970, and what it found (1 up to date, 2 an update). Asked again
+/// after a day: before v1.0.2 every start ran the package manager (apt wrote
+/// about 650 KB of its own files each time, and took its CPU).
+static UPDATE_CHECK: std::sync::Mutex<Option<(u64, i32)>> = std::sync::Mutex::new(None);
+const RECHECK_AFTER: u64 = 24 * 60 * 60;
+
+pub(crate) fn update_check() -> Option<(u64, i32)> {
+    *UPDATE_CHECK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn set_update_check(found: Option<(u64, i32)>) {
+    *UPDATE_CHECK.lock().unwrap_or_else(|e| e.into_inner()) = found;
+}
+
+/// The saved answer while it's less than a day old (and only a real answer).
+fn still_fresh(saved: Option<(u64, i32)>, now: u64) -> Option<i32> {
+    saved.filter(|&(at, found)| now >= at && now - at < RECHECK_AFTER && matches!(found, 1 | 2)).map(|(_, found)| found)
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 thread_local! {
     static HISTORY: RefCell<Option<Vec<history::Entry>>> = const { RefCell::new(None) };
     static MODEL: Rc<VecModel<TextEntry>> = Rc::new(VecModel::default());
@@ -130,19 +154,28 @@ fn check_update(ui: &AppWindow, distro: install::Distro) {
         ui.set_text_update(1);
         return;
     }
+    if let Some(found) = still_fresh(update_check(), now_secs()) {
+        ui.set_text_update(found);
+        return;
+    }
     ui.set_text_update(0);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let found = install::update_available(&distro);
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            ui.set_text_update(match found {
+            let found = match found {
                 Ok(None) => 1,
                 Ok(Some(_)) => 2,
                 Err(err) => {
                     eprintln!("text extractor: couldn't check for a Tesseract update ({err})");
                     3
                 }
-            });
+            };
+            ui.set_text_update(found);
+            if found != 3 {
+                set_update_check(Some((now_secs(), found)));
+                save_config();
+            }
         });
     });
 }
@@ -235,6 +268,9 @@ pub(crate) fn turn_on(ui: &AppWindow) {
                 (Ok(()), None) => "It was installed, but Archtoys can't find the tesseract program.".to_string(),
                 (Err(err), _) => err,
             };
+            // installed or updated: what the last check found is out of date
+            set_update_check(None);
+            save_config();
             refresh(&ui);
             ui.set_text_message(message.into());
         });
@@ -937,6 +973,22 @@ pub(crate) fn check_tesseract() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tesseract_update_check_is_kept_a_day() {
+        let day = 24 * 60 * 60;
+        assert_eq!(still_fresh(Some((1000, 1)), 1000 + day - 1), Some(1));
+        assert_eq!(still_fresh(Some((1000, 2)), 1000 + 60), Some(2));
+        // a day old, never checked, or a clock set back: asked again
+        assert_eq!(still_fresh(Some((1000, 1)), 1000 + day), None);
+        assert_eq!(still_fresh(None, 5000), None);
+        assert_eq!(still_fresh(Some((9000, 1)), 5000), None);
+        // "couldn't tell" isn't an answer to keep
+        assert_eq!(still_fresh(Some((1000, 3)), 1001), None);
+        // configs from before v1.0.2 have none
+        let old: crate::config::AppConfig = serde_json::from_str(r#"{"text_enabled": true}"#).unwrap();
+        assert_eq!(old.text_update_check, None);
+    }
 
     fn reading(conf: f32, text: &str) -> Vec<engine::Word> {
         vec![engine::Word { x: 0, y: 0, w: 10, h: 10, conf, text: text.into(), block: 1, par: 1, line: 1 }]
