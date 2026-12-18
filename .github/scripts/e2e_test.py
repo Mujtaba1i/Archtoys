@@ -1310,9 +1310,21 @@ def checks():
     @test("Formats", "a switch in the formats panel (Settings, Customize) turns a format on")
     def _():
         app.click(*AT["rail_settings"], wait=1.2)
-        app.click(*S("s_formats"), wait=1.0)
+        spot = AT["formats_first_off"]
+        # a headless KWin has no pixels to read: there a fixed wait, as before
+        see = GNOME or not WAYLAND
+        before = app.pixel(*spot) if see else None
+        app.click(*S("s_formats"), wait=0 if see else 1.0)
+        # the panel slides in: the switch is clicked once it's there and still
+        # (a click while it moved landed beside it on a slow GNOME runner)
+        def still():
+            a = app.pixel(*spot)
+            time.sleep(0.3)
+            return a != before and a == app.pixel(*spot)
+        if see and not wait_for(still, 5):
+            return False, f"the formats panel didn't open and hold still (switch pixel {app.pixel(*spot)}, before {before})"
         app.shot("formats")
-        app.click(*AT["formats_first_off"], wait=0)
+        app.click(*spot, wait=0)
         hsv_of = lambda: next((f for f in app.config().get("formats", []) if f.get("key") == "HSV"), {})
         hsv = wait_for(lambda: hsv_of().get("enabled") is True and hsv_of(), 3) or hsv_of()
         app.click(*AT["formats_close"], wait=1.0)

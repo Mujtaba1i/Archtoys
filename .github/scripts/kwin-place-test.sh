@@ -81,16 +81,18 @@ kwin() { local n i; n="probe$(date +%s%N)"; printf "try {\n%s\n} finally { print
   for i in $(seq 1 80); do grep -aq "RAN $n" /tmp/kwin.log && return 0; sleep 0.25; done
   echo "(KWin did not run script $n within 20 s)"; }
 # until KWin has no Archtoys window (closed, so hidden), up to about 20 s
-gone() { local i; for i in $(seq 1 40); do [ "$(where)" = none ] && return 0; sleep 0.25; done; }
+gone() { local end=$((SECONDS + 20)); while [ $SECONDS -lt $end ]; do [ "$(where)" = none ] && return 0; sleep 0.25; done; }
 WINDOWS="(workspace.windowList ? workspace.windowList() : workspace.clientList())"
 MAIN="const w = $WINDOWS.find(c => c.caption === \"Archtoys\");"
 where() { local tag; tag="WHERE$(date +%s%N)"
   kwin "$MAIN print(\"$tag \" + (w ? w.frameGeometry.x + \",\" + w.frameGeometry.y + \" \" + w.frameGeometry.width + \"x\" + w.frameGeometry.height : \"none\"));"
   grep -ao "$tag .*" /tmp/kwin.log | cut -d" " -f2- ; }  # -a: the debug log has a few binary bytes
-# where, once the window is there: asks every second, up to 20 s (a first start
-# on a fresh runner with a debug build can take longer than a fixed wait)
-where_shown() { local got i
-  for i in $(seq 1 20); do got="$(where)"; [ -n "$got" ] && [ "$got" != none ] && break; done
+# where, once the window is there: asks every quarter second, up to 20 s by the
+# clock (a first start on a fresh runner with a debug build can take long, and
+# kwin() returns as soon as KWin ran the script, so a count of tries is no time)
+where_shown() { local got end=$((SECONDS + 20))
+  while :; do got="$(where)"; { [ -n "$got" ] && [ "$got" != none ]; } && break
+    [ $SECONDS -ge $end ] && break; sleep 0.25; done
   echo "${got:-none}"; }
 
 # Issue #11, again: Archtoys scaled on its own (SLINT_SCALE_FACTOR=1.5) with a
