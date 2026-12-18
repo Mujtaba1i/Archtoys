@@ -827,6 +827,9 @@ export component TextExtractorPage inherits Rectangle {
                                 accessible-action-default => { root.copy-text(root.history[0].text); }
                                 copy-row := HorizontalLayout {
                                     x: 14px;
+                                    // only as wide as what it holds: as wide as the button, the
+                                    // spare room went between "Aa" and the text, past the edge
+                                    width: self.preferred-width;
                                     spacing: 8px;
                                     VerticalLayout {
                                         alignment: center;
@@ -859,6 +862,9 @@ export component TextExtractorPage inherits Rectangle {
                                 accessible-action-default => { root.find-font(0); }
                                 font-row := HorizontalLayout {
                                     x: 14px;
+                                    // only as wide as what it holds: as wide as the button, the
+                                    // spare room went between "Aa" and the text, past the edge
+                                    width: self.preferred-width;
                                     spacing: 8px;
                                     Text {
                                         text: "Aa";
