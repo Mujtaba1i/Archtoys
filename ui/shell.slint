@@ -1,5 +1,5 @@
 // The app's frame: the sidebar, the page header and the Home page.
-import { ZonesHint } from "zones.slint";
+import { ZonesHint, FancyZones } from "zones.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Skin, Switch, Keycaps, SectionLabel, ActionButton } from "common.slint";
 import { Awake, AwakeCup } from "awake.slint";
@@ -480,8 +480,12 @@ component ToyRow inherits Rectangle {
     in property <string> badge;
     in property <bool> first;
     in property <bool> last;
+    // the subtitle (Settings, "Show what each toy does"; v1.1.0 mockup 07: 56 high without it)
+    in property <bool> details: true;
+    // shown instead of keys when there's no subtitle
+    in property <string> how;
     callback clicked;
-    height: 64px;
+    height: root.details ? 64px : 56px;
     accessible-role: button;
     accessible-label: root.title;
     accessible-description: root.subtitle;
@@ -508,8 +512,8 @@ component ToyRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 36px;
-                height: 36px;
+                width: root.details ? 36px : 34px;
+                height: root.details ? 36px : 34px;
                 border-radius: 9px;
                 background: Skin.control;
                 Image {
@@ -526,11 +530,11 @@ component ToyRow inherits Rectangle {
             Text {
                 text: root.title;
                 color: Skin.text-main;
-                font-size: 15px;
+                font-size: root.details ? 15px : 16px;
                 font-weight: 500;
                 overflow: elide;
             }
-            Text {
+            if root.details : Text {
                 text: root.subtitle;
                 color: Skin.text-muted;
                 font-size: 13px;
@@ -560,6 +564,11 @@ component ToyRow inherits Rectangle {
             alignment: center;
             Keycaps { hotkey: root.hotkey; }
         }
+        // how it's used, when there's no subtitle to say it (FancyZones: "Shift" "drag")
+        if root.no-hotkey && !root.details && root.how != "" : VerticalLayout {
+            alignment: center;
+            Keycaps { hotkey: root.how; }
+        }
     }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
@@ -572,8 +581,13 @@ component MicroRow inherits Rectangle {
     in property <string> hotkey;
     // no keys to show (Image Resizer is used from the file manager)
     in property <bool> no-hotkey;
+    // shown instead of keys when there's no subtitle ("Right-click")
+    in property <string> how;
     in property <bool> on;
     in property <bool> first;
+    in property <bool> details: true;
+    // the New tag (v1.1.0: PowerRename until it's used, or for 7 days)
+    in property <bool> new;
     callback toggled(bool);
     height: 56px;
     if !root.first : Rectangle {
@@ -588,14 +602,35 @@ component MicroRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Text {
-                text: root.title;
-                color: Skin.text-main;
-                font-size: 15px;
-                font-weight: 500;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: root.title;
+                    color: Skin.text-main;
+                    font-size: root.details ? 15px : 16px;
+                    font-weight: 500;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                // the mockup's tag: 12px 600, padding 3px 8px, the accent on 15% of it
+                if root.new : Rectangle {
+                    width: new-text.preferred-width + 16px;
+                    height: new-text.preferred-height + 6px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    background: Skin.aurora-accent.transparentize(0.85);
+                    new-text := Text {
+                        text: "New";
+                        color: Skin.aurora-accent;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
             }
-            Text {
+            if root.details : Text {
                 text: root.subtitle;
                 color: Skin.text-muted;
                 font-size: 13px;
@@ -605,6 +640,11 @@ component MicroRow inherits Rectangle {
         if !root.no-hotkey : VerticalLayout {
             alignment: center;
             Keycaps { hotkey: root.hotkey; }
+        }
+        // how it's used, when there's no subtitle to say it
+        if root.no-hotkey && !root.details && root.how != "" : VerticalLayout {
+            alignment: center;
+            Keycaps { hotkey: root.how; }
         }
         VerticalLayout {
             alignment: center;
@@ -624,6 +664,8 @@ export component HomePage inherits Rectangle {
     in property <string> screenshot-hotkey;
     in property <image> ruler-icon: @image-url("ruler.svg");
     in property <bool> micro-screenshot;
+    // what each toy does, under its name (Settings, v1.1.0)
+    in property <bool> details;
     callback open-toy(int);
     callback micro-toggled(bool);
     home-scroll := ScrollView {
@@ -648,6 +690,7 @@ export component HomePage inherits Rectangle {
                 border-color: Skin.pick(#ecedf012, #16171a14);
                 VerticalLayout {
                     ToyRow {
+                        details: root.details;
                         first: true;
                         icon: @image-url("pick.svg");
                         title: "Color Picker";
@@ -656,6 +699,7 @@ export component HomePage inherits Rectangle {
                         clicked => { root.open-toy(1); }
                     }
                     ToyRow {
+                        details: root.details;
                         icon: @image-url("text.svg");
                         title: "Text Extractor";
                         subtitle: "Copy text from anywhere on screen, and find its font";
@@ -663,6 +707,7 @@ export component HomePage inherits Rectangle {
                         clicked => { root.open-toy(2); }
                     }
                     ToyRow {
+                        details: root.details;
                         icon: root.ruler-icon;
                         title: "Screen Ruler";
                         subtitle: "Measure anything on screen";
@@ -670,6 +715,7 @@ export component HomePage inherits Rectangle {
                         clicked => { root.open-toy(3); }
                     }
                     ToyRow {
+                        details: root.details;
                         icon: @image-url("awake.svg");
                         title: "Awake";
                         subtitle: "Keep the computer awake for a while";
@@ -678,10 +724,12 @@ export component HomePage inherits Rectangle {
                         clicked => { root.open-toy(4); }
                     }
                     ToyRow {
+                        details: root.details;
                         icon: @image-url("zones.svg");
                         title: "FancyZones";
                         subtitle: "Drop windows into zones on your screen";
                         no-hotkey: true;
+                        how: FancyZones.key + "+drag";
                         last: true;
                         clicked => { root.open-toy(5); }
                     }
@@ -698,6 +746,7 @@ export component HomePage inherits Rectangle {
                 border-color: Skin.pick(#ecedf012, #16171a14);
                 VerticalLayout {
                     MicroRow {
+                        details: root.details;
                         first: true;
                         title: "Screenshot to clipboard";
                         subtitle: "Copy an area as a picture";
@@ -707,9 +756,11 @@ export component HomePage inherits Rectangle {
                     }
                     // v0.9.0: from the file manager's right-click menu
                     MicroRow {
+                        details: root.details;
                         title: "Image Resizer";
                         subtitle: "Right-click pictures in your file manager";
                         no-hotkey: true;
+                        how: "Right-click";
                         on: Resizer.on;
                         toggled(on) => { Resizer.toggled(on); }
                     }

@@ -138,6 +138,9 @@ pub struct AppConfig {
     /// a click on one opens the editor to change it
     #[serde(default = "default_compare")]
     pub compare_colors: [[u8; 3]; 2],
+    /// Home shows what each toy does under its name (v1.1.0, off: only the
+    /// names and how to start them)
+    pub show_descriptions: bool,
 }
 
 fn default_compare() -> [[u8; 3]; 2] {
@@ -220,6 +223,7 @@ impl Default for AppConfig {
             gnome_card_shown: false,
             picker_zoom: default_zoom(),
             compare_colors: default_compare(),
+            show_descriptions: false,
         }
     }
 }
@@ -388,6 +392,7 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         gnome_card_shown: crate::gnome::card_shown(),
         picker_zoom: crate::picker::zoom(),
         compare_colors: [ui.get_compare_a(), ui.get_compare_b()].map(|c| [c.red(), c.green(), c.blue()]),
+        show_descriptions: ui.get_setting_show_descriptions(),
     }
 }
 
@@ -457,6 +462,7 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     ui.set_compare_a(a);
     ui.set_compare_b(b);
     ui.set_setting_micro_screenshot(cfg.micro_screenshot);
+    ui.set_setting_show_descriptions(cfg.show_descriptions);
     if !cfg.screenshot_hotkey.trim().is_empty() {
         ui.set_setting_screenshot_hotkey(cfg.screenshot_hotkey.clone().into());
     }

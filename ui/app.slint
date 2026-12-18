@@ -105,6 +105,8 @@ export component AppWindow inherits Window {
     in-out property <string> ruler-hotkey-display: "";
     // --- Micro-toys (v0.8.0): Screenshot to clipboard, on or off, and its hotkey ---
     in-out property <bool> setting-micro-screenshot: false;
+    // Home shows what each toy does (v1.1.0, off at first: only the names)
+    in-out property <bool> setting-show-descriptions: false;
     in-out property <string> setting-screenshot-hotkey: "Ctrl+Super+S";
     in-out property <string> screenshot-hotkey-display: "";
     callback micro-toggled(bool);
@@ -651,6 +653,7 @@ export component AppWindow inherits Window {
                     screenshot-hotkey: root.hotkey-system-managed && root.screenshot-hotkey-display != "" ? root.screenshot-hotkey-display : root.setting-screenshot-hotkey;
                     ruler-icon: root.ruler-icon;
                     micro-screenshot: root.setting-micro-screenshot;
+                    details: root.setting-show-descriptions;
                     open-toy(i) => { root.go(i); }
                     micro-toggled(on) => { root.micro-toggled(on); }
                 }
@@ -723,6 +726,7 @@ export component AppWindow inherits Window {
                     x: (1 - root.settings-t) * 24px;
                     opacity: root.settings-t;
                     about-open <=> root.about-open;
+                    setting-show-descriptions <=> root.setting-show-descriptions;
                     app-version: root.app-version;
                     buy-coffee() => { root.buy-coffee(); }
                     clear-history() => { root.clear-history(); }

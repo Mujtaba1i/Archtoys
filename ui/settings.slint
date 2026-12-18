@@ -53,6 +53,7 @@ export component SettingsPage inherits ScrollView {
     in-out property <bool> setting-minimize-tray;
     in-out property <bool> setting-reduce-motion;
     in-out property <bool> setting-aurora;
+    in-out property <bool> setting-show-descriptions;
     // the font finder's "Delete downloaded fonts?" card
     property <bool> confirm-fonts;
     in-out property <bool> setting-show-name;
@@ -180,6 +181,24 @@ export component SettingsPage inherits ScrollView {
         }
 
         // only where captures would have the pointer in them and it can be left out
+        // v1.1.0: Home lists only the toys' names unless this is on
+        if !root.about-open : VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "Home"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Show what each toy does";
+                    subtitle: "Off: Home lists only their names and how to start them";
+                    Switch {
+                        label: "Show what each toy does";
+                        checked: root.setting-show-descriptions;
+                        toggled(on) => { root.setting-show-descriptions = on; root.settings-changed(); }
+                    }
+                }
+            }
+        }
+
         if !root.about-open && Desktop.no-cursor-possible : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Captures"; }

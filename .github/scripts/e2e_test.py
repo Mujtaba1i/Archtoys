@@ -1005,7 +1005,7 @@ def main():
 AT = {
     "menu": (32, 34),  # the logo: opens or closes the sidebar
     "home_picker_card": (380, 155),  # the Color Picker row
-    "home_micro_switch": (921, 528),  # Screenshot to clipboard's switch
+    "home_micro_switch": (921, 488),  # Screenshot to clipboard's switch (descriptions hidden, v1.1.0)
     "side_awake": (72, 254),  # Awake in the open sidebar (Home)
     "pick": (890, 52),
     "history": [(446, 616), (490, 616), (534, 616), (578, 616)],
@@ -1043,10 +1043,13 @@ AT = {
     "s_ruler_buttons": (877, 483),
     "s_ruler_cm": (879, 611),
 }
-# GNOME: Settings starts with the helper's row (off) or the Captures section
-# (with the helper), so everything in it is lower by that much. Its window is
-# made taller by as much, so the end of Settings moves down by the same.
-SETTINGS_SHIFT = (121 if HELPER else 100) if GNOME else 100 if GNOME_X11 else 0
+# Settings starts with its Home section (v1.1.0, "Show what each toy does",
+# 117 px with the gap after it). GNOME: then the helper's row (off) or the
+# Captures section (with the helper), so everything in it is lower by that
+# much. The window is made taller by as much, so the end of Settings moves
+# down by the same.
+HOME_SECTION = 117
+SETTINGS_SHIFT = HOME_SECTION + ((121 if HELPER else 100) if GNOME else 100 if GNOME_X11 else 0)
 # The Screen Ruler's section: a wheel notch scrolls 120 px on X11, 60 on GNOME
 # (Wayland). As many notches as come closest to X11's 1200 px plus the rows
 # above, and RULER_DY for what's left.
