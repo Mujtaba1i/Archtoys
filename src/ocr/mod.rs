@@ -130,18 +130,26 @@ pub(crate) fn refresh(ui: &AppWindow) {
         set_enabled(false);
         save_config();
     }
-    let state = if enabled() {
-        2
-    } else if let install::Distro::Other(_, why) = &distro {
+    let state = page_state(enabled(), usable, &distro);
+    if let (3, install::Distro::Other(_, why)) = (state, &distro) {
         ui.set_text_message(why.as_str().into());
-        3
-    } else {
-        0
-    };
+    }
     ui.set_text_state(state);
     languages_info(ui);
     if state == 2 {
         check_update(ui, distro);
+    }
+}
+
+/// The page's state: 2 on, 0 the Turn on card, 3 "install it yourself". A
+/// usable Tesseract that's already installed is offered on any system, so
+/// one Archtoys can't install on doesn't ask for what's there (v1.1.0: a
+/// Reddit report from openSUSE).
+fn page_state(on: bool, usable: bool, distro: &install::Distro) -> i32 {
+    match (on, usable, distro) {
+        (true, _, _) => 2,
+        (false, false, install::Distro::Other(..)) => 3,
+        _ => 0,
     }
 }
 
@@ -230,8 +238,16 @@ pub(crate) fn turn_on(ui: &AppWindow) {
     }
     let distro = install::detect();
     if let install::Distro::Other(_, why) = &distro {
-        ui.set_text_message(why.as_str().into());
-        ui.set_text_state(3);
+        // nothing to install: one the user installed turns it on
+        if engine::installed_version().is_some_and(engine::version_ok) {
+            let _ = lang::prepare_dir();
+            set_enabled(true);
+            save_config();
+            refresh(ui);
+        } else {
+            ui.set_text_message(why.as_str().into());
+            ui.set_text_state(3);
+        }
         return;
     }
     let cancel = Arc::new(AtomicBool::new(false));
@@ -973,6 +989,17 @@ pub(crate) fn check_tesseract() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_installed_tesseract_is_offered_on_any_system() {
+        let other = install::Distro::Other("openSUSE".into(), "can't install here".into());
+        let fedora = install::Distro::Fedora("Fedora".into());
+        // the Reddit report: installed, but the page said to install it
+        assert_eq!(page_state(false, true, &other), 0);
+        assert_eq!(page_state(false, false, &other), 3);
+        assert_eq!(page_state(false, false, &fedora), 0);
+        assert_eq!(page_state(true, true, &other), 2);
+    }
 
     #[test]
     fn the_tesseract_update_check_is_kept_a_day() {

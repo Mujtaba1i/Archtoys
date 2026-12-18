@@ -8,9 +8,11 @@
 #   bash .github/scripts/tesseract-install-test.sh archlinux:latest arch
 #   bash .github/scripts/tesseract-install-test.sh fedora:latest fedora
 #   bash .github/scripts/tesseract-install-test.sh ubuntu:22.04 debian
+#   bash .github/scripts/tesseract-install-test.sh opensuse/tumbleweed suse
 #
 # With "preinstalled" as a third argument, an older Tesseract from the same
 # distro is installed first: Turn on must still work (it reinstalls/updates).
+# (Tumbleweed only keeps its newest Tesseract: there it's that one.)
 set -euo pipefail
 image=$1
 distro=$2
@@ -22,6 +24,7 @@ prepare='true'
 case "$distro" in
   arch) prepare='pacman -Sy --noconfirm >/dev/null' ;;
   debian) prepare='apt-get update -qq >/dev/null' ;;
+  suse) prepare='zypper --non-interactive --quiet refresh >/dev/null' ;;
 esac
 preinstall='true'
 if [ "$mode" = preinstalled ]; then
@@ -29,6 +32,7 @@ if [ "$mode" = preinstalled ]; then
     arch) preinstall='pacman -S --noconfirm tesseract tesseract-data-eng >/dev/null' ;;
     fedora) preinstall='dnf install -y tesseract >/dev/null' ;;
     debian) preinstall='DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tesseract-ocr >/dev/null' ;;
+    suse) preinstall='zypper --non-interactive --quiet install tesseract-ocr >/dev/null' ;;
   esac
 fi
 

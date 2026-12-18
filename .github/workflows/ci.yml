@@ -603,6 +603,8 @@ jobs:
           - { image: "archlinux:latest", distro: arch }
           - { image: "fedora:latest", distro: fedora }
           - { image: "ubuntu:22.04", distro: debian }
+          # openSUSE (v1.1.0, a Reddit report): Tumbleweed, the one people use on desktops
+          - { image: "opensuse/tumbleweed:latest", distro: suse }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Turn on with nothing installed

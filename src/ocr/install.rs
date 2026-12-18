@@ -1,14 +1,15 @@
 //! "Turn on": installs (or updates) Tesseract from the system's own packages.
 //!
-//! The distro comes from /etc/os-release (Arch, Fedora or Debian/Ubuntu and
-//! their families). The install runs through `pkexec`, so the desktop asks for
+//! The distro comes from /etc/os-release (Arch, Fedora, Debian/Ubuntu,
+//! openSUSE and their families). The install runs through `pkexec`, so the desktop asks for
 //! the password in its own dialog and Archtoys never sees it. It runs even
 //! when Tesseract is already installed: then it updates it from the system's
 //! packages, so the version is one Archtoys works with. Read-only systems
 //! (Fedora Silverblue/Kinoite, SteamOS) and unknown ones get a message instead.
 //!
 //! Progress (size, speed, time left) is read from the package manager's own
-//! output: apt's machine-readable status lines, and pacman's and dnf's progress
+//! output: apt's machine-readable status lines, zypper's "Retrieving (3/52)"
+//! lines, and pacman's and dnf's progress
 //! bars (run under `script`, which makes them think they write to a terminal).
 
 use std::io::Read;
@@ -22,6 +23,8 @@ pub(crate) enum Distro {
     Arch(String),
     Fedora(String),
     Debian(String),
+    /// openSUSE Tumbleweed and Leap, SUSE (v1.1.0)
+    Suse(String),
     /// Archtoys can't install software here: the name, and why.
     Other(String, String),
 }
@@ -29,7 +32,7 @@ pub(crate) enum Distro {
 impl Distro {
     pub(crate) fn name(&self) -> &str {
         match self {
-            Distro::Arch(n) | Distro::Fedora(n) | Distro::Debian(n) | Distro::Other(n, _) => n,
+            Distro::Arch(n) | Distro::Fedora(n) | Distro::Debian(n) | Distro::Suse(n) | Distro::Other(n, _) => n,
         }
     }
 
@@ -38,6 +41,7 @@ impl Distro {
             Distro::Arch(_) => "pacman",
             Distro::Fedora(_) => "dnf",
             Distro::Debian(_) => "apt",
+            Distro::Suse(_) => "zypper",
             Distro::Other(..) => "",
         }
     }
@@ -68,7 +72,10 @@ pub(crate) fn detect_from(os_release: &str, ostree: bool) -> Distro {
 
     let read_only = ostree
         || matches!(variant.as_str(), "silverblue" | "kinoite" | "sericea" | "onyx" | "cosmic-atomic")
-        || matches!(id.as_str(), "steamos" | "bazzite" | "nixos");
+        || matches!(id.as_str(), "steamos" | "bazzite" | "nixos")
+        // openSUSE MicroOS, Aeon and Kalpa: transactional, read-only
+        || matches!(variant.as_str(), "aeon" | "kalpa")
+        || ids.iter().any(|i| i.contains("microos"));
     if read_only {
         let why = format!(
             "{name} doesn't let apps install software (its system is read-only). Install Tesseract the way {name} \
@@ -82,10 +89,12 @@ pub(crate) fn detect_from(os_release: &str, ostree: bool) -> Distro {
         Distro::Fedora(name)
     } else if ids.iter().any(|i| matches!(*i, "debian" | "ubuntu")) {
         Distro::Debian(name)
+    } else if ids.iter().any(|i| *i == "suse" || i.starts_with("opensuse") || *i == "sles") {
+        Distro::Suse(name)
     } else {
         let why = format!(
-            "Archtoys knows how to install Tesseract on Arch, Fedora, Debian, Ubuntu and their families, but not on \
-             {name}. Install the package tesseract (often with tesseract-ocr in its name) from your software center, \
+            "Archtoys knows how to install Tesseract on Arch, Fedora, Debian, Ubuntu, openSUSE and their families, but \
+             not on {name}. Install the package tesseract (often with tesseract-ocr in its name) from your software center, \
              then press Check again."
         );
         Distro::Other(name, why)
@@ -106,6 +115,10 @@ pub(crate) fn script_for(distro: &Distro) -> Option<String> {
         Distro::Debian(_) => Some(
             "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y -o APT::Status-Fd=1 tesseract-ocr".to_string(),
         ),
+        // install also updates it
+        Distro::Suse(_) => {
+            Some("zypper --non-interactive install tesseract-ocr tesseract-ocr-traineddata-eng tesseract-ocr-traineddata-osd".to_string())
+        }
         Distro::Other(..) => None,
     }
 }
@@ -187,6 +200,14 @@ fn strip_ansi(line: &str) -> String {
     out
 }
 
+/// zypper's "(3/52)" as 3/52.
+fn zypper_count(line: &str) -> Option<f32> {
+    let inner = &line[line.rfind('(')? + 1..];
+    let (done, all) = inner[..inner.find(')')?].split_once('/')?;
+    let (done, all): (f32, f32) = (done.trim().parse().ok()?, all.trim().parse().ok()?);
+    (all > 0.0).then(|| (done / all).clamp(0.0, 1.0))
+}
+
 /// Turns the package manager's output, line by line, into progress.
 pub(crate) struct Parser {
     manager: &'static str,
@@ -223,7 +244,7 @@ impl Parser {
         let before = (self.fraction, self.stage.clone());
 
         // the download size
-        for marker in ["Total Download Size:", "Total download size:", "Need to download", "Need to get"] {
+        for marker in ["Total Download Size:", "Total download size:", "Need to download", "Need to get", "Package download size:"] {
             if let Some(size) = size_after(line, marker) {
                 self.total = Some(size);
             }
@@ -239,6 +260,10 @@ impl Parser {
             let what = rest.splitn(3, ':').nth(2).unwrap_or("Installing").trim();
             self.fraction = None;
             self.stage = what.to_string();
+        } else if line.starts_with("Retrieving:") || line.starts_with("Preloading") {
+            // zypper: "Retrieving: tesseract-ocr-5.5.5 (Oss) (3/52), 1.2 MiB"
+            self.fraction = zypper_count(line).or(self.fraction);
+            self.stage = "Downloading with zypper".into();
         } else if line.starts_with("Hit:") || line.starts_with("Get:") || line.starts_with("Reading package lists") {
             self.stage = "Updating the package lists (apt)".into();
         } else if line.contains("installing") || line.contains("Installing") || line.contains("Running transaction") {
@@ -305,6 +330,7 @@ pub(crate) fn imagemagick_script(distro: &Distro) -> Option<String> {
         Distro::Debian(_) => {
             Some("export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y -o APT::Status-Fd=1 imagemagick".to_string())
         }
+        Distro::Suse(_) => Some("zypper --non-interactive install ImageMagick".to_string()),
         Distro::Other(..) => None,
     }
 }
@@ -405,6 +431,8 @@ pub(crate) fn update_available(distro: &Distro) -> Result<Option<String>, String
         Distro::Arch(_) => run("checkupdates", &[]).or_else(|_| run("pacman", &["-Qu", "tesseract"]))?,
         Distro::Fedora(_) => run("dnf", &["-q", "list", "--upgrades", "tesseract"])?,
         Distro::Debian(_) => run("apt", &["list", "--upgradable", "tesseract-ocr"])?,
+        // the lists as last refreshed (refreshing needs the password)
+        Distro::Suse(_) => run("zypper", &["--non-interactive", "--no-refresh", "--quiet", "list-updates"])?,
         Distro::Other(..) => return Ok(None),
     };
     Ok(parse_update(distro.manager(), &output))
@@ -414,6 +442,11 @@ pub(crate) fn update_available(distro: &Distro) -> Result<Option<String>, String
 /// epoch and the package release ("1:5.5.1-1.fc43" -> "5.5.1").
 fn parse_update(manager: &str, output: &str) -> Option<String> {
     let version = output.lines().find_map(|line| {
+        if manager == "zypper" {
+            // "v  | openSUSE-Tumbleweed-Update | tesseract-ocr | 5.5.4-1.1 | 5.5.5-1.2 | x86_64"
+            let cols: Vec<&str> = line.split('|').map(str::trim).collect();
+            return (cols.len() >= 5 && cols[2] == "tesseract-ocr").then(|| cols[4]);
+        }
         let mut cols = line.split_whitespace();
         let name = cols.next()?;
         match manager {
@@ -444,6 +477,11 @@ mod tests {
             Some("5.3.4".into())
         );
         assert_eq!(parse_update("apt", "Listing...\n"), None);
+        let zypper = "S  | Repository                 | Name          | Current Version | Available Version | Arch\n\
+                      ---+----------------------------+---------------+-----------------+-------------------+--------\n\
+                      v  | openSUSE-Tumbleweed-Update | tesseract-ocr | 5.5.4-1.1       | 5.5.5-1.2         | x86_64\n";
+        assert_eq!(parse_update("zypper", zypper), Some("5.5.5".into()));
+        assert_eq!(parse_update("zypper", "v | Update | tesseract-ocr-common | 5.5.4-1.1 | 5.5.5-1.2 | noarch\n"), None);
     }
 
     #[test]
@@ -460,6 +498,15 @@ mod tests {
         assert_eq!(detect_from(mint, false), Distro::Debian("Linux Mint".into()));
         let silverblue = "NAME=\"Fedora Linux\"\nID=fedora\nVARIANT_ID=silverblue\n";
         assert!(matches!(detect_from(silverblue, false), Distro::Other(..)));
+        // the os-release of openSUSE Tumbleweed (the Reddit report, v1.1.0) and Leap
+        let tumbleweed = "NAME=\"openSUSE Tumbleweed\"\nID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n";
+        assert_eq!(detect_from(tumbleweed, false), Distro::Suse("openSUSE Tumbleweed".into()));
+        let leap = "NAME=\"openSUSE Leap\"\nID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n";
+        assert!(matches!(detect_from(leap, false), Distro::Suse(_)));
+        // MicroOS / Aeon are read-only (transactional): no install from the app
+        let aeon =
+            "NAME=\"openSUSE Aeon\"\nID=\"opensuse-microos\"\nID_LIKE=\"suse opensuse opensuse-tumbleweed microos\"\nVARIANT_ID=\"aeon\"\n";
+        assert!(matches!(detect_from(aeon, false), Distro::Other(..)));
         assert!(matches!(detect_from(fedora, true), Distro::Other(..))); // any ostree system
         let gentoo = "NAME=Gentoo\nID=gentoo\n";
         assert!(matches!(detect_from(gentoo, false), Distro::Other(_, why) if why.contains("software center")));
@@ -471,6 +518,10 @@ mod tests {
         assert!(arch.contains("pacman -S --noconfirm tesseract") && !arch.contains("-Sy"));
         assert!(script_for(&Distro::Fedora("Fedora".into())).unwrap().contains("dnf install -y"));
         assert!(script_for(&Distro::Debian("Ubuntu".into())).unwrap().contains("APT::Status-Fd=1 tesseract-ocr"));
+        assert_eq!(
+            script_for(&Distro::Suse("openSUSE".into())).unwrap(),
+            "zypper --non-interactive install tesseract-ocr tesseract-ocr-traineddata-eng tesseract-ocr-traineddata-osd"
+        );
         assert_eq!(script_for(&Distro::Other("x".into(), "y".into())), None);
     }
 
@@ -484,6 +535,7 @@ mod tests {
         assert_eq!(file("arch").trim_end(), script_for(&Distro::Arch(String::new())).unwrap());
         assert_eq!(file("fedora").trim_end(), script_for(&Distro::Fedora(String::new())).unwrap());
         assert_eq!(file("debian").trim_end(), script_for(&Distro::Debian(String::new())).unwrap());
+        assert_eq!(file("suse").trim_end(), script_for(&Distro::Suse(String::new())).unwrap());
     }
 
     #[test]
@@ -522,6 +574,18 @@ mod tests {
         assert_eq!(progress.fraction, Some(0.25));
         assert_eq!(progress.stats, "2.1 of 8.4 MB");
         assert_eq!(strip_ansi("a\u{1b}]9;4;1;0\u{1b}\\b\u{1b}[0Jc"), "abc");
+    }
+
+    #[test]
+    fn zypper_progress_is_read() {
+        let mut p = Parser::new("zypper");
+        p.feed("Package download size:    26.7 MiB", 0.0);
+        let half = p.feed("Retrieving: libX11-6-1.8.14 (openSUSE-Tumbleweed-Oss) (26/52), 181.8 KiB    ", 1.0).unwrap();
+        assert_eq!(half.fraction, Some(0.5));
+        assert_eq!(half.stage, "Downloading with zypper");
+        assert!(half.stats.starts_with("14.0 of 28.0 MB"), "{}", half.stats);
+        let installing = p.feed("( 1/52) Installing: libLerc4-4.2.0-1.1.aarch64 [..done]", 2.0).unwrap();
+        assert_eq!(installing.stage, "Installing (zypper)");
     }
 
     #[test]
