@@ -268,7 +268,7 @@ const DRAG_PLUGIN: &str = "archtoys-zone-drag";
 
 /// Each step of a window move: the screen (its name, geometry and work area)
 /// and the pointer go to Archtoys (`KdeZoneDrag`, "DP-1;x,y,w,h;x,y,w,h;x,y"),
-/// which draws the strip. The drop asks Archtoys where the window goes
+/// which draws the strip (and says whether it shows). The drop asks Archtoys where the window goes
 /// (`KdeZoneDrop`: "x,y,w,h", or "" for nowhere). Text both ways: KWin sends
 /// JavaScript numbers as doubles. Plasma 6 and 5 name the signals and lists
 /// differently. The overlay Archtoys draws stays on top and out of the taskbar.
@@ -287,6 +287,13 @@ let sent = 0;
 function placeZones() {
     if (zones && panel) zones.frameGeometry = {x: panel[0], y: panel[1], width: zones.frameGeometry.width, height: zones.frameGeometry.height};
 }
+// v1.1.0: the zone the window would go to, lit: Archtoys' window of that size,
+// put there and made see-through (KWin's own outline shows its tile there)
+let target = null;
+let lit = null;
+function placeTarget() {
+    if (target && lit) target.frameGeometry = {x: lit[0], y: lit[1], width: target.frameGeometry.width, height: target.frameGeometry.height};
+}
 // "screen;its area;its work area;pointer", as Archtoys reads it (kde.rs parse_drag)
 function where(w) {
     const output = w.output || (workspace.screens ? workspace.screens[w.screen] : null);
@@ -303,6 +310,8 @@ function step(w) {
     callDBus(svc[0], svc[1], svc[2], "KdeZoneDrag", where(w), function (text) {
         if (dragged !== w) return;
         const answer = String(text || "").split(";");
+        lit = answer[2] === "1" ? nums(answer[0]) : null;
+        placeTarget();
         // moved only when its place changes
         if (answer[1] === panelText) return;
         panelText = answer[1];
@@ -315,6 +324,7 @@ function dropped(w) {
     dragged = null;
     panel = null;
     panelText = "";
+    lit = null;
     // where it ended: the last step may have been one of those left out
     callDBus(svc[0], svc[1], svc[2], "KdeZoneDrop", where(w), function (text) {
         const to = String(text || "").split(",").map(Number);
@@ -326,6 +336,18 @@ function dropped(w) {
     });
 }
 function watch(w) {
+    if (w.caption === "Archtoys Zone Target" && w.resourceClass === "archtoys") {
+        w.keepAbove = true;
+        w.skipTaskbar = true;
+        w.skipSwitcher = true;
+        w.skipPager = true;
+        w.opacity = 0.35;
+        target = w;
+        placeTarget();
+        // the strip stays over it
+        if (zones && workspace.raiseWindow) workspace.raiseWindow(zones);
+        return;
+    }
     if (w.caption === "Archtoys Zones" && w.resourceClass === "archtoys") {
         w.keepAbove = true;
         w.skipTaskbar = true;
@@ -346,7 +368,7 @@ function watch(w) {
 }
 (workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(watch);
 (workspace.windowAdded || workspace.clientAdded).connect(watch);
-(workspace.windowRemoved || workspace.clientRemoved).connect(w => { if (w === zones) zones = null; });
+(workspace.windowRemoved || workspace.clientRemoved).connect(w => { if (w === zones) zones = null; if (w === target) target = null; });
 // the pointer, also when the window doesn't move: with Shift held KWin 6 drags
 // into its own tiles, and then sends no more steps (v1.0.2)
 if (workspace.cursorPosChanged) workspace.cursorPosChanged.connect(() => { if (dragged) step(dragged); });
@@ -417,7 +439,11 @@ mod tests {
         // v1.0.2: light while dragging, ~30 steps a second, the small window moved only when its place changes
         assert!(DRAG_JS.contains("if (now - sent < 33) return;") && DRAG_JS.contains("if (answer[1] === panelText) return;"));
         // never KWin's outline: it's the one KWin's own tiles and edge previews use (v1.0.1)
-        assert!(!DRAG_JS.contains("Outline"));
+        assert!(!DRAG_JS.contains("showOutline"));
+        // nor hidden (v1.1.0: hiding it made KWin show it again, animated, at each move):
+        // the zone is lit by Archtoys' own see-through window
+        assert!(!DRAG_JS.contains("hideOutline"));
+        assert!(DRAG_JS.contains("lit = answer[2] === \"1\" ? nums(answer[0]) : null;") && DRAG_JS.contains("w.opacity = 0.35;"));
         assert!(DRAG_JS.contains("zones = w;") && DRAG_JS.contains("if (w === zones) zones = null;"));
         assert!(DRAG_JS.contains("workspace.cursorPosChanged.connect(() => { if (dragged) step(dragged); })"));
         assert!(DRAG_JS.contains("interactiveMoveResizeStepped || w.clientStepUserMovedResized"));

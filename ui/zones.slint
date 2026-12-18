@@ -831,7 +831,10 @@ export component ZoneEditorWindow inherits Window {
 // Over a screen while a window is dragged: its zones, the one it would go
 // to lit (mockup 06), and the Snap Assistant's layouts at the top (07).
 export component ZoneOverlayWindow inherits Window {
-    title: "Archtoys Zones";
+    // KDE Plasma (v1.1.0): the zone the window would go to, lit on the screen
+    // in a window of its own that the drag script makes see-through
+    in property <bool> target;
+    title: root.target ? "Archtoys Zone Target" : "Archtoys Zones";
     no-frame: true;
     always-on-top: true;
     // KDE Plasma (Wayland): a small window KWin places at the top, the tab or
@@ -856,6 +859,12 @@ export component ZoneOverlayWindow inherits Window {
     in property <length> work-y;
     in property <length> work-w: root.width;
     in property <length> work-h: root.height;
+
+    if root.target : Rectangle {
+        background: Skin.aurora-accent;
+        border-width: 3px;
+        border-color: #ffffff;
+    }
 
     for z[i] in root.zones : Rectangle {
         property <bool> on: i == root.lit;

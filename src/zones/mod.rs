@@ -113,6 +113,10 @@ thread_local! {
     /// frame (on a headless KWin it never came), so they're never resized (v1.0.2)
     static KDE_TAB: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     static KDE_STRIP: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    /// KDE (v1.1.0): the zone under the pointer lit on the screen, and its size
+    /// (made again at a new size, never resized)
+    static KDE_TARGET: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    static KDE_TARGET_SIZE: std::cell::Cell<(i32, i32)> = const { std::cell::Cell::new((0, 0)) };
     static FOLLOWING: RefCell<Following> = RefCell::new(Following::default());
     /// what the GNOME helper draws now (sent again only when it changes)
     static GNOME_SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
@@ -867,7 +871,7 @@ fn drop_target() -> Option<(i32, i32, i32, i32)> {
 }
 
 fn hide_overlay() {
-    for cell in [&OVERLAY, &KDE_TAB, &KDE_STRIP] {
+    for cell in [&OVERLAY, &KDE_TAB, &KDE_STRIP, &KDE_TARGET] {
         hide_in(cell);
     }
 }
@@ -935,6 +939,46 @@ fn show_compact(ui: &AppWindow, shown: Option<&Shown>, size: (f32, f32)) {
                 }
             });
         }
+    });
+}
+
+/// KDE Plasma (Wayland): the zone the window would go to (`to`, KWin's logical
+/// pixels) lit on the screen, in its own window the drag script places over it
+/// and makes see-through (KWin's own tile outline can't show it: KWin draws its
+/// tile under the pointer there while Shift is held, v1.1.0).
+fn show_target(ui: &AppWindow, to: Option<(i32, i32, i32, i32)>) {
+    let Some((_, _, w, h)) = to.filter(|t| t.2 > 0 && t.3 > 0) else {
+        hide_in(&KDE_TARGET);
+        return;
+    };
+    KDE_TARGET.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if KDE_TARGET_SIZE.with(|s| s.replace((w, h))) != (w, h) {
+            // another size: a new window (dropping the old one closes it)
+            if let Some(o) = cell.take() {
+                let _ = o.window.hide();
+            }
+        }
+        ensure_overlay(ui, &mut cell, false);
+        let Some(o) = cell.as_mut() else { return };
+        if o.shown {
+            return;
+        }
+        o.shown = true;
+        let win = &o.window;
+        // before it's shown: KWin's script knows it by its title
+        win.set_target(true);
+        win.set_compact(false);
+        win.set_snap(false);
+        win.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
+        let _ = win.show();
+        let weak = win.as_weak();
+        let _ = slint::spawn_local(async move {
+            let Some(window) = weak.upgrade() else { return };
+            if let Ok(win) = window.window().winit_window().await {
+                let _ = win.set_cursor_hittest(false);
+            }
+        });
     });
 }
 
@@ -1109,14 +1153,16 @@ pub(crate) fn kde_dragged(drag: kde::Drag) -> String {
         hide_overlay();
     }
     let target = FOLLOWING.with(|f| f.borrow().target);
-    kde_reply(target, panel)
+    show_target(&ui, target.filter(|_| shown.is_some() && kde_keys::shift()));
+    kde_reply(target, panel, shown.is_some())
 }
 
-/// What the drag script gets back: where the window would go ("" nowhere) and
-/// where the small window goes, "x,y,w,h;x,y,w,h".
-fn kde_reply(outline: Option<(i32, i32, i32, i32)>, panel: (i32, i32, i32, i32)) -> String {
+/// What the drag script gets back: where the window would go ("" nowhere),
+/// where the small window goes, and whether the strip shows ("1": then the
+/// first is lit on the screen, see show_target), "x,y,w,h;x,y,w,h;1".
+fn kde_reply(outline: Option<(i32, i32, i32, i32)>, panel: (i32, i32, i32, i32), strip: bool) -> String {
     let rect = |(x, y, w, h): (i32, i32, i32, i32)| format!("{x},{y},{w},{h}");
-    format!("{};{}", outline.map(rect).unwrap_or_default(), rect(panel))
+    format!("{};{};{}", outline.map(rect).unwrap_or_default(), rect(panel), u8::from(strip))
 }
 
 thread_local! {
@@ -1197,8 +1243,8 @@ mod tests {
         // a 1600 wide work area: the tab 220 wide in the middle, 24 tall
         assert!(on_tab(1600.0, 800.0, 0.0) && on_tab(1600.0, 800.0 - 110.0 - 20.0, 40.0));
         assert!(!on_tab(1600.0, 800.0, 60.0) && !on_tab(1600.0, 500.0, 0.0));
-        assert_eq!(kde_reply(Some((0, 30, 800, 970)), (506, 46, 588, 100)), "0,30,800,970;506,46,588,100");
-        assert_eq!(kde_reply(None, (690, 30, 220, 24)), ";690,30,220,24");
+        assert_eq!(kde_reply(Some((0, 30, 800, 970)), (506, 46, 588, 100), true), "0,30,800,970;506,46,588,100;1");
+        assert_eq!(kde_reply(None, (690, 30, 220, 24), false), ";690,30,220,24;0");
     }
 
     #[test]
