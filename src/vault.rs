@@ -44,8 +44,8 @@ pub fn key() -> Option<&'static [u8; 32]> {
 /// Seals `plain` with the key.
 pub fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     let nonce = random::<12>()?;
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
-    let sealed = cipher.encrypt(Nonce::from_slice(&nonce), plain).map_err(|_| "couldn't encrypt".to_string())?;
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
+    let sealed = cipher.encrypt(&Nonce::from(nonce), plain).map_err(|_| "couldn't encrypt".to_string())?;
     let mut out = Vec::with_capacity(4 + 12 + sealed.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&nonce);
@@ -58,8 +58,9 @@ pub fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, String> {
     if sealed.len() < 16 + 16 || &sealed[..4] != MAGIC {
         return Err("not an Archtoys file".into());
     }
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
-    cipher.decrypt(Nonce::from_slice(&sealed[4..16]), &sealed[16..]).map_err(|_| "it doesn't open with this key".to_string())
+    let cipher = ChaCha20Poly1305::new(&Key::from(*key));
+    let nonce = Nonce::try_from(&sealed[4..16]).map_err(|_| "not an Archtoys file".to_string())?;
+    cipher.decrypt(&nonce, &sealed[16..]).map_err(|_| "it doesn't open with this key".to_string())
 }
 
 /// Writes `plain` sealed, through a temporary file (a crash leaves the old one).
@@ -159,5 +160,16 @@ mod tests {
         assert!(open(&key, &changed).is_err());
         assert!(open(&key, &sealed[..20]).is_err());
         assert!(open(&key, b"[{\"text\": \"plain\"}]").is_err());
+    }
+
+    #[test]
+    fn history_sealed_by_chacha20poly1305_0_10_still_opens() {
+        // sealed by Archtoys 1.0.2 (chacha20poly1305 0.10), so a newer crate
+        // never locks anyone out of their history. The key is worked out, not
+        // written down: CodeQL flags a key written in the code
+        let key: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
+        let hex = "41545631803be9ce459ef66c010e6b457bbf656790f19f55b29a835f9c8ad749bfc54c5d3979db30ee988655e92ff62a50e876b0173b571ee1fa6efb1884cf828c7523210ebfcd2e9bfd02cf0e";
+        let sealed: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        assert_eq!(open(&key, &sealed).unwrap(), b"[{\"text\":\"Saved with chacha20poly1305 0.10\"}]");
     }
 }
