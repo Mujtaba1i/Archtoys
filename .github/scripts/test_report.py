@@ -8,7 +8,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 import report  # noqa: E402
 
 TAG, URL = "v0.3.1", "https://github.com/x/y/actions/runs/1"
-ALL_OK = {j: "success" for j, _, _ in report.JOBS}
+# a release.yml run (publish.yml has its own jobs)
+ALL_OK = {j: "success" for j, _, _ in report.JOBS if j not in report.PUBLISH_JOBS}
 
 
 def results(**over):
@@ -90,10 +91,34 @@ class Report(unittest.TestCase):
 
     def test_every_release_job_is_reported(self):
         # a job missing here fails without an issue (v1.0.0: the Flatpak sources job)
-        yml = open(os.path.join(os.path.dirname(__file__), "..", "workflows", "release.yml")).read()
-        report_job = yml.split("\n  report:\n", 1)[1]
-        needs = re.search(r"needs: \[(.*?)\]", report_job).group(1)
-        self.assertEqual({n.strip() for n in needs.split(",")}, {j for j, _, _ in report.JOBS})
+        seen = set()
+        for name in ("release.yml", "publish.yml"):
+            with open(os.path.join(os.path.dirname(__file__), "..", "workflows", name)) as f:
+                yml = f.read()
+            report_job = yml.split("\n  report:\n", 1)[1]
+            needs = re.search(r"needs: \[(.*?)\]", report_job).group(1)
+            seen |= {n.strip() for n in needs.split(",")}
+            # every job of the workflow is in its report's needs
+            jobs = set(re.findall(r"^  ([a-z][a-z-]*):\n", yml.split("\njobs:\n", 1)[1], re.M)) - {"report"}
+            self.assertEqual({n.strip() for n in needs.split(",")}, jobs, name)
+        self.assertEqual(seen, {j for j, _, _ in report.JOBS})
+        self.assertEqual(report.PUBLISH_JOBS, {n.strip() for n in needs.split(",")})
+
+    def test_publish_runs_report_only_their_jobs_and_say_the_release_is_a_draft(self):
+        only = {j: "success" for j in report.PUBLISH_JOBS}
+        _, _, summary, code = report.build_report(TAG, URL, only, [])
+        self.assertEqual(code, 0)
+        self.assertNotIn("Wait for CI", summary)
+        self.assertIn("The release is public", summary)
+        title, body, _, _ = report.build_report(TAG, URL, dict(only, publish="failure", **{"aur-bin": "skipped"}),
+                                                [failure("Make the GitHub release public", "Publish it")])
+        self.assertTrue(title.startswith("❌ Release v0.3.1 failed at: Make the GitHub release public"), title)
+        self.assertIn("still a **draft**", body)
+        self.assertIn("Actions → Publish release → Run workflow", body)
+        title, body, _, _ = report.build_report(TAG, URL, dict(only, **{"apt-repo": "failure"}),
+                                                [failure("Update the APT repository (optional)", "Publish it")])
+        self.assertIn("is public, but an optional part failed", title)
+        self.assertNotIn(".deb is missing", body)
 
     def test_next_version(self):
         self.assertEqual(report.next_version("v0.3.9"), "v0.3.10")

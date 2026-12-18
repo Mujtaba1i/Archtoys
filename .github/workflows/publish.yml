@@ -1,0 +1,249 @@
+# Makes a release public once everything is on it, so every user gets the
+# update at the same time (v1.1.0). Before: the release was public with the
+# AppImage and the tarball, and the RPMs came an hour or more later.
+#
+# release.yml makes the release as a draft and attaches the .deb to it; the
+# COPR watcher attaches the RPMs and then starts this. In order:
+#   1. waits for the .deb (it's normally there long before COPR is done) and
+#      makes the release public, the newest one
+#   2. at the same time: the AUR packages, the APT repository and Flathub, which
+#      all take the files from the public release
+#   3. starts the package check and the benchmark, both at once
+#
+# If COPR fails, the release stays a draft and the "COPR needs attention"
+# issue says so. To publish it without the RPMs: Actions, Publish release,
+# Run workflow, enter the tag.
+
+name: Publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, for example v1.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  publish:
+    name: Make the GitHub release public
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write
+      actions: read     # see whether the release run is still making the .deb
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The .deb is optional: when its job failed or was skipped the release
+      # run ends without it, and the release goes out without it.
+      - name: Wait for the .deb
+        run: |
+          for i in $(seq 120); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -q '\.deb$'; then
+              echo "The .deb is on the release."
+              exit 0
+            fi
+            running="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --branch "$TAG" --limit 1 --json status -q '.[0].status')"
+            if [ "$running" = completed ] || [ -z "$running" ]; then
+              echo "::warning::The release run ended without the .deb, so $TAG goes out without it."
+              echo "$TAG went out without the .deb (its job failed or was skipped)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::Still no .deb after an hour, and the release run is still going." && exit 1
+
+      - name: Publish it
+        run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)" = false ]; then
+            echo "$TAG is public already." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "$TAG is public now, with every file on it." >> "$GITHUB_STEP_SUMMARY"
+
+  aur-bin:
+    name: Deploy archtoys-bin to AUR
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set pkgver from tag
+        run: |
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          sed -i -e "s/^pkgver=.*/pkgver=${TAG#v}/" -e "s/^pkgrel=.*/pkgrel=1/" packaging/aur-archtoys-bin/PKGBUILD
+          grep -E '^pkg(ver|rel)=' packaging/aur-archtoys-bin/PKGBUILD
+
+      - uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
+        with:
+          pkgname: archtoys-bin
+          pkgbuild: ./packaging/aur-archtoys-bin/PKGBUILD
+          commit_username: Mujtaba1i
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: "Update to ${{ env.VERSION }}"
+          updpkgsums: true
+          # Actually runs makepkg on the PKGBUILD before pushing, so a broken
+          # package never reaches the AUR. Cheap here: it only unpacks a tarball.
+          test: true
+
+  aur-source:
+    name: Deploy archtoys to AUR
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set pkgver from tag
+        run: |
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          sed -i -e "s/^pkgver=.*/pkgver=${TAG#v}/" -e "s/^pkgrel=.*/pkgrel=1/" packaging/aur-archtoys/PKGBUILD
+          grep -E '^pkg(ver|rel)=' packaging/aur-archtoys/PKGBUILD
+
+      - uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
+        with:
+          pkgname: archtoys
+          pkgbuild: ./packaging/aur-archtoys/PKGBUILD
+          commit_username: Mujtaba1i
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: "Update to ${{ env.VERSION }}"
+          updpkgsums: true
+          # To also test-compile before pushing (slower, ~10+ min), uncomment:
+          # test: true
+          # test_flags: --clean --cleanbuild --syncdeps --noconfirm
+
+  # OPTIONAL (v0.9.0). Adds the .deb to the APT repository: the repo
+  # Mujtaba1i/archtoys-apt, served by GitHub Pages, signed with the
+  # APT_GPG_PRIVATE_KEY secret (APT_GPG_PASSPHRASE if the key has one) and
+  # pushed with the APT_REPO_KEY deploy key. Skipped until those secrets exist,
+  # or when the release has no .deb.
+  apt-repo:
+    name: Update the APT repository (optional)
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      APT_REPO_KEY: ${{ secrets.APT_REPO_KEY }}
+      APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the secrets and the .deb
+        id: secrets
+        run: |
+          if [ -z "$APT_REPO_KEY" ] || [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "The APT repository isn't set up yet (APT_REPO_KEY and APT_GPG_PRIVATE_KEY secrets), so it was skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p '*.deb' -D deb; then
+            echo "$TAG has no .deb, so the APT repository stays as it was." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          ref: ${{ inputs.tag }}
+          sparse-checkout: .github/scripts
+          path: archtoys
+
+      - name: Get the APT repository
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Mujtaba1i/archtoys-apt
+          ssh-key: ${{ secrets.APT_REPO_KEY }}
+          path: apt
+
+      - name: Add the .deb and sign the index
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          command -v apt-ftparchive >/dev/null || sudo apt-get install -y -qq apt-utils
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          bash archtoys/.github/scripts/apt-repo.sh deb/*.deb apt
+
+      - name: Publish it
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          cd apt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Archtoys ${TAG#v}"
+          git push origin HEAD
+          echo "APT repository updated to ${TAG#v}: https://mujtaba1i.github.io/archtoys-apt" >> "$GITHUB_STEP_SUMMARY"
+
+  # OPTIONAL. Starts flathub-update.yml, which sends this release to Flathub
+  # (a pull request on flathub/io.github.Mujtaba1i.Archtoys).
+  flathub-update:
+    name: Start the Flathub update (optional)
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write    # start another workflow
+    steps:
+      - name: Start it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run flathub-update.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+          echo "Flathub update started for $TAG (the Flathub update workflow): it opens a pull request on Flathub's repo." >> "$GITHUB_STEP_SUMMARY"
+
+  # Every package exists now: install them on clean systems (package-check.yml)
+  # and measure the release (benchmark.yml), both at once. archtoys-bin
+  # and archtoys are checked from the AUR, so this waits for them.
+  start-checks:
+    name: Start the package check and the benchmark (optional)
+    needs: [publish, aur-bin, aur-source]
+    if: always() && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write    # start other workflows
+    steps:
+      - name: Start them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run package-check.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+          gh workflow run benchmark.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+          echo "Started the package check and the benchmark for $TAG." >> "$GITHUB_STEP_SUMMARY"
+
+  # Always runs last: a summary table, and the "Release needs attention" issue
+  # when something failed (report.py, like release.yml's).
+  report:
+    name: Report
+    if: always()
+    needs: [publish, aur-bin, aur-source, apt-repo, flathub-update, start-checks]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read     # read the failed job's log
+      issues: write     # open / close the failure issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Summarise and report failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/report.py

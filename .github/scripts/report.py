@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Last job of release.yml: summarise every job; on failure, open ONE issue that
+"""Last job of release.yml and of publish.yml (v1.1.0): summarise every job; on failure, open ONE issue that
 says where it stopped, what was already changed, and the exact commands to
 recover. Required parts failing means "the release failed"; optional parts (the
 .deb) failing means "the release is published, only that part is missing". On
@@ -19,7 +19,8 @@ ISSUE_TITLE = "Release needs attention"
 
 ICON = {"success": "✅", "failure": "❌", "cancelled": "⚪", "skipped": "⏭️"}
 
-# job id in release.yml, label, required or optional
+# job id in release.yml (the first part) and publish.yml (from "publish"),
+# label, required or optional. A run reports only the jobs it has.
 JOBS = [
     ("wait-for-ci",     "Wait for CI to pass",            "required"),
     ("prepare",         "Bump version + changelog",       "required"),
@@ -27,15 +28,18 @@ JOBS = [
     ("build-tarball",   "Build binary tarball",           "required"),
     ("build-appimage",  "Build + smoke-test AppImage",    "required"),
     ("build-deb",       "Build + test the .deb",          "optional"),
-    ("publish-release", "Publish GitHub release",         "required"),
+    ("publish-release", "Make the GitHub release (a draft)", "required"),
     ("attach-deb",      "Attach the .deb to the release", "optional"),
-    ("apt-repo",        "Update the APT repository",      "optional"),
-    ("flathub-update",  "Start the Flathub update",       "optional"),
     ("trigger-copr",    "Start COPR build",               "required"),
+    ("copr-watch",      "Start the COPR watcher",         "required"),
+    ("publish",         "Make the GitHub release public", "required"),
     ("aur-bin",         "Deploy archtoys-bin to AUR",     "required"),
     ("aur-source",      "Deploy archtoys to AUR",         "required"),
-    ("copr-watch",      "Start the COPR watcher",         "required"),
+    ("apt-repo",        "Update the APT repository",      "optional"),
+    ("flathub-update",  "Start the Flathub update",       "optional"),
+    ("start-checks",    "Start the package check and the benchmark", "optional"),
 ]
+PUBLISH_JOBS = {"publish", "aur-bin", "aur-source", "apt-repo", "flathub-update", "start-checks"}
 LABEL = {j: l for j, l, _ in JOBS}
 OPTIONAL = {j for j, _, k in JOBS if k == "optional"}
 
@@ -45,7 +49,9 @@ WHAT_HAPPENED = {
     "update-flatpak-cargo-sources": "The release stopped while updating the Flatpak Cargo sources: making the list, pushing it to main (the MAIN_PUSH_KEY deploy key) or moving the tag onto it failed.",
     "build-tarball":   "The app failed to build (or failed the glibc check). The AppImage and .deb pack this build, so they wait for it.",
     "build-appimage":  "The AppImage failed to build, failed the glibc check, or crashed in the smoke test.",
-    "publish-release": "Creating the GitHub release failed.",
+    "publish-release": "Creating the GitHub release (a draft) failed.",
+    "publish":         "Making the release public failed (or the .deb was still not there after an hour). It is still a draft, with its files on it, so nobody got the update yet.",
+    "start-checks":    "The package check and the benchmark could not be started (usually a GitHub permission problem). Run them by hand: Actions > Package check and Actions > Benchmark > Run workflow, with the tag. It is an optional part.",
     "trigger-copr":    "COPR refused the webhook (usually a wrong or missing COPR_WEBHOOK_URL secret).",
     "aur-bin":         "Pushing archtoys-bin to the AUR failed (usually the AUR SSH key or a PKGBUILD problem).",
     "aur-source":      "Pushing archtoys to the AUR failed (usually the AUR SSH key or a PKGBUILD problem).",
@@ -136,7 +142,9 @@ RERUN = ("Open this run (link at the top) and click **Re-run failed jobs**. It c
 
 def recovery_section(tag, failed_required, failed_optional, results):
     bumped = results.get("prepare") == "success"
-    published = results.get("publish-release") == "success"
+    # release.yml made a draft; publish.yml makes it public
+    published = results.get("publish-release") == "success" or "publish" in results
+    public = results.get("publish") == "success"
     first = (failed_required or failed_optional)[0]
 
     out = ["## 🛠️ How to fix it and retry", "", f"**What happened:** {WHAT_HAPPENED.get(first, 'A step failed.')}", ""]
@@ -144,11 +152,21 @@ def recovery_section(tag, failed_required, failed_optional, results):
         out += [f"The optional part also failed: {', '.join(LABEL[j] for j in failed_optional)}. See the details below.", ""]
 
     state = []
-    state.append("✅ the version bump commit (\"Release " + tag + "\") was made and the tag moved onto it" if bumped
-                 else "❌ the version was **not** bumped, nothing was committed")
-    state.append("⚠️ the GitHub release **is published** (people can download it)" if published
-                 else "❌ nothing was published: no GitHub release, AUR or RPM update")
+    if "publish" in results:
+        state.append("⚠️ the GitHub release **is public** (people can download it)" if public
+                     else "❌ the GitHub release is still a **draft**: nobody got the update yet")
+    else:
+        state.append("✅ the version bump commit (\"Release " + tag + "\") was made and the tag moved onto it" if bumped
+                     else "❌ the version was **not** bumped, nothing was committed")
+        state.append("⚠️ the GitHub release was made as a **draft**: it goes public when the RPMs are attached" if published
+                     else "❌ nothing was published: no GitHub release, AUR or RPM update")
     out += ["**What was already changed:**", ""] + [f"- {line}" for line in state] + [""]
+
+    # Only an optional part of publish.yml failed: the release is public.
+    if not failed_required and first in PUBLISH_JOBS:
+        out += ["**What to do:**", "", f"1. {RERUN}",
+                "2. It is optional, so you can also leave it for the next release.", ""]
+        return "\n".join(out)
 
     # Only the optional .deb failed: everything else is fine.
     if not failed_required:
@@ -188,7 +206,17 @@ def recovery_section(tag, failed_required, failed_optional, results):
         return "\n".join(out)
 
     # Already published: don't reuse the tag, people may have downloaded it.
-    if first == "trigger-copr":
+    if first == "publish":
+        steps = [
+            f"1. {RERUN}",
+            f"2. Or by hand: **Actions → Publish release → Run workflow**, type `{tag}`.",
+        ]
+    elif first == "start-checks":
+        steps = [
+            f"1. {RERUN}",
+            f"2. Or by hand: **Actions → Package check** and **Actions → Benchmark**, **Run workflow**, type `{tag}`.",
+        ]
+    elif first == "trigger-copr":
         steps = [
             "1. Check the **COPR_WEBHOOK_URL** secret: GitHub → Settings → Secrets and variables → Actions. "
             "It must be COPR's *custom* webhook URL, ending in `/archtoys/`.",
@@ -227,11 +255,16 @@ def build_report(tag, run_url, results, failures):
 
     table = ["| | Step | Kind | Result |", "|---|---|---|---|"]
     for jid, label, kind in JOBS:
+        if jid not in results:
+            continue
         r = results.get(jid, "skipped")
         table.append(f"| {ICON.get(r, '❔')} | {label} | {kind} | {r} |")
     table = "\n".join(table)
     watcher_note = ("The COPR watcher runs on its own, so the RPMs may still be on their way. It attaches them "
-                    "by itself and opens an issue only if COPR needs your attention.")
+                    "by itself and opens an issue only if COPR needs your attention. The release stays a draft "
+                    "until then, and goes public by itself.")
+    if "publish" in results:
+        watcher_note = "The release is public, the AUR, APT and Flathub updates are sent, and the package check and the benchmark are running."
 
     if not failed:
         # all passed: one line, the steps folded under it
@@ -255,9 +288,13 @@ def build_report(tag, run_url, results, failures):
     if not where:
         where = LABEL[(failed_required or failed_optional)[0]]
 
+    optional_publish = not failed_required and failed_optional[0] in PUBLISH_JOBS
     if failed_required:
         title = f"❌ Release {tag} failed at: {where}"
         lead = f"The release workflow for **{tag}** stopped."
+    elif optional_publish:
+        title = f"⚠️ Release {tag} is public, but an optional part failed at: {where}"
+        lead = f"**The release is public.** Only an optional part failed: {', '.join(LABEL[j] for j in failed_optional)}."
     else:
         title = f"⚠️ Release {tag} is published, but the .deb failed at: {where}"
         lead = "**The release is published. Only the .deb is missing.** Everything else (the AppImage, the tarball, the AUR packages and the COPR build) is fine."
@@ -265,7 +302,7 @@ def build_report(tag, run_url, results, failures):
     body = (f"{lead}\n\n**Run:** {run_url}\n\n{table}\n\n"
             + recovery_section(tag, failed_required, failed_optional, results)
             + "\n---\n## 📄 Error details\n\n" + "\n".join(details))[:60000]
-    summary = (f"# {'❌ Release ' + tag + ' failed' if failed_required else '⚠️ Release ' + tag + ' is published; the .deb failed'}"
+    summary = (f"# {'❌ Release ' + tag + ' failed' if failed_required else '⚠️ Release ' + tag + (' is public; an optional part failed' if optional_publish else ' is published; the .deb failed')}"
                f"\n\n{table}\n\n" + "\n".join(details))
     return title, body, summary, 1
 
@@ -342,7 +379,8 @@ def api_jobs(repo, run_id):
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["GITHUB_RUN_ID"]
-    tag = os.environ["GITHUB_REF_NAME"]
+    # publish.yml runs on main, with the tag as its input
+    tag = os.environ.get("TAG") or os.environ["GITHUB_REF_NAME"]
     run_url = f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/{run_id}"
     needs = json.loads(os.environ["NEEDS_JSON"])
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "/dev/stdout")

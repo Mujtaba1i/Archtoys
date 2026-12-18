@@ -32,7 +32,7 @@ from pathlib import Path
 ACTIVE = {"pending", "starting", "running", "importing", "waiting"}
 GOOD = {"succeeded", "forked"}
 RELAY_WORKFLOW = "copr-watch.yml"
-CHECK_WORKFLOW = "package-check.yml"
+PUBLISH_WORKFLOW = "publish.yml"
 
 
 class Cfg:
@@ -370,6 +370,9 @@ class Issue:
         if self.number is None:
             intro = (f"The COPR watcher for **{self.cfg.tag}** needs your attention. Later events are added "
                      f"as comments, and this issue closes itself when every RPM is attached.\n\n"
+                     f"Until then **{self.cfg.tag} stays a draft** (nobody gets the update yet). Once the RPMs "
+                     f"are attached it goes public by itself. To publish it without them: **Actions, Publish "
+                     f"release, Run workflow** with `{self.cfg.tag}`.\n\n"
                      f"<!-- copr-watch:{self.cfg.tag} -->\n\n")
             out = gh(["issue", "create", "--repo", self.cfg.repo, "--title", self.cfg.issue_title,
                       "--body", intro + body]).strip()
@@ -467,14 +470,15 @@ def dispatch_next(cfg, sha):
     gh(args)
 
 
-def start_package_check(cfg):
-    """Every package exists now, so test them on clean systems."""
+def start_publish(cfg):
+    """Every package is on the draft release now: publish.yml makes it public,
+    updates the AUR, APT and Flathub, and starts the package check and the benchmark."""
     try:
-        gh(["workflow", "run", CHECK_WORKFLOW, "--repo", cfg.repo, "--ref", os.environ.get("RELAY_REF", "main"),
+        gh(["workflow", "run", PUBLISH_WORKFLOW, "--repo", cfg.repo, "--ref", os.environ.get("RELAY_REF", "main"),
             "-f", f"tag={cfg.tag}"])
-        summary(f"Started the package check for {cfg.tag}.")
+        summary(f"Started Publish release for {cfg.tag}: it goes public now.")
     except GhError as err:
-        summary(f"Could not start the package check ({err}). Run **Actions, Package check, Run workflow** "
+        summary(f"Could not start Publish release ({err}). Run **Actions, Publish release, Run workflow** "
                 f"with `{cfg.tag}`.")
 
 
@@ -554,7 +558,7 @@ def watch(cfg):
                                         f"as a reminder. After a good rebuild, run **Actions, COPR watcher, "
                                         f"Run workflow** with `{cfg.tag}` to attach it and close this."})
                     summary(f"Required RPMs for {cfg.tag} are attached; optional missing: {missing}.")
-                start_package_check(cfg)
+                start_publish(cfg)
                 return 0
 
             states = ", ".join(f"{n}={c['kind']}" for n, c in sorted(chroots.items())) or "no build yet"
