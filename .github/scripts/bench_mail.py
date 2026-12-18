@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emails the release benchmark's warnings (package-check.yml, v0.9.4) from
+"""Emails the release benchmark's warnings (benchmark.yml, v1.1.0; in package-check.yml from v0.9.4) from
 the account in the MAIL_USERNAME and MAIL_PASSWORD secrets (an app password),
 to that same address. MAIL_SERVER is "host:port" (default smtp.gmail.com:465,
 SSL). Never fails the run: a mail that can't be sent is only printed.
