@@ -182,9 +182,24 @@ impl Remote {
         let _ = slint::invoke_from_event_loop(move || crate::zones::gnome_dragged(&connector, m.into(), w.into(), x, y, held));
     }
 
-    /// The GNOME helper: the drag ended.
+    /// The GNOME helper before v1.1.0: the drag ended.
     fn zone_drop(&self) {
         let _ = slint::invoke_from_event_loop(crate::zones::gnome_dropped);
+    }
+
+    /// The GNOME helper (v1.1.0): the drag ended with the pointer here (as
+    /// ZoneDrag says it), so the window goes to the zone it was dropped on
+    /// even when the last step before the drop wasn't sent.
+    fn zone_drop_at(&self, connector: &str, monitor: Vec<i32>, work: Vec<i32>, x: i32, y: i32, held: bool) {
+        let (Ok(m), Ok(w)) = (<[i32; 4]>::try_from(monitor), <[i32; 4]>::try_from(work)) else {
+            let _ = slint::invoke_from_event_loop(crate::zones::gnome_dropped);
+            return;
+        };
+        let connector = connector.to_string();
+        let _ = slint::invoke_from_event_loop(move || {
+            crate::zones::gnome_dragged(&connector, m.into(), w.into(), x, y, held);
+            crate::zones::gnome_dropped();
+        });
     }
 
     /// FancyZones' drag script on KDE Plasma (zones/kde.rs): a step of a

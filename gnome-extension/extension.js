@@ -11,7 +11,7 @@
 //   Screenshot   a picture of every screen, without the mouse pointer: a PNG
 //                in the user's runtime folder, its path given back
 //   SetTray      the tray icon, shown only while no AppIndicator host runs
-//   SetZones     FancyZones (v1.0.0): follow window drags (ZoneDrag, ZoneDrop
+//   SetZones     FancyZones (v1.0.0): follow window drags (ZoneDrag, ZoneDropAt / ZoneDrop
 //                back to Archtoys) and take Super + arrow keys (ZoneArrow)
 //   ShowZones    draws the zones Archtoys worked out over the screen
 //   MoveWindow   puts the dropped (or focused) window in its zone
@@ -79,12 +79,14 @@ function mainWindow() {
     return global.get_window_actors().map(a => a.meta_window).find(isMain) ?? null;
 }
 
-function callApp(method, args = null) {
+// `failed`: called when the call didn't work (an older Archtoys without the method)
+function callApp(method, args = null, failed = null) {
     Gio.DBus.session.call(APP, APP_PATH, APP, method, args, null, Gio.DBusCallFlags.NONE, 2000, null, (conn, res) => {
         try {
             conn.call_finish(res);
         } catch (e) {
             console.debug(`Archtoys helper: ${method}: ${e.message}`);
+            failed?.();
         }
     });
 }
@@ -294,17 +296,22 @@ class Zones {
         this._win = win;
         this._last = '';
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
-            const [x, y, mods] = global.get_pointer();
-            const held = (mods & this._mask) !== 0;
-            const index = monitorAt(x, y);
-            const now = `${x},${y},${held},${index}`;
-            if (now !== this._last) {
-                this._last = now;
-                const [monitor, work] = this._area(index);
-                callApp('ZoneDrag', new GLib.Variant('(saiaiiib)', [this._connector(index), monitor, work, x, y, held]));
+            const now = this._now();
+            const key = now.slice(3).join(',');
+            if (key !== this._last) {
+                this._last = key;
+                callApp('ZoneDrag', new GLib.Variant('(saiaiiib)', now));
             }
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    // the screen, its area and work area, the pointer and the key, as ZoneDrag sends them
+    _now() {
+        const [x, y, mods] = global.get_pointer();
+        const index = monitorAt(x, y);
+        const [monitor, work] = this._area(index);
+        return [this._connector(index), monitor, work, x, y, (mods & this._mask) !== 0];
     }
 
     _stopTimer() {
@@ -314,11 +321,14 @@ class Zones {
         }
     }
 
+    // v1.1.0: the drop says where the pointer ended (the last 40 ms step may
+    // not have been sent: the window went to the zone it had left), as KDE's
+    // drag script does. Archtoys before 1.1.0 has only ZoneDrop.
     _stop() {
         if (!this._timer)
             return;
         this._stopTimer();
-        callApp('ZoneDrop');
+        callApp('ZoneDropAt', new GLib.Variant('(saiaiiib)', this._now()), () => callApp('ZoneDrop'));
     }
 
     _setArrows(on) {

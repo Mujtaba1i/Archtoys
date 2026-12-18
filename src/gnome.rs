@@ -212,7 +212,7 @@ pub fn raise() -> Result<(), String> {
 }
 
 /// FancyZones: follow window drags (`follow`, reported with ZoneDrag and
-/// ZoneDrop), take Super + arrow keys (`arrows`, reported with ZoneArrow), the
+/// ZoneDropAt), take Super + arrow keys (`arrows`, reported with ZoneArrow), the
 /// key that shows the zones (a Clutter modifier mask), and the screens'
 /// connector names ("DP-1") so the helper can name the monitor.
 pub fn set_zones(follow: bool, arrows: bool, key_mask: u32, connectors: Vec<String>) -> Result<(), String> {
