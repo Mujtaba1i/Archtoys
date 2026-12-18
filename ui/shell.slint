@@ -3,6 +3,7 @@ import { ZonesHint, FancyZones } from "zones.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Skin, Switch, Keycaps, SectionLabel, ActionButton } from "common.slint";
 import { Awake, AwakeCup } from "awake.slint";
+import { Renamer } from "rename.slint";
 import { Resizer } from "resize.slint";
 import { Updater } from "update.slint";
 
@@ -614,7 +615,11 @@ component MicroRow inherits Rectangle {
                     vertical-alignment: center;
                 }
                 // the mockup's tag: 12px 600, padding 3px 8px, the accent on 15% of it
-                if root.new : Rectangle {
+                // it fades away (700 ms) after the first use or 7 days
+                new-tag := Rectangle {
+                    visible: self.opacity > 0;
+                    opacity: root.new ? 1 : 0;
+                    animate opacity { duration: 700ms; easing: ease; }
                     width: new-text.preferred-width + 16px;
                     height: new-text.preferred-height + 6px;
                     y: (parent.height - self.height) / 2;
@@ -763,6 +768,17 @@ export component HomePage inherits Rectangle {
                         how: "Right-click";
                         on: Resizer.on;
                         toggled(on) => { Resizer.toggled(on); }
+                    }
+                    // v1.1.0: from the file manager's right-click menu too
+                    MicroRow {
+                        details: root.details;
+                        title: "PowerRename";
+                        subtitle: "Rename many files at once, from the right-click menu";
+                        no-hotkey: true;
+                        how: "Right-click";
+                        new: Renamer.is-new;
+                        on: Renamer.on;
+                        toggled(on) => { Renamer.toggled(on); }
                     }
                 }
             }

@@ -3,6 +3,7 @@
 // Everything it shows and changes belongs to AppWindow, bound below.
 import { ScrollView, AboutSlint } from "std-widgets.slint";
 import { Resizer } from "resize.slint";
+import { Renamer } from "rename.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Skin, HeaderButton, PillButton, Switch, Segmented, SettingCard, SettingGroup, SectionLabel, Keycaps } from "common.slint";
 import { FontFinder } from "text.slint";
@@ -572,6 +573,89 @@ export component SettingsPage inherits ScrollView {
                         label: "Image Resizer notification";
                         checked: Resizer.notify;
                         toggled(on) => { Resizer.notify = on; root.settings-changed(); }
+                    }
+                }
+            }
+        }
+
+        // PowerRename (v1.1.0, mockup 08)
+        if !root.about-open : VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "PowerRename"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "In the right-click menu";
+                    subtitle: "Dolphin, Nautilus, Nemo and Thunar: Rename with PowerRename";
+                    Switch {
+                        label: "PowerRename in the right-click menu";
+                        checked: Renamer.on;
+                        toggled(on) => { Renamer.toggled(on); }
+                    }
+                }
+                SettingCard {
+                    title: "Remember what I searched and replaced";
+                    subtitle: "In the lists of Search for and Replace with, as I type";
+                    Switch {
+                        label: "Remember what I searched and replaced";
+                        checked: Renamer.remember;
+                        toggled(on) => { Renamer.remember = on; root.settings-changed(); }
+                    }
+                }
+                if Renamer.remember : SettingCard {
+                    title: "How many to remember";
+                    subtitle: "The newest first";
+                    Rectangle {
+                        width: count-row.preferred-width;
+                        height: 42px;
+                        border-radius: 10px;
+                        background: Skin.bg-color;
+                        border-width: 1px;
+                        border-color: Skin.border;
+                        count-row := HorizontalLayout {
+                            padding: 4px;
+                            spacing: 4px;
+                            fewer := Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 7px;
+                                background: fewer-t.has-hover ? Skin.surface-hover : Skin.control;
+                                accessible-role: button;
+                                accessible-label: "Fewer";
+                                accessible-action-default => { Renamer.remember-count = Math.max(1, Renamer.remember-count - 1); root.settings-changed(); }
+                                Text { text: "−"; color: Skin.text-main; font-size: 18px; }
+                                fewer-t := TouchArea { clicked => { Renamer.remember-count = Math.max(1, Renamer.remember-count - 1); root.settings-changed(); } }
+                            }
+                            Text {
+                                width: 40px;
+                                text: Renamer.remember-count;
+                                color: Skin.text-main;
+                                font-family: Skin.mono;
+                                font-size: 15px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 7px;
+                                background: more-t.has-hover ? Skin.surface-hover : Skin.control;
+                                accessible-role: button;
+                                accessible-label: "More";
+                                accessible-action-default => { Renamer.remember-count = Math.min(50, Renamer.remember-count + 1); root.settings-changed(); }
+                                Text { text: "+"; color: Skin.text-main; font-size: 18px; }
+                                more-t := TouchArea { clicked => { Renamer.remember-count = Math.min(50, Renamer.remember-count + 1); root.settings-changed(); } }
+                            }
+                        }
+                    }
+                }
+                SettingCard {
+                    title: "Start with the options I used last";
+                    subtitle: "Patterns, case, numbering and the rest. Off: always the defaults";
+                    Switch {
+                        label: "Start with the options I used last";
+                        checked: Renamer.start-last;
+                        toggled(on) => { Renamer.start-last = on; root.settings-changed(); }
                     }
                 }
             }

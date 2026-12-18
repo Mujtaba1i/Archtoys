@@ -1,0 +1,1320 @@
+// PowerRename (v1.1.0), a Micro-toy used from the file manager's right-click
+// menu. Rust (src/rename/) works out the new names and renames. Here: the
+// window (mockups 01, 01-b, 01-c, 02 and 03-b), Done (04), and the global
+// Home and Settings use. Colors: the mockups' dark values, light from 06.
+import { Skin, Switch } from "common.slint";
+import { ListView } from "std-widgets.slint";
+
+// Home's switch and Settings' section (the main window's copy).
+export global Renamer {
+    in-out property <bool> on;
+    // Home's New tag: until it's first used, or 7 days after the update
+    in-out property <bool> is-new;
+    // Remember what I searched and replaced, how many, start with the last options
+    in-out property <bool> remember: true;
+    in-out property <int> remember-count: 10;
+    in-out property <bool> start-last: true;
+    callback toggled(bool);
+}
+
+export struct RenameRow {
+    // where it is in Rust's list (a click on its box)
+    index: int,
+    old: string,
+    // the new name: kept, what changed (the accent), kept
+    keep: string,
+    changed: string,
+    tail: string,
+    checked: bool,
+    renamed: bool,
+    problem: string,
+}
+
+export struct RenamePreset {
+    name: string,
+    // the search, or the replacement in Replace with's list
+    line: string,
+}
+
+struct HelpItem {
+    code: string,
+    what: string,
+    // what a click puts in the field
+    put: string,
+}
+
+struct HelpGroup {
+    title: string,
+    note: string,
+    items: [HelpItem],
+}
+
+// The mockups' second button: Cancel, Save preset, Show in Files.
+component Plain inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <length> pad: 22px;
+    callback clicked;
+    width: row.preferred-width + 2 * root.pad;
+    height: 44px;
+    border-radius: 10px;
+    background: touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.pick(#33343a, #dcdcd9) : Skin.pick(#2a2b30, #e6e6e3);
+    border-width: 1px;
+    border-color: Skin.pick(#383c46, #d3d7df);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        x: (parent.width - self.preferred-width) / 2;
+        spacing: 8px;
+        if root.icon.width > 0 : VerticalLayout {
+            alignment: center;
+            Image { source: root.icon; width: 16px; height: 16px; colorize: Skin.text-main; }
+        }
+        Text { text: root.text; color: Skin.text-main; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The main button: the accent, dark letters. `muted`: greyed but its
+// outline stays (a problem); `danger`: red (Shift held: rename anyway).
+component Main inherits Rectangle {
+    in property <string> text;
+    in property <length> pad: 26px;
+    in property <bool> muted;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: label.preferred-width + 2 * root.pad;
+    height: 44px;
+    border-radius: 10px;
+    background: root.danger ? (touch.has-hover ? #b92b2f : #D13438)
+        : root.muted || !root.enabled ? Skin.pick(#55575F42, #55575F24)
+        : touch.has-hover ? Skin.aurora-accent.darker(0.08) : Skin.aurora-accent;
+    border-width: root.muted || root.danger ? 1px : 0;
+    border-color: root.danger ? #D13438 : Skin.aurora-accent;
+    animate background { duration: 150ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: (root.enabled && !root.muted) || root.danger;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        color: root.danger ? #ffffff : root.muted || !root.enabled ? Skin.pick(#FFFFFF52, #16171a52) : Skin.aurora-ink;
+        font-size: 15px;
+        font-weight: 700;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: (root.enabled && !root.muted) || root.danger ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Rename's and Letters' choices (the mockups': a dark track, 4 padding, 36 high options).
+component Choices inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    callback picked(int);
+    height: 46px;
+    border-radius: 10px;
+    background: Skin.bg-color;
+    border-width: 1px;
+    border-color: Skin.border;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for option[i] in root.options : Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 7px;
+            background: i == root.selected ? Skin.pick(#2a2b30, #ffffff) : t.has-hover ? Skin.control : Skin.control.transparentize(1);
+            animate background { duration: 150ms; }
+            accessible-role: button;
+            accessible-label: option;
+            accessible-checked: i == root.selected;
+            accessible-action-default => { root.picked(i); }
+            Text {
+                text: option;
+                color: i == root.selected ? Skin.text-main : Skin.text-muted;
+                font-size: 14px;
+                font-weight: i == root.selected ? 500 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            t := TouchArea { clicked => { root.picked(i); } }
+        }
+    }
+}
+
+// Files, Folders, Subfolders: on (filled) or off (an outline).
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback toggled;
+    width: chip-text.preferred-width + 24px;
+    height: 32px;
+    border-radius: 8px;
+    background: root.on ? Skin.control : t.has-hover ? Skin.control.transparentize(0.5) : Skin.control.transparentize(1);
+    border-width: root.on ? 0 : 1px;
+    border-color: Skin.border-strong;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => { root.toggled(); }
+    chip-text := Text {
+        text: root.text;
+        color: root.on ? Skin.text-muted : Skin.text-faint;
+        font-size: 14px;
+    }
+    t := TouchArea { clicked => { root.toggled(); } }
+}
+
+// A ticked or empty box.
+component Tick inherits Rectangle {
+    in property <bool> on;
+    callback toggled;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: root.on ? Skin.aurora-accent : Skin.pick(#34363c, #d9d9d5);
+    accessible-role: checkbox;
+    accessible-checked: root.on;
+    accessible-action-default => { root.toggled(); }
+    if root.on : Image { source: @image-url("check.svg"); width: 12px; height: 12px; colorize: Skin.aurora-ink; }
+    TouchArea { clicked => { root.toggled(); } }
+}
+
+// A line through a name that can't be used.
+component Struck inherits Text {
+    color: Skin.text-faint;
+    font-family: Skin.mono;
+    overflow: elide;
+    vertical-alignment: center;
+    Rectangle {
+        x: 0;
+        y: parent.height / 2;
+        width: Math.min(parent.preferred-width, parent.width);
+        height: 1px;
+        background: Skin.text-faint;
+    }
+}
+
+// One row of the preview: the box, the name now, the arrow, the new name.
+component PreviewRow inherits Rectangle {
+    in property <RenameRow> item;
+    in property <length> col1;
+    in property <length> col2;
+    callback toggled(int);
+    height: 46px;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Skin.pick(#ecedf00d, #16171a0d); }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        VerticalLayout {
+            width: 40px;
+            alignment: center;
+            HorizontalLayout { alignment: start; Tick { on: root.item.checked; toggled => { root.toggled(root.item.index); } } }
+        }
+        Text {
+            width: root.col1;
+            text: root.item.old;
+            color: root.item.checked ? Skin.text-muted : Skin.text-faint;
+            font-family: Skin.mono;
+            font-size: 15px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Text { width: 28px; text: "→"; color: Skin.text-faint; font-size: 15px; vertical-alignment: center; }
+        if root.item.problem != "" : Struck { width: root.col2; text: root.item.keep + root.item.changed + root.item.tail; font-size: 15px; }
+        if root.item.problem == "" : HorizontalLayout {
+            width: root.col2;
+            Text { text: root.item.keep; color: Skin.text-main; font-family: Skin.mono; font-size: 15px; vertical-alignment: center; }
+            Text { text: root.item.changed; color: Skin.aurora-accent; font-family: Skin.mono; font-size: 15px; vertical-alignment: center; }
+            Text { text: root.item.tail; color: Skin.text-main; font-family: Skin.mono; font-size: 15px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        }
+    }
+}
+
+// One row of Problems: the names, then why in orange.
+component ProblemRow inherits Rectangle {
+    in property <RenameRow> item;
+    in property <length> col1;
+    in property <length> col2;
+    height: 76px;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Skin.pick(#ecedf00f, #16171a0f); }
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 8px;
+        HorizontalLayout {
+            Text { width: root.col1 + 40px; text: root.item.old; color: Skin.text-muted; font-family: Skin.mono; font-size: 15px; overflow: elide; }
+            Text { width: 28px; text: "→"; color: Skin.text-faint; font-size: 15px; }
+            Struck { width: root.col2; text: root.item.keep + root.item.changed + root.item.tail; font-size: 15px; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Image { source: @image-url("alert.svg"); width: 16px; height: 16px; colorize: #F5A524; }
+            }
+            Text { text: root.item.problem; color: #F5A524; font-size: 14px; overflow: elide; horizontal-stretch: 1; }
+        }
+    }
+}
+
+// Search for or Replace with in the window: a click opens Patterns and
+// variables (mockup 02), the arrow the saved and recent ones (01-b).
+component NameField inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <length> size: 16px;
+    in property <bool> lit;
+    in property <bool> open;
+    callback clicked;
+    callback arrow;
+    height: 46px;
+    border-radius: 10px;
+    background: Skin.bg-color;
+    border-width: root.lit ? 1.5px : 1px;
+    border-color: root.lit ? Skin.aurora-accent : Skin.border-strong;
+    accessible-role: text-input;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-action-default => { root.clicked(); }
+    TouchArea { mouse-cursor: text; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 6px;
+        spacing: 8px;
+        Text {
+            text: root.value;
+            color: Skin.text-main;
+            font-family: Skin.mono;
+            font-size: root.size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 8px;
+                background: root.open ? Skin.aurora-accent.transparentize(0.85) : a.has-hover ? Skin.surface-hover : Skin.control;
+                accessible-role: button;
+                accessible-label: "Saved and recent";
+                accessible-action-default => { root.arrow(); }
+                Image {
+                    source: @image-url("chevron-down.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: root.open ? Skin.aurora-accent : Skin.text-muted;
+                    transform-rotation: root.open ? 180deg : 0deg;
+                    animate transform-rotation { duration: 150ms; }
+                }
+                a := TouchArea { clicked => { root.arrow(); } }
+            }
+        }
+    }
+}
+
+// A field of Patterns and variables (typing).
+component EditField inherits Rectangle {
+    in property <string> label;
+    in-out property <string> value;
+    in property <length> size: 16px;
+    out property <bool> focused: input.has-focus;
+    callback edited;
+    callback accepted;
+    public function take-focus() {
+        input.focus();
+    }
+    public function put(code: string) {
+        input.text = input.text + code;
+        input.focus();
+        root.edited();
+    }
+    height: 46px;
+    border-radius: 10px;
+    background: Skin.bg-color;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Skin.aurora-accent : Skin.border-strong;
+    input := TextInput {
+        x: 14px;
+        width: parent.width - 28px;
+        text <=> root.value;
+        font-family: Skin.mono;
+        font-size: root.size;
+        color: Skin.text-main;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-label: root.label;
+        edited => { root.edited(); }
+        accepted => { root.accepted(); }
+    }
+}
+
+// The list under an arrow: saved (with Edit), then recent (mockup 01-b);
+// Edit: rename or delete the saved ones (01-c).
+component SavedList inherits Rectangle {
+    in property <[RenamePreset]> saved;
+    in property <[string]> recent;
+    in property <string> current;
+    in-out property <bool> editing;
+    callback pick-saved(int);
+    callback pick-recent(int);
+    callback rename-saved(int, string);
+    callback delete-saved(int);
+    border-radius: 12px;
+    background: Skin.pick(#1d1e22, #ffffff);
+    border-width: 1px;
+    border-color: Skin.border-strong;
+    drop-shadow-blur: Skin.real-shadows ? 50px : 0;
+    drop-shadow-offset-y: Skin.real-shadows ? 18px : 0;
+    drop-shadow-color: #00000073;
+    height: (root.editing ? edit.preferred-height : list.preferred-height);
+    // clicks don't fall through to the window
+    TouchArea { }
+    list := VerticalLayout {
+        visible: !root.editing;
+        padding: 8px;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 6px;
+            padding-bottom: 8px;
+            Text { text: "Saved"; color: Skin.text-muted; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+            if root.saved.length > 0 : Rectangle {
+                width: edit-row.preferred-width + 24px;
+                height: 32px;
+                border-radius: 8px;
+                background: e.has-hover ? Skin.surface-hover : Skin.control;
+                border-width: 1px;
+                border-color: Skin.pick(#ecedf024, #16171a24);
+                accessible-role: button;
+                accessible-label: "Edit";
+                accessible-action-default => { root.editing = true; }
+                edit-row := HorizontalLayout {
+                    x: 12px;
+                    spacing: 6px;
+                    Image { source: @image-url("pen.svg"); width: 14px; height: 14px; colorize: Skin.text-main; y: (parent.height - self.height) / 2; }
+                    Text { text: "Edit"; color: Skin.text-main; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+                }
+                e := TouchArea { clicked => { root.editing = true; } }
+            }
+        }
+        if root.saved.length == 0 : Text {
+            text: "Nothing saved yet. Save preset in Patterns and variables keeps one here.";
+            color: Skin.text-faint;
+            font-size: 13px;
+            wrap: word-wrap;
+            x: 10px;
+            width: parent.width - 36px;
+        }
+        for p[i] in root.saved : Rectangle {
+            height: s-col.preferred-height;
+            border-radius: 8px;
+            background: p.line == root.current ? Skin.aurora-accent.transparentize(0.88) : st.has-hover ? Skin.control : Skin.control.transparentize(1);
+            accessible-role: button;
+            accessible-label: p.name;
+            accessible-action-default => { root.pick-saved(i); }
+            s-col := VerticalLayout {
+                padding: 9px;
+                padding-left: 10px;
+                spacing: 3px;
+                Text { text: p.name; color: Skin.text-main; font-size: 15px; overflow: elide; }
+                Text { text: p.line; color: Skin.text-muted; font-family: Skin.mono; font-size: 13px; overflow: elide; }
+            }
+            st := TouchArea { clicked => { root.pick-saved(i); } }
+        }
+        if root.recent.length > 0 : Rectangle { height: 17px; Rectangle { x: 10px; width: parent.width - 20px; height: 1px; background: Skin.pick(#ecedf01a, #16171a1a); } }
+        if root.recent.length > 0 : HorizontalLayout {
+            padding-left: 10px;
+            padding-top: 4px;
+            padding-bottom: 6px;
+            Text { text: "Recent"; color: Skin.text-muted; font-size: 14px; }
+        }
+        for r[i] in root.recent : Rectangle {
+            height: 36px;
+            border-radius: 8px;
+            background: rt.has-hover ? Skin.control : Skin.control.transparentize(1);
+            accessible-role: button;
+            accessible-label: r;
+            accessible-action-default => { root.pick-recent(i); }
+            Text { x: 10px; width: parent.width - 20px; text: r; color: Skin.icon-tint; font-family: Skin.mono; font-size: 14px; overflow: elide; }
+            rt := TouchArea { clicked => { root.pick-recent(i); } }
+        }
+    }
+    edit := VerticalLayout {
+        visible: root.editing;
+        padding: 8px;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 6px;
+            padding-bottom: 8px;
+            Text { text: "Rename or delete saved searches"; color: Skin.text-muted; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Rectangle {
+                width: done-text.preferred-width + 28px;
+                height: 32px;
+                border-radius: 8px;
+                background: d.has-hover ? Skin.surface-hover : Skin.control;
+                border-width: 1px;
+                border-color: Skin.pick(#ecedf024, #16171a24);
+                accessible-role: button;
+                accessible-label: "Done";
+                accessible-action-default => { root.editing = false; }
+                done-text := Text { text: "Done"; color: Skin.text-main; font-size: 14px; font-weight: 500; }
+                d := TouchArea { clicked => { root.editing = false; } }
+            }
+        }
+        for p[i] in root.saved : HorizontalLayout {
+            padding: 6px;
+            padding-left: 10px;
+            spacing: 10px;
+            VerticalLayout {
+                spacing: 4px;
+                horizontal-stretch: 1;
+                Rectangle {
+                    height: 34px;
+                    border-radius: 8px;
+                    background: Skin.bg-color;
+                    border-width: name-in.has-focus ? 1.5px : 1px;
+                    border-color: name-in.has-focus ? Skin.aurora-accent : Skin.border-strong;
+                    name-in := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: p.name;
+                        color: Skin.text-main;
+                        font-size: 15px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accessible-label: "Name";
+                        edited => { root.rename-saved(i, self.text); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 2px;
+                    Text { text: p.line; color: Skin.text-muted; font-family: Skin.mono; font-size: 13px; overflow: elide; }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 8px;
+                    background: del.has-hover ? #ff6b6b29 : #ff6b6b14;
+                    border-width: 1px;
+                    border-color: #ff6b6b59;
+                    accessible-role: button;
+                    accessible-label: "Delete " + p.name;
+                    accessible-action-default => { root.delete-saved(i); }
+                    Image { source: @image-url("trash.svg"); width: 16px; height: 16px; colorize: Skin.pick(#ff8a8a, #d93636); }
+                    del := TouchArea { clicked => { root.delete-saved(i); } }
+                }
+            }
+        }
+    }
+}
+
+export component RenameWindow inherits Window {
+    title: "PowerRename";
+    icon: @image-url("../packaging/archtoys-64.png");
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 980px;
+    min-height: 640px;
+    background: Skin.nav-bg;
+    default-font-family: Skin.sans;
+
+    // "24 files from Lisbon 2026, in Pictures"
+    in property <string> files-text;
+    in-out property <string> search;
+    in-out property <string> replace;
+    // why the pattern can't be used ("" = it can)
+    in property <string> pattern-error;
+    in-out property <bool> use-patterns;
+    in-out property <bool> match-all;
+    in-out property <bool> case-sensitive;
+    in-out property <bool> number-files: true;
+    // 0 name, 1 extension, 2 both
+    in-out property <int> part;
+    // 0 as is, 1 abc, 2 ABC, 3 Abc def, 4 Abc Def
+    in-out property <int> letters;
+    in-out property <bool> files: true;
+    in-out property <bool> folders: true;
+    in-out property <bool> subfolders;
+    in property <[RenameRow]> all-rows;
+    in property <[RenameRow]> renamed-rows;
+    in property <[RenameRow]> problem-rows;
+    in property <int> total;
+    // will be renamed (ticked, a new name, no problem)
+    in property <int> renaming;
+    in property <int> unchecked;
+    // match but stay (their new name is the same)
+    in property <int> problems;
+    // 0 All, 1 Renamed, 2 Problems
+    in-out property <int> tab: 1;
+    in property <[RenamePreset]> saved-searches;
+    in property <[RenamePreset]> saved-replaces;
+    in property <[string]> recent-searches;
+    in property <[string]> recent-replaces;
+    in-out property <string> saved-note;
+
+    callback changed();
+    callback toggle-row(int);
+    callback rename(bool);
+    callback cancel();
+    callback pick-saved(int);
+    callback pick-recent(int, string);
+    callback save-preset(string);
+    callback rename-saved(int, string);
+    callback delete-saved(int);
+
+    property <bool> shift;
+    property <bool> tip;
+    // 0 none, 1 under Search for, 2 under Replace with
+    property <int> menu;
+    property <bool> editing-saved;
+    property <bool> helping;
+    property <float> help-t: root.helping ? 1 : 0;
+    animate help-t { duration: 260ms; easing: ease-out; }
+    property <string> search-before;
+    property <string> replace-before;
+    property <bool> naming;
+    property <string> preset-name;
+    // the field a click in Patterns and variables puts its code in (0 search, 1 replace)
+    property <int> target: 1;
+    property <bool> forcing: root.shift && root.problems > 0 && root.renaming > 0;
+
+    function open-help(which: int) {
+        root.search-before = root.search;
+        root.replace-before = root.replace;
+        root.menu = 0;
+        root.tip = false;
+        root.target = which;
+        root.naming = false;
+        root.saved-note = "";
+        root.helping = true;
+        if which == 0 { help-search.take-focus(); } else { help-replace.take-focus(); }
+    }
+    function close-help(keep: bool) {
+        if !keep {
+            root.search = root.search-before;
+            root.replace = root.replace-before;
+            root.changed();
+        }
+        root.naming = false;
+        root.helping = false;
+        keys.focus();
+    }
+    function go() {
+        if root.renaming == 0 { return; }
+        if root.problems > 0 && !root.shift { return; }
+        root.rename(root.problems > 0);
+    }
+
+    init => { keys.focus(); }
+
+    // Shift (rename anyway), Esc and Enter, wherever the keyboard is in the window
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            root.shift = event.modifiers.shift;
+            if event.text == Key.Escape {
+                if root.naming { root.naming = false; }
+                else if root.menu != 0 { root.menu = 0; root.editing-saved = false; }
+                else if root.helping { root.close-help(false); }
+                else { root.cancel(); }
+                return accept;
+            }
+            reject
+        }
+        capture-key-released(event) => {
+            root.shift = event.modifiers.shift && event.text != Key.Shift;
+            reject
+        }
+        key-pressed(event) => {
+            if event.text == Key.Return && !root.helping { root.go(); return accept; }
+            reject
+        }
+
+    // a click outside the list under an arrow closes it
+    TouchArea {
+        clicked => { root.menu = 0; root.editing-saved = false; root.tip = false; }
+    }
+
+    HorizontalLayout {
+        // ---- the left column: the fields and options ----
+        left := VerticalLayout {
+            width: 430px;
+            padding: 28px;
+            padding-bottom: 24px;
+            spacing: 16px;
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "PowerRename"; color: Skin.text-main; font-size: 26px; font-weight: 500; }
+                Text { text: root.files-text; color: Skin.text-muted; font-size: 14px; overflow: elide; }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                Text { text: "Search for"; color: Skin.text-muted; font-size: 15px; }
+                search-box := NameField {
+                    label: "Search for";
+                    value: root.search;
+                    lit: true;
+                    open: root.menu == 1;
+                    clicked => { root.open-help(0); }
+                    arrow => { root.menu = root.menu == 1 ? 0 : 1; root.editing-saved = false; root.tip = false; }
+                }
+                if root.pattern-error != "" : Text { text: "Not a pattern: " + root.pattern-error; color: #F5A524; font-size: 13px; wrap: word-wrap; }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text { text: "Replace with"; color: Skin.text-muted; font-size: 15px; vertical-alignment: center; }
+                    info := Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        border-width: 1.5px;
+                        border-color: Skin.pick(#ecedf047, #16171a4d);
+                        accessible-role: button;
+                        accessible-label: "What the variables in this name mean";
+                        accessible-action-default => { root.tip = !root.tip; }
+                        Text { text: "i"; color: Skin.text-muted; font-size: 13px; font-weight: 700; }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.help;
+                            changed has-hover => { if self.has-hover { root.tip = true; } }
+                            clicked => { root.tip = !root.tip; }
+                        }
+                    }
+                }
+                replace-box := NameField {
+                    label: "Replace with";
+                    value: root.replace;
+                    size: 15px;
+                    open: root.menu == 2;
+                    clicked => { root.open-help(1); }
+                    arrow => { root.menu = root.menu == 2 ? 0 : 2; root.editing-saved = false; root.tip = false; }
+                }
+            }
+            Rectangle {
+                border-radius: 12px;
+                background: Skin.surface;
+                border-width: 1px;
+                border-color: Skin.border;
+                height: opts.preferred-height;
+                opts := VerticalLayout {
+                    for o[i] in [
+                        { label: "Use patterns (regular expressions)", on: root.use-patterns },
+                        { label: "Match all occurrences", on: root.match-all },
+                        { label: "Case sensitive", on: root.case-sensitive },
+                        { label: "Number the files", on: root.number-files },
+                    ] : Rectangle {
+                        height: 48px;
+                        if i > 0 : Rectangle { y: 0; height: 1px; background: Skin.pick(#ecedf00f, #16171a0f); }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            Text { text: o.label; color: Skin.text-main; font-size: 15px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            VerticalLayout {
+                                alignment: center;
+                                Switch {
+                                    label: o.label;
+                                    checked: o.on;
+                                    toggled(on) => {
+                                        if i == 0 { root.use-patterns = on; }
+                                        if i == 1 { root.match-all = on; }
+                                        if i == 2 { root.case-sensitive = on; }
+                                        if i == 3 { root.number-files = on; }
+                                        root.changed();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                Text { text: "Rename"; color: Skin.text-muted; font-size: 15px; }
+                Choices { options: ["Name only", "Extension only", "Both"]; selected: root.part; picked(i) => { root.part = i; root.changed(); } }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                Text { text: "Letters"; color: Skin.text-muted; font-size: 15px; }
+                Choices { options: ["As is", "abc", "ABC", "Abc def", "Abc Def"]; selected: root.letters; picked(i) => { root.letters = i; root.changed(); } }
+            }
+            Rectangle { }
+        }
+        Rectangle { width: 1px; background: Skin.border; }
+
+        // ---- the preview ----
+        VerticalLayout {
+            padding: 28px;
+            padding-bottom: 24px;
+            spacing: 16px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Preview"; color: Skin.text-main; font-size: 18px; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+                // All, Renamed, and Problems, which opens out when a name has one
+                Rectangle {
+                    height: 42px;
+                    border-radius: 10px;
+                    background: Skin.bg-color;
+                    border-width: 1px;
+                    border-color: Skin.border;
+                    HorizontalLayout {
+                        padding: 4px;
+                        for t[i] in [
+                            { label: "All " + root.total, color: Skin.text-muted },
+                            { label: "Renamed " + root.renaming, color: Skin.text-muted },
+                            { label: "Problems " + root.problems, color: #f5a524 },
+                        ] : Rectangle {
+                            property <length> full: tab-text.preferred-width + 28px + (i > 0 ? 4px : 0);
+                            width: i == 2 ? (root.problems > 0 ? self.full : 0) : self.full;
+                            animate width { duration: 280ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1); }
+                            clip: true;
+                            opacity: i == 2 && root.problems == 0 ? 0 : 1;
+                            animate opacity { duration: 200ms; }
+                            Rectangle {
+                                x: i > 0 ? 4px : 0;
+                                width: tab-text.preferred-width + 28px;
+                                border-radius: 7px;
+                                background: root.tab == i ? Skin.pick(#2a2b30, #ffffff) : tt.has-hover ? Skin.control : Skin.control.transparentize(1);
+                                animate background { duration: 150ms; }
+                                accessible-role: AccessibleRole.tab;
+                                accessible-label: t.label;
+                                accessible-checked: root.tab == i;
+                                accessible-action-default => { root.tab = i; }
+                                tab-text := Text {
+                                    text: t.label;
+                                    color: i == 2 ? t.color : root.tab == i ? Skin.text-main : t.color;
+                                    font-size: 14px;
+                                    font-weight: root.tab == i || i == 2 ? 500 : 400;
+                                }
+                                tt := TouchArea { clicked => { root.tab = i; } }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    VerticalLayout { alignment: center; Chip { text: "Files"; on: root.files; toggled => { root.files = !root.files; root.changed(); } } }
+                    VerticalLayout { alignment: center; Chip { text: "Folders"; on: root.folders; toggled => { root.folders = !root.folders; root.changed(); } } }
+                    VerticalLayout { alignment: center; Chip { text: "Subfolders"; on: root.subfolders; toggled => { root.subfolders = !root.subfolders; root.changed(); } } }
+                }
+            }
+            // the three lists side by side: a tab slides to its own
+            card := Rectangle {
+                vertical-stretch: 1;
+                border-radius: 12px;
+                background: Skin.surface;
+                border-width: 1px;
+                border-color: Skin.border;
+                clip: true;
+                property <length> inner: self.width - 32px - 40px - 28px;
+                property <length> col1: self.inner / 2.25;
+                property <length> col2: self.inner - self.col1;
+                Rectangle {
+                    x: -root.tab * card.width;
+                    animate x { duration: 320ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1); }
+                    width: 3 * card.width;
+                    for list[l] in [root.all-rows, root.renamed-rows] : VerticalLayout {
+                        x: l * card.width;
+                        width: card.width;
+                        height: card.height;
+                        HorizontalLayout {
+                            height: 40px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            Rectangle { width: 40px; }
+                            Text { width: card.col1; text: "Name now"; color: Skin.text-faint; font-size: 13px; vertical-alignment: center; }
+                            Rectangle { width: 28px; }
+                            Text { text: "New name"; color: Skin.text-faint; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        Rectangle { height: 1px; background: Skin.border; }
+                        if list.length == 0 : Text {
+                            text: l == 0 ? "Nothing to show: Files and Folders are both off." : root.search == "" && root.letters == 0 ? "Type what to look for in Search for, or pick new letters." : "No name has what Search for looks for.";
+                            color: Skin.text-faint;
+                            font-size: 15px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            vertical-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                        if list.length > 0 : ListView {
+                            vertical-stretch: 1;
+                            for row in list : PreviewRow {
+                                item: row;
+                                col1: card.col1;
+                                col2: card.col2;
+                                toggled(i) => { root.toggle-row(i); }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        x: 2 * card.width;
+                        width: card.width;
+                        height: card.height;
+                        padding: 12px;
+                        spacing: 4px;
+                        // (the user's 03-b copy) what it means, above the problems
+                        Rectangle {
+                            height: banner.preferred-height;
+                            border-radius: 12px;
+                            background: #f5a5241a;
+                            border-width: 1px;
+                            border-color: #f5a52459;
+                            banner := HorizontalLayout {
+                                padding: 14px;
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: start;
+                                    padding-top: 2px;
+                                    Image { source: @image-url("alert.svg"); width: 18px; height: 18px; colorize: #F5A524; }
+                                }
+                                Text {
+                                    // its real width: a wrapped text measures its height at a wider one
+                                    width: card.width - 24px - 2px - 32px - 18px - 12px;
+                                    text: (root.problems == 1 ? "1 new name has a problem, so that file stays as it is." : root.problems + " new names have a problem, so those files stay as they are.")
+                                        + (root.renaming > 0 ? (" The other " + root.renaming + " can be renamed.") : "");
+                                    color: Skin.text-main;
+                                    font-size: 15px;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                        ListView {
+                            vertical-stretch: 1;
+                            for row in root.problem-rows : ProblemRow { item: row; col1: card.col1 - 24px; col2: card.col2; }
+                        }
+                    }
+                }
+            }
+            // what will happen, and the buttons
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 0;
+                        Text { text: root.renaming + " of " + root.total; color: Skin.text-main; font-size: 15px; font-weight: 600; }
+                        Text {
+                            text: root.problems > 0
+                                ? " can be renamed. " + root.problems + (root.problems == 1 ? " has a problem." : " have a problem.")
+                                : " will be renamed." + (root.unchecked == 0 ? "" : root.unchecked == 1 ? " 1 is unchecked." : (" " + root.unchecked + " are unchecked."));
+                            color: Skin.text-muted;
+                            font-size: 15px;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    if root.problems > 0 && root.renaming > 0 : HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        if !root.forcing : Text { text: "Hold"; color: Skin.text-faint; font-size: 13px; vertical-alignment: center; }
+                        Rectangle {
+                            width: shift-text.preferred-width + 16px;
+                            height: 24px;
+                            border-radius: 6px;
+                            background: Skin.control;
+                            border-width: 1px;
+                            border-color: Skin.border-strong;
+                            shift-text := Text { text: "⇧ Shift"; color: Skin.text-main; font-family: Skin.mono; font-size: 13px; }
+                        }
+                        Text {
+                            text: root.forcing ? "held: renames the " + root.renaming + ", skips the " + root.problems : "to rename the " + root.renaming + " anyway";
+                            color: root.forcing ? #ff9a9a : Skin.text-faint;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    VerticalLayout { alignment: center; Plain { text: "Cancel"; clicked => { root.cancel(); } } }
+                    VerticalLayout {
+                        alignment: center;
+                        Main {
+                            text: root.forcing ? "Rename " + root.renaming + " anyway" : "Rename " + root.renaming;
+                            muted: root.problems > 0 && !root.forcing;
+                            danger: root.forcing;
+                            enabled: root.renaming > 0;
+                            clicked => { root.go(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // the (i) tip: two variables and the way to all of them
+    if root.tip : Rectangle {
+        x: 28px;
+        y: info.absolute-position.y - root.absolute-position.y + 32px;
+        width: 360px;
+        height: tip-col.preferred-height;
+        border-radius: 12px;
+        background: Skin.control;
+        border-width: 1px;
+        border-color: Skin.border-strong;
+        drop-shadow-blur: Skin.real-shadows ? 40px : 0;
+        drop-shadow-offset-y: Skin.real-shadows ? 14px : 0;
+        drop-shadow-color: #00000073;
+        TouchArea {
+            changed has-hover => { if !self.has-hover { root.tip = false; } }
+        }
+        tip-col := VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 3px;
+                Text { text: "$YYYY-$MM-$DD"; color: Skin.aurora-accent; font-family: Skin.mono; font-size: 14px; }
+                Text { text: "The date each photo was taken"; color: Skin.icon-tint; font-size: 14px; }
+            }
+            VerticalLayout {
+                spacing: 3px;
+                Text { text: "${start=1,padding=3}"; color: Skin.aurora-accent; font-family: Skin.mono; font-size: 14px; }
+                Text { text: "A number for each file: 001, 002, 003"; color: Skin.icon-tint; font-size: 14px; }
+            }
+            Text {
+                text: "All patterns and variables ›";
+                color: Skin.aurora-accent;
+                font-size: 14px;
+                font-weight: 500;
+                accessible-role: button;
+                accessible-action-default => { root.open-help(1); }
+                TouchArea { mouse-cursor: pointer; clicked => { root.open-help(1); } }
+            }
+        }
+    }
+
+    // the saved and recent ones under an arrow
+    if root.menu != 0 : SavedList {
+        x: 28px;
+        y: (root.menu == 1 ? search-box.absolute-position.y + search-box.height : replace-box.absolute-position.y + replace-box.height) - root.absolute-position.y + 4px;
+        width: 374px;
+        saved: root.menu == 1 ? root.saved-searches : root.saved-replaces;
+        recent: root.menu == 1 ? root.recent-searches : root.recent-replaces;
+        current: root.menu == 1 ? root.search : root.replace;
+        editing <=> root.editing-saved;
+        pick-saved(i) => { root.pick-saved(i); root.menu = 0; }
+        pick-recent(i) => {
+            root.pick-recent(root.menu, root.menu == 1 ? root.recent-searches[i] : root.recent-replaces[i]);
+            root.menu = 0;
+        }
+        rename-saved(i, name) => { root.rename-saved(i, name); }
+        delete-saved(i) => { root.delete-saved(i); }
+    }
+
+    // ---- Patterns and variables (mockup 02): fades in over the window ----
+    Rectangle {
+        visible: root.help-t > 0.01;
+        opacity: root.help-t;
+        background: Skin.nav-bg;
+        TouchArea { }
+        VerticalLayout {
+            padding: 28px;
+            spacing: 20px;
+            HorizontalLayout {
+                spacing: 14px;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    spacing: 8px;
+                    horizontal-stretch: 1;
+                    Text { text: "Search for"; color: Skin.text-muted; font-size: 15px; }
+                    help-search := EditField {
+                        label: "Search for";
+                        value <=> root.search;
+                        edited => { root.target = 0; root.changed(); }
+                        accepted => { root.close-help(true); }
+                        changed focused => { if self.focused { root.target = 0; } }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    horizontal-stretch: 1;
+                    Text { text: "Replace with"; color: Skin.text-muted; font-size: 15px; }
+                    help-replace := EditField {
+                        label: "Replace with";
+                        value <=> root.replace;
+                        size: 15px;
+                        edited => { root.target = 1; root.changed(); }
+                        accepted => { root.close-help(true); }
+                        changed focused => { if self.focused { root.target = 1; } }
+                    }
+                }
+            }
+            if root.pattern-error != "" : Text { text: "Not a pattern: " + root.pattern-error; color: #F5A524; font-size: 14px; }
+            Text { text: "Patterns and variables"; color: Skin.text-main; font-size: 22px; font-weight: 500; vertical-stretch: 0; }
+            HorizontalLayout {
+                spacing: 14px;
+                vertical-stretch: 1;
+                for g in [
+                    {
+                        title: "Patterns", note: "In Search for, with patterns on",
+                        items: [
+                            { code: ".", what: "any one character", put: "." },
+                            { code: "*", what: "none or more of the last", put: "*" },
+                            { code: "+", what: "one or more of the last", put: "+" },
+                            { code: "\\d", what: "a digit", put: "\\d" },
+                            { code: "\\w", what: "a letter or digit", put: "\\w" },
+                            { code: "\\s", what: "a space", put: "\\s" },
+                            { code: "[abc]", what: "one of a, b, c", put: "[abc]" },
+                            { code: "^  $", what: "the start, the end", put: "^" },
+                            { code: "(  )", what: "a group", put: "()" },
+                            { code: "$1", what: "the first group, in Replace with", put: "$1" },
+                        ],
+                    },
+                    {
+                        title: "Date and time", note: "When the file was made. A photo: when it was taken",
+                        items: [
+                            { code: "$YYYY  $YY", what: "2026, 26", put: "$YYYY" },
+                            { code: "$MM  $MMM", what: "08, Aug", put: "$MM" },
+                            { code: "$MMMM", what: "August", put: "$MMMM" },
+                            { code: "$DD  $DDD", what: "14, Fri", put: "$DD" },
+                            { code: "$DDDD", what: "Friday", put: "$DDDD" },
+                            { code: "$hh  $mm", what: "hour, minute", put: "$hh" },
+                            { code: "$ss  $fff", what: "second, milliseconds", put: "$ss" },
+                        ],
+                    },
+                    {
+                        title: "Counter and more", note: "A number for each file, in the list’s order",
+                        items: [
+                            { code: "${}", what: "1, 2, 3", put: "${}" },
+                            { code: "${start=10}", what: "10, 11, 12", put: "${start=10}" },
+                            { code: "${increment=5}", what: "1, 6, 11", put: "${increment=5}" },
+                            { code: "${padding=3}", what: "001, 002, 003", put: "${padding=3}" },
+                            { code: "${rstringalnum=8}", what: "8 random letters and digits", put: "${rstringalnum=8}" },
+                            { code: "${rstringdigit=4}", what: "4 random digits", put: "${rstringdigit=4}" },
+                            { code: "${ruuidv4}", what: "a unique ID", put: "${ruuidv4}" },
+                            { code: "$CAMERA_MODEL", what: "a photo’s camera", put: "$CAMERA_MODEL" },
+                            { code: "$WIDTH  $HEIGHT", what: "a picture’s size", put: "$WIDTH" },
+                        ],
+                    },
+                ] : Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 12px;
+                    background: Skin.surface;
+                    border-width: 1px;
+                    border-color: Skin.border;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-top: 16px;
+                        padding-bottom: 16px;
+                        // the rows' hover reaches 8 past the text (the mockup's margin: 0 -8px)
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 4px;
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 4px;
+                            Text { text: g.title; color: Skin.text-main; font-size: 16px; font-weight: 600; }
+                            Text { text: g.note; color: Skin.text-faint; font-size: 13px; wrap: word-wrap; }
+                        }
+                        Rectangle { height: 6px; }
+                        for it in g.items : Rectangle {
+                            height: 34px;
+                            border-radius: 8px;
+                            background: ht.has-hover ? Skin.control : Skin.control.transparentize(1);
+                            accessible-role: button;
+                            accessible-label: it.code + ", " + it.what;
+                            accessible-action-default => { if root.target == 0 { help-search.put(it.put); } else { help-replace.put(it.put); } }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 10px;
+                                Text { width: 150px; text: it.code; color: Skin.aurora-accent; font-family: Skin.mono; font-size: 14px; vertical-alignment: center; }
+                                Text { text: it.what; color: Skin.text-muted; font-size: 14px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            }
+                            ht := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { if root.target == 0 { help-search.put(it.put); } else { help-replace.put(it.put); } }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 0;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    horizontal-stretch: 1;
+                    if root.naming : Text { text: "Name"; color: Skin.text-muted; font-size: 15px; vertical-alignment: center; }
+                    if root.naming : Rectangle {
+                        width: 220px;
+                        height: 44px;
+                        border-radius: 10px;
+                        background: Skin.bg-color;
+                        border-width: 1.5px;
+                        border-color: Skin.aurora-accent;
+                        name-input := TextInput {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text <=> root.preset-name;
+                            color: Skin.text-main;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accessible-label: "Preset name";
+                            init => { self.focus(); }
+                            accepted => {
+                                if root.preset-name != "" { root.save-preset(root.preset-name); root.naming = false; }
+                            }
+                        }
+                    }
+                    if root.naming : VerticalLayout {
+                        alignment: center;
+                        Main {
+                            text: "Save";
+                            pad: 20px;
+                            enabled: root.preset-name != "";
+                            clicked => { if root.preset-name != "" { root.save-preset(root.preset-name); root.naming = false; } }
+                        }
+                    }
+                    if root.naming : Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 10px;
+                        background: x.has-hover ? Skin.control : Skin.control.transparentize(1);
+                        accessible-role: button;
+                        accessible-label: "Don't save";
+                        accessible-action-default => { root.naming = false; }
+                        Text { text: "✕"; color: Skin.text-muted; font-size: 18px; }
+                        x := TouchArea { clicked => { root.naming = false; } }
+                    }
+                    if !root.naming && root.saved-note != "" : Text { text: root.saved-note; color: Skin.aurora-accent; font-size: 15px; vertical-alignment: center; }
+                }
+                VerticalLayout { alignment: center; Plain { text: "Cancel"; clicked => { root.close-help(false); } } }
+                VerticalLayout {
+                    alignment: center;
+                    Plain {
+                        text: "Save preset";
+                        icon: @image-url("save.svg");
+                        clicked => { root.preset-name = ""; root.saved-note = ""; root.naming = true; }
+                    }
+                }
+                VerticalLayout { alignment: center; Main { text: "Done"; pad: 28px; clicked => { root.close-help(true); } } }
+            }
+        }
+    }
+    }
+}
+
+// ---- Done (mockup 04): what was renamed, what couldn't be, Undo ----
+
+export struct RenameFailure {
+    name: string,
+    why: string,
+}
+
+export component RenameDone inherits Window {
+    title: "PowerRename";
+    icon: @image-url("../packaging/archtoys-64.png");
+    preferred-width: 820px;
+    preferred-height: 580px;
+    min-width: 640px;
+    min-height: 420px;
+    background: Skin.nav-bg;
+    default-font-family: Skin.sans;
+    // "Renamed 20 files", then after Undo "Put back 20 names"
+    in property <string> heading;
+    // "In Pictures, from IMG_2041.jpg to Lisbon 2026-08-12 001.jpg and on"
+    in property <string> line;
+    in property <[RenameFailure]> failures;
+    in property <int> renamed;
+    in property <bool> undone;
+    callback undo();
+    callback show();
+    callback done();
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == Key.Return { root.done(); return accept; }
+            reject
+        }
+    }
+    VerticalLayout {
+        padding: 32px;
+        spacing: 22px;
+        HorizontalLayout {
+            spacing: 16px;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 26px;
+                background: root.renamed > 0 ? Skin.aurora-accent : #F5A524;
+                Image { source: root.renamed > 0 ? @image-url("check.svg") : @image-url("alert.svg"); width: 24px; height: 24px; colorize: Skin.aurora-ink; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text { text: root.heading; color: Skin.text-main; font-size: 26px; font-weight: 500; }
+                if root.line != "" : Text { text: root.line; color: Skin.text-muted; font-size: 15px; overflow: elide; }
+            }
+        }
+        if root.failures.length > 0 : Rectangle {
+            border-radius: 12px;
+            background: Skin.surface;
+            border-width: 1px;
+            border-color: Skin.border;
+            height: Math.min(fails.preferred-height, 300px);
+            clip: true;
+            fails := VerticalLayout {
+                padding-top: 16px;
+                padding-bottom: 16px;
+                padding-left: 18px;
+                padding-right: 18px;
+                spacing: 12px;
+                Text {
+                    text: root.failures.length == 1 ? "1 couldn’t be " + (root.undone ? "put back" : "renamed") : root.failures.length + " couldn’t be " + (root.undone ? "put back" : "renamed");
+                    color: Skin.text-main;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+                for f in root.failures : VerticalLayout {
+                    spacing: 4px;
+                    Rectangle { height: 1px; background: Skin.pick(#ecedf00f, #16171a0f); }
+                    Rectangle { height: 6px; }
+                    Text { text: f.name; color: Skin.text-main; font-family: Skin.mono; font-size: 15px; overflow: elide; }
+                    Text { text: f.why; color: #F5A524; font-size: 14px; wrap: word-wrap; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 10px;
+            if root.renamed > 0 && !root.undone : Plain {
+                text: root.renamed == 1 ? "Undo the new name" : "Undo the " + root.renamed + " names";
+                icon: @image-url("undo.svg");
+                pad: 20px;
+                clicked => { root.undo(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.renamed > 0 : Plain { text: "Show in Files"; pad: 20px; clicked => { root.show(); } }
+            Main { text: "Done"; pad: 28px; clicked => { root.done(); } }
+        }
+    }
+}

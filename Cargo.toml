@@ -18,6 +18,7 @@ opengl = ["slint/renderer-femtovg"]
 cpu = ["slint/renderer-software"]
 
 [dependencies]
+regex-lite = "0.1"
 slint = { version = "1.15.0", default-features = false, features = ["backend-winit", "compat-1-2", "unstable-winit-030"] }
 # text, and pictures for the Screenshot to clipboard Micro-toy (v0.8.0): on
 # Linux image-data only adds the image crate, already built in for Slint.

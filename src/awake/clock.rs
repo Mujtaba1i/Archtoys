@@ -15,7 +15,7 @@ pub fn uses_12_hours(t_fmt: &str) -> bool {
     t_fmt.contains("%p") || t_fmt.contains("%r") || t_fmt.contains("%I") || t_fmt.contains("%l")
 }
 
-fn local_tm(at: SystemTime) -> Option<libc::tm> {
+pub(crate) fn local_tm(at: SystemTime) -> Option<libc::tm> {
     let secs = at.duration_since(UNIX_EPOCH).ok()?.as_secs() as libc::time_t;
     // SAFETY: localtime_r writes only into `tm`, which outlives the call
     unsafe {

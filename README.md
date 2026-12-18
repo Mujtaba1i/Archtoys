@@ -41,6 +41,7 @@ Each toy has its own hotkey and works from anywhere. Archtoys lives in the tray,
 | --- | --- | --- |
 | **Screenshot to clipboard** | Drag over an area of the screen and it's copied as a picture, never saved | `Ctrl+Super+S` |
 | **Image Resizer** | Right-click pictures in your file manager to resize them or change their format, many at once | right-click |
+| **PowerRename** | Right-click files in your file manager to rename many at once, with a preview of every new name before anything changes | right-click |
 
 <div align="center">
 
@@ -80,6 +81,10 @@ Give each screen its own layout of zones: two halves, three columns, a big one w
 
 Select pictures in Dolphin, Nautilus, Nemo or Thunar and right-click: resize them to a size or a percent, fit them in 1920 px, turn them into PNG, JPG or WebP, or make them smaller to send. **Custom...** has the rest: centimeters and inches, fit, fill or stretch, a size estimate before you start, removing the location and camera details, and presets you save. The originals stay as they were unless you choose to replace them.
 
+### PowerRename
+
+Select files or folders in Dolphin, Nautilus, Nemo or Thunar and right-click **Rename with PowerRename**. Type what to look for and what to put instead, and every new name shows in a preview as you type. Rename only the part before the dot, the extension or both, change the case, number the files, or put in the date a photo was taken or its camera, with patterns for the harder ones. Names that would clash, or that a file already has, show under **Problems** and are never renamed over. Save what you use often, and put everything back with **Undo** right after.
+
 ## Install
 
 | Distribution             | How                                                                                                                                                                  |
@@ -101,7 +106,7 @@ KDE Plasma and GNOME on Wayland, and any desktop on X11. Every change is tested 
 
 The **[wiki](https://github.com/Mujtaba1i/Archtoys/wiki)** has everything else:
 
-- every toy in detail: [Color Picker](https://github.com/Mujtaba1i/Archtoys/wiki/Color-Picker), [Text Extractor](https://github.com/Mujtaba1i/Archtoys/wiki/Text-Extractor), [Screen Ruler](https://github.com/Mujtaba1i/Archtoys/wiki/Screen-Ruler), [Awake](https://github.com/Mujtaba1i/Archtoys/wiki/Awake), [Micro-toys](https://github.com/Mujtaba1i/Archtoys/wiki/Micro-toys) (with Image Resizer)
+- every toy in detail: [Color Picker](https://github.com/Mujtaba1i/Archtoys/wiki/Color-Picker), [Text Extractor](https://github.com/Mujtaba1i/Archtoys/wiki/Text-Extractor), [Screen Ruler](https://github.com/Mujtaba1i/Archtoys/wiki/Screen-Ruler), [Awake](https://github.com/Mujtaba1i/Archtoys/wiki/Awake), [Micro-toys](https://github.com/Mujtaba1i/Archtoys/wiki/Micro-toys) (with Image Resizer and PowerRename)
 - [Using Archtoys](https://github.com/Mujtaba1i/Archtoys/wiki/Using-Archtoys): the sidebar, Settings and the terminal commands
 - [Troubleshooting](https://github.com/Mujtaba1i/Archtoys/wiki/Troubleshooting) and [Building from source](https://github.com/Mujtaba1i/Archtoys/wiki/Building-from-Source)
 

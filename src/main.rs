@@ -58,6 +58,7 @@ mod names;
 mod ocr;
 mod picker;
 mod portal;
+mod rename;
 mod resize;
 mod ruler;
 mod sandbox;
@@ -267,6 +268,14 @@ fn main() -> Result<(), slint::PlatformError> {
             args[i + 2..].iter().map(|f| std::fs::canonicalize(f).unwrap_or_else(|_| cwd.join(f)).to_string_lossy().to_string()).collect();
         Some((action, files))
     });
+    // PowerRename: `--rename FILE...` goes the same way, as the action "rename"
+    let resize_job = resize_job.or_else(|| {
+        let i = args.iter().position(|a| a == "--rename")?;
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let files =
+            args[i + 1..].iter().map(|f| std::fs::canonicalize(f).unwrap_or_else(|_| cwd.join(f)).to_string_lossy().to_string()).collect();
+        Some(("rename".to_string(), files))
+    });
 
     let _instance_lock = match single_instance::acquire() {
         single_instance::Lock::TakenByAnother => {
@@ -406,6 +415,13 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         resize::refresh_menus();
         let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
+        rename::install(&ui, move || {
+            if let Some(ui) = save_ui.upgrade() {
+                persist_config(&ui, &save_history);
+            }
+        });
+        rename::refresh_menus();
+        let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
         awake::install(&ui, move || {
             if let Some(ui) = save_ui.upgrade() {
                 persist_config(&ui, &save_history);
@@ -537,7 +553,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let resize_trigger: single_instance::ResizeTrigger = {
         let ui_weak = Mutex::new(ui_handle.clone());
         Arc::new(move |action: String, files: Vec<String>| {
-            let _ = ui_weak.lock().unwrap().upgrade_in_event_loop(move |_ui| resize::start(&action, files));
+            let _ = ui_weak.lock().unwrap().upgrade_in_event_loop(move |_ui| {
+                if action == "rename" {
+                    rename::start(files)
+                } else {
+                    resize::start(&action, files)
+                }
+            });
         })
     };
     // the GNOME helper's tray menu, and its hello when it sees Archtoys start

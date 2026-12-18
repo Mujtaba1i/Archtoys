@@ -29,7 +29,7 @@ const NEMO: &str = "nemo/actions/archtoys-image-resizer.nemo_action";
 const NAUTILUS: &str = "nautilus/scripts/Image Resizer...";
 const THUNAR_ID: &str = "archtoys-resize";
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     crate::sandbox::user_data_dir()
 }
 
@@ -38,7 +38,7 @@ fn thunar_file() -> PathBuf {
 }
 
 /// The command line that starts Archtoys, for a shell.
-fn shell_words(program: &[String]) -> String {
+pub(crate) fn shell_words(program: &[String]) -> String {
     program.iter().map(|w| shell_quote(w)).collect::<Vec<_>>().join(" ")
 }
 
@@ -49,7 +49,7 @@ pub fn shell_quote(s: &str) -> String {
 
 /// For a .desktop Exec line (Dolphin): the spec's quoting, then the key file's
 /// own escaping of backslashes.
-fn desktop_quote(s: &str) -> String {
+pub(crate) fn desktop_quote(s: &str) -> String {
     let mut q = String::from("\"");
     for c in s.chars() {
         if matches!(c, '"' | '`' | '$' | '\\') {
@@ -61,7 +61,7 @@ fn desktop_quote(s: &str) -> String {
     q.replace('\\', "\\\\").replace('%', "%%")
 }
 
-fn xml_escape(s: &str) -> String {
+pub(crate) fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -128,13 +128,18 @@ pub fn thunar_actions(program: &[String], presets: &[String]) -> String {
 
 /// uca.xml without Archtoys' actions. Everything else stays as it was.
 pub fn thunar_remove(xml: &str) -> String {
+    thunar_remove_id(xml, THUNAR_ID)
+}
+
+/// uca.xml without the actions whose unique-id starts with `id-`.
+pub(crate) fn thunar_remove_id(xml: &str, id: &str) -> String {
     let mut out = String::with_capacity(xml.len());
     let mut rest = xml;
     while let Some(start) = rest.find("<action>") {
         let Some(len) = rest[start..].find("</action>") else { break };
         let end = start + len + "</action>".len();
         out.push_str(&rest[..start]);
-        if !rest[start..end].contains(&format!("<unique-id>{THUNAR_ID}-")) {
+        if !rest[start..end].contains(&format!("<unique-id>{id}-")) {
             out.push_str(&rest[start..end]);
         } else {
             // its line break too
@@ -151,8 +156,12 @@ pub fn thunar_remove(xml: &str) -> String {
 
 /// uca.xml with Archtoys' actions (replacing older ones) before `</actions>`.
 pub fn thunar_merge(xml: &str, actions: &str) -> String {
+    thunar_merge_id(xml, actions, THUNAR_ID)
+}
+
+pub(crate) fn thunar_merge_id(xml: &str, actions: &str, id: &str) -> String {
     let base = if xml.contains("</actions>") {
-        thunar_remove(xml)
+        thunar_remove_id(xml, id)
     } else {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<actions>\n</actions>\n".into()
     };
@@ -179,11 +188,11 @@ pub fn nemo_action(program: &[String]) -> String {
     )
 }
 
-fn installed(program: &str) -> bool {
+pub(crate) fn installed(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
 }
 
-fn write(path: &Path, text: &str, executable: bool) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: &str, executable: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -192,6 +201,22 @@ fn write(path: &Path, text: &str, executable: bool) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         // Dolphin (Plasma 6) only shows service menus that may run
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Image Resizer and PowerRename both change uca.xml, each from its own
+/// thread: one at a time, or one's change is lost (and its temp file clashes).
+static THUNAR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Reads uca.xml, changes it, and writes it back when it changed.
+pub(crate) fn thunar_edit(change: impl FnOnce(&str) -> String) -> Result<(), String> {
+    let _one_at_a_time = THUNAR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = thunar_file();
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let new = change(&old);
+    if new != old {
+        write(&path, &new, false)?;
     }
     Ok(())
 }
@@ -208,9 +233,7 @@ pub fn install(presets: &[String]) -> Result<Vec<&'static str>, String> {
         added.push("Dolphin");
     }
     if want("thunar") {
-        let path = thunar_file();
-        let old = std::fs::read_to_string(&path).unwrap_or_default();
-        write(&path, &thunar_merge(&old, &thunar_actions(&program, presets)), false)?;
+        thunar_edit(|old| thunar_merge(old, &thunar_actions(&program, presets)))?;
         added.push("Thunar");
     }
     if want("nautilus") {
@@ -229,13 +252,7 @@ pub fn remove() {
     for file in [DOLPHIN, NAUTILUS, NEMO] {
         let _ = std::fs::remove_file(data_dir().join(file));
     }
-    let path = thunar_file();
-    if let Ok(old) = std::fs::read_to_string(&path) {
-        let new = thunar_remove(&old);
-        if new != old {
-            let _ = crate::config::write_atomic(&path, new.as_bytes());
-        }
-    }
+    let _ = thunar_edit(thunar_remove);
 }
 
 #[cfg(test)]

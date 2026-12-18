@@ -126,6 +126,8 @@ pub struct AppConfig {
     pub resize_notify: bool,
     /// FancyZones (v1.0.0): the layouts, each screen's one, the key
     pub zones: crate::zones::Settings,
+    /// PowerRename (v1.1.0): on, its Settings, saved and recent searches, the last options
+    pub rename: crate::rename::Settings,
     /// Captures leave the mouse pointer out where they can (v0.9.4)
     #[serde(default = "default_true")]
     pub capture_no_cursor: bool,
@@ -218,6 +220,7 @@ impl Default for AppConfig {
             resize_on: false,
             resize_presets: Vec::new(),
             resize_notify: true,
+            rename: crate::rename::Settings::default(),
             zones: crate::zones::Settings::default(),
             capture_no_cursor: true,
             gnome_card_shown: false,
@@ -388,6 +391,7 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         resize_presets: crate::resize::presets(),
         resize_notify: ui.global::<crate::Resizer>().get_notify(),
         zones: crate::zones::settings(),
+        rename: crate::rename::snapshot(ui),
         capture_no_cursor: ui.global::<crate::Desktop>().get_no_cursor(),
         gnome_card_shown: crate::gnome::card_shown(),
         picker_zoom: crate::picker::zoom(),
@@ -453,6 +457,7 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     ui.global::<crate::Resizer>().set_on(cfg.resize_on);
     crate::resize::set_presets(cfg.resize_presets.clone());
     crate::zones::set_settings(cfg.zones.clone());
+    crate::rename::apply(ui, &cfg.rename);
     ui.global::<crate::Resizer>().set_notify(cfg.resize_notify);
     ui.global::<crate::Desktop>().set_no_cursor(cfg.capture_no_cursor);
     crate::picker::NO_CURSOR.store(cfg.capture_no_cursor, std::sync::atomic::Ordering::Relaxed);
