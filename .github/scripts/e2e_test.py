@@ -1313,8 +1313,28 @@ def checks():
         spot = AT["formats_first_off"]
         # a headless KWin has no pixels to read: there a fixed wait, as before
         see = GNOME or not WAYLAND
+        # v1.1.0: on GNOME the Home section and the helper's rows push Customize
+        # below the 700 px window: scrolled up into it first, a wheel notch at a time
+        x, y = S("s_formats")
+        wx, wy, _, h = app.geometry()
+        notches = 0
+        while y - notches * NOTCH > h - 15:  # GNOME on X11 (680) still reaches it
+            notches += 1
+        if notches:
+            xdo("mousemove", wx + 500, wy + 400)
+            for _ in range(notches):
+                xdo("click", 5)
+            y -= notches * NOTCH
+            if see:
+                def scrolled():
+                    a = app.pixel(x, y)
+                    time.sleep(0.3)
+                    return a == app.pixel(x, y)
+                wait_for(scrolled, 3)
+            else:
+                time.sleep(1.0)
         before = app.pixel(*spot) if see else None
-        app.click(*S("s_formats"), wait=0 if see else 1.0)
+        app.click(x, y, wait=0 if see else 1.0)
         # the panel slides in: the switch is clicked once it's there and still
         # (a click while it moved landed beside it on a slow GNOME runner)
         def still():
