@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.0.2
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -150,6 +150,23 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Fri Dec 18 2026 Mujtaba1i <mujtaba1i@github> - 1.1.0-1
+- CI: the benchmark can't hang any more: a second start that finds no running copy is ended after 10 s, and the leak test stops when the copy is gone
+- Text Extractor: openSUSE gets its own install and update check (zypper), and a Tesseract that's already installed is offered at once on any system
+- Home: Home lists only the toys' names and how to start them, with a Settings switch, Show what each toy does, off at first
+- PowerRename: rename many files at once from the right-click menu, with a preview of every new name
+- chacha20poly1305 0.11
+- FancyZones: on GNOME the window goes to the zone where you let go
+- Text Extractor: the Find the font button fits its text
+- CI: apt tries downloads again, and says why when it still fails
+- CI: the benchmark is its own workflow, started with the package check
+- CI: a release stays a draft until every package is attached
+- CI: tests wait for what they check instead of fixed pauses, and PowerRename's end to end tests
+- PowerRename: the right-click entry says just PowerRename
+- FancyZones: on KDE Plasma 6 the Snap Assistant lights the zone the window will go to
+- CI: the Plasma window checks wait for the window by the clock, and the GNOME formats check waits for its panel
+- CI: the GNOME formats check scrolls to Customize, below the window since Settings has its Home section
+
 * Sat Dec 12 2026 Mujtaba1i <mujtaba1i@github> - 1.0.2-1
 - Hotkeys: on X11 Archtoys waits for its hotkeys instead of looking every 50 ms (20 wakeups a second at idle, now none), and a press is seen at once
 - FancyZones: the Snap Assistant on KDE Plasma 6 while Shift is held, and on X11 drags are followed by events (no wakeups until a drag)

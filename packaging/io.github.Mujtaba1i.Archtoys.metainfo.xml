@@ -80,6 +80,27 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-18">
+      <description>
+        <ul>
+          <li>CI: the benchmark can't hang any more: a second start that finds no running copy is ended after 10 s, and the leak test stops when the copy is gone</li>
+          <li>Text Extractor: openSUSE gets its own install and update check (zypper), and a Tesseract that's already installed is offered at once on any system</li>
+          <li>Home: Home lists only the toys' names and how to start them, with a Settings switch, Show what each toy does, off at first</li>
+          <li>PowerRename: rename many files at once from the right-click menu, with a preview of every new name</li>
+          <li>chacha20poly1305 0.11</li>
+          <li>FancyZones: on GNOME the window goes to the zone where you let go</li>
+          <li>Text Extractor: the Find the font button fits its text</li>
+          <li>CI: apt tries downloads again, and says why when it still fails</li>
+          <li>CI: the benchmark is its own workflow, started with the package check</li>
+          <li>CI: a release stays a draft until every package is attached</li>
+          <li>CI: tests wait for what they check instead of fixed pauses, and PowerRename's end to end tests</li>
+          <li>PowerRename: the right-click entry says just PowerRename</li>
+          <li>FancyZones: on KDE Plasma 6 the Snap Assistant lights the zone the window will go to</li>
+          <li>CI: the Plasma window checks wait for the window by the clock, and the GNOME formats check waits for its panel</li>
+          <li>CI: the GNOME formats check scrolls to Customize, below the window since Settings has its Home section</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-12">
       <description>
         <ul>
