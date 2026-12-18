@@ -55,7 +55,13 @@ feh --no-fehbg --bg-center "$WORK/bg.png"
 # "Minimize on Pick" keeps the app's own window out of the way.
 echo '{"setting_minimize":true,"last_color":[1,2,3]}' >"$CONFIG"
 "$BIN" >"$WORK/app.log" 2>&1 & pids+=($!)
-sleep 3
+# running once it owns its name on the session bus: a --pick before that
+# starts a second copy instead of reaching this one
+for _ in $(seq 100); do
+  dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus.NameHasOwner string:io.github.Mujtaba1i.Archtoys 2>/dev/null | grep -q "boolean true" && break
+  sleep 0.2
+done
 
 last_color() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("last_color"))' "$CONFIG"; }
 failed=0
@@ -63,8 +69,20 @@ failed=0
 pick() {
   local name=$1 want=$2 x=$3 y=$4; shift 4
   "$BIN" --pick
-  sleep 1.5
-  xdotool mousemove "$x" "$y"; sleep 0.3
+  # the picker is up once its see-through shield is shown over the screen:
+  # keys and clicks before that land on the desktop
+  local shield=""
+  for _ in $(seq 100); do
+    shield=$(xdotool search --onlyvisible --name '^Archtoys Picker Shield$' 2>/dev/null || true)
+    [ -n "$shield" ] && break
+    sleep 0.1
+  done
+  if [ -z "$shield" ]; then
+    echo "FAIL $name: the picker's shield wasn't shown within 10 s"
+    failed=1
+    return
+  fi
+  xdotool mousemove "$x" "$y"; sleep 0.3  # a hand rests on it
   for key in "$@"; do
     case $key in
       click) xdotool click 1 ;;
@@ -74,14 +92,14 @@ pick() {
     sleep 0.05
   done
   local got=""
-  for _ in $(seq 30); do
+  for _ in $(seq 100); do
     sleep 0.1
     got=$(last_color)
     [ "$got" = "$want" ] && break
   done
   # the pick must be over (Esc especially: the color stays the same either way)
   local open=""
-  for _ in $(seq 20); do
+  for _ in $(seq 100); do
     open=$(xdotool search --onlyvisible --name '^Archtoys Picker Shield$' 2>/dev/null || true)
     [ -z "$open" ] && break
     sleep 0.1

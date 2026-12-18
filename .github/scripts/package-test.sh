@@ -218,7 +218,18 @@ start() {
       archtoys|archtoys-bin) kill "${dir#/proc/}" 2>/dev/null || true ;;
     esac
   done
-  sleep 1
+  # gone (or a zombie) before the next start: one still running holds the one-copy lock
+  local left
+  for _ in $(seq 1 50); do
+    left=0
+    for dir in /proc/[0-9]*; do
+      case "$(cat "$dir/comm" 2>/dev/null || true)" in
+        archtoys|archtoys-bin) [ "$(awk '{print $3}' "$dir/stat" 2>/dev/null)" = Z ] || left=1 ;;
+      esac
+    done
+    [ "$left" = 0 ] && break
+    sleep 0.2
+  done
 
   # The window keeps its size through closes when Archtoys is scaled on its
   # own (SLINT_SCALE_FACTOR=1.5 on a 100% desktop): resized to 1000 x 760, then
@@ -239,21 +250,26 @@ d = display.Display()
 w = d.create_resource_object("window", int(sys.argv[1]))
 proto, delete = d.intern_atom("WM_PROTOCOLS"), d.intern_atom("WM_DELETE_WINDOW")
 w.send_event(protocol.event.ClientMessage(window=w, client_type=proto, data=(32, [delete, X.CurrentTime, 0, 0, 0])), event_mask=X.NoEventMask)
-d.flush()
+# sync, not flush: the X server has the request before the connection closes (a busy one dropped it, v1.0.1)
+d.sync()
 PY
   HOME="$(mktemp -d)"
   export APP="${app[*]}" SLINT_SCALE_FACTOR=1.5
   local size w h
   size="$(dbus-run-session -- bash -c '
     win() { xdotool search --onlyvisible --name "^Archtoys\$" 2>/dev/null | head -n 1; }
+    size() { xdotool getwindowgeometry "$(win)" 2>/dev/null | awk "/Geometry/ {print \$2}"; }
+    # shown, and its size held for half a second (the app sets it as it shows), up to 20 s
+    shown() { local last="" now; for _ in $(seq 1 40); do now="$(size)"; [ -n "$now" ] && [ "$now" = "$last" ] && return; last="$now"; sleep 0.5; done; }
     $APP > /tmp/scaled.log 2>&1 &
     app=$!
-    for _ in $(seq 1 20); do [ -n "$(win)" ] && break; sleep 0.5; done
-    sleep 2
-    xdotool windowsize "$(win)" 1000 760; sleep 1
+    shown
+    xdotool windowsize "$(win)" 1000 760
+    for _ in $(seq 1 50); do [ "$(size)" = 1000x760 ] && break; sleep 0.2; done
     for _ in 1 2 3; do
-      python3 /tmp/close.py "$(win)"; sleep 1.5
-      timeout 30 $APP >/dev/null 2>&1; sleep 2
+      python3 /tmp/close.py "$(win)"
+      for _ in $(seq 1 50); do [ -z "$(win)" ] && break; sleep 0.2; done  # hidden
+      timeout 30 $APP >/dev/null 2>&1; shown
     done
     xdotool getwindowgeometry "$(win)" 2>/dev/null | awk "/Geometry/ {print \$2}"
     kill $app 2>/dev/null' || true)"

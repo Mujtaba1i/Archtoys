@@ -39,7 +39,10 @@ one() {  # one N: the picker on a headless KWin with N monitors
     kwin_wayland --version 2>/dev/null | head -1 > /tmp/kwin-version
     export WAYLAND_DISPLAY=wayland-k XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE ARCHTOYS_TEST_SCREENSHOT=/tmp/pick-test.png
     unset DISPLAY
-    HOME="$(mktemp -d)" timeout 8 "$BIN" --pick > "$LOG" 2>&1 || true'
+    # until it says it is ready (or ends), up to 60 s: a fixed 8 s cut a slow runner off
+    HOME="$(mktemp -d)" "$BIN" --pick > "$LOG" 2>&1 & pick=$!
+    for _ in $(seq 1 240); do grep -aq "freeze picker: ready" "$LOG" && break; kill -0 $pick 2>/dev/null || break; sleep 0.25; done
+    kill $pick 2>/dev/null || true'
   version="$(cat /tmp/kwin-version 2>/dev/null)"; desktop="KDE Plasma ${version#kwin } (Wayland)"
   local ready got
   ready="$(grep -ao "freeze picker: ready after [0-9]* ms on [0-9]* monitor" "$log" | head -1 || true)"

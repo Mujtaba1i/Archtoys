@@ -717,7 +717,7 @@ class App:
         if self.win:
             xdo("windowmove", self.win, 0, 0)
             self.focus()
-            time.sleep(1.0)
+            settled(self.win)  # drawn, and its pages done fading in
 
     def focus(self):
         """The keyboard to the window (a desktop does it on a click; Xvfb has no desktop)."""
@@ -843,23 +843,46 @@ class App:
         out = self.output()
         return not WAYLAND or ('desktop shortcut for pick-color is ""' not in out and "so no hotkeys" not in out)
 
+    def frozen(self):
+        """How many times the frozen screen (pick, ruler, capture) said it's ready."""
+        return self.output().count("freeze picker: ready")
+
+    def picker_up(self, before, limit=8):
+        """Waits for the picker: the frozen screen laid out over its screenshot
+        (it says so) and its window shown, or on X11 without a frozen screen
+        the see-through shield over the live screen. A click or a key sent
+        before lands on the desktop under it. Returns its windows ([] when it
+        didn't open)."""
+        shield = lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Picker Shield$").split()
+        if not wait_for(lambda: self.frozen() > before or (not WAYLAND and shield()), limit):
+            print(f"  (the picker didn't open within {limit * SLOW:.0f} s: no frozen screen ready, no shield shown)", flush=True)
+            return []
+        if self.frozen() <= before:
+            return shield()
+        return wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$").split(), limit) or []
+
     def start_toy(self, keys, flag):
         """A toy by its hotkey, or (Wayland without hotkeys) the way a desktop
-        shortcut starts it: `archtoys --measure` and so on."""
+        shortcut starts it: `archtoys --measure` and so on. Returns once its
+        frozen screen is up (its windows, [] when it didn't open)."""
         self.step_aside()
+        before = self.frozen()
         if self.desktop_keys():
             xdo("key", "--clearmodifiers", keys)
         else:
             subprocess.run([BIN, flag], env=self.env, timeout=10)
+        return self.picker_up(before)
 
     def start_pick(self):
-        """The Pick button (X11), or `archtoys --pick` with the window aside (Wayland, see step_aside)."""
+        """The Pick button (X11), or `archtoys --pick` with the window aside
+        (Wayland, see step_aside). Returns once the frozen screen is up."""
+        before = self.frozen()
         if WAYLAND:
             self.step_aside()
             subprocess.run([BIN, "--pick"], env=self.env, timeout=10)
-            time.sleep(1.0)
         else:
-            self.click(*AT["pick"], wait=1.0)
+            self.click(*AT["pick"], wait=0)
+        return self.picker_up(before)
 
     def running(self):
         return self.proc.poll() is None
@@ -888,6 +911,40 @@ def screen_pixel(x, y):
     return raw[2], raw[1], raw[0]  # BGRX
 
 
+def picture(win):
+    """X11: the window's picture as the screen shows it (raw bytes)."""
+    screen_pixel(0, 0)  # opens the display
+    w = _x.create_resource_object("window", int(win))
+    at = w.translate_coords(_x.screen().root, 0, 0)
+    g = w.get_geometry()
+    x, y = max(0, -at.x), max(0, -at.y)
+    width, height = min(g.width, SCREEN[0] - x), min(g.height, SCREEN[1] - y)
+    return _x.screen().root.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF).data
+
+
+def settled(win, before=None, limit=5.0):
+    """X11: waits until the window's picture has changed from `before` (when
+    given) and then holds still, two looks 0.2 s apart the same, and isn't
+    blank. A click on a page still fading in, or on a list still scrolling,
+    lands somewhere else. Wayland has no pixels to read: a fixed wait there.
+    Returns the picture, or None when it never settled."""
+    if WAYLAND:
+        time.sleep(1.0)  # shortcut: no pixels on a headless KWin or GNOME Shell, wait for a real signal if one appears
+        return b"wayland"
+    last, end = None, time.time() + limit * SLOW
+    while time.time() < end:
+        try:
+            now = picture(win)
+        except Exception:  # not mapped yet, or gone
+            now = None
+        if now and now == last and now != before and len({now[i:i + 3] for i in range(0, len(now), 4 * 997)}) > 1:
+            return now
+        last = now
+        time.sleep(0.2)
+    print(f"  (the window's picture didn't settle within {limit * SLOW:.0f} s)", flush=True)
+    return None
+
+
 def clipboard():
     if GNOME:
         return wl.clipboard()
@@ -900,6 +957,12 @@ def clipboard():
         return run("xclip", "-display", DISPLAY_NUM, "-o", "-selection", "clipboard", timeout=3).stdout
     except subprocess.TimeoutExpired:
         return ""
+
+
+def window_manager_up():
+    """X11: a window manager runs (it sets _NET_SUPPORTING_WM_CHECK on the screen once it manages it)."""
+    screen_pixel(0, 0)  # opens the display
+    return _x.screen().root.get_full_property(_x.intern_atom("_NET_SUPPORTING_WM_CHECK"), X.AnyPropertyType) is not None
 
 
 def close_window(win):
@@ -1074,6 +1137,15 @@ PICKER = {"last_page": 1, "last_color": [45, 92, 118],
           "history": [[45, 92, 118], [224, 64, 48], [32, 160, 96], [240, 192, 32]]}
 
 
+def opened_urls(app):
+    """What the stand-in browser was asked to open (it writes each to opened.txt)."""
+    try:
+        with open(os.path.join(app.home, "opened.txt")) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def changed(app, field, before, timeout=4):
     return wait_for(lambda: app.config().get(field) != before, timeout)
 
@@ -1084,12 +1156,13 @@ def pick_from(app, swatch, how="click"):
         if not app.desktop_keys():
             raise Skip("the desktop assigned no keys: GNOME 46 has none for apps, and Plasma 5.27's portal can't tell which app asks when it isn't started from the app menu")
         app.step_aside()
+        before = app.frozen()
         xdo("key", "--clearmodifiers", "super+ctrl+c")
+        app.picker_up(before)
     else:
         app.start_pick()
-    time.sleep(0.8)
     xdo("mousemove", *swatch_center(swatch))
-    time.sleep(0.5)
+    time.sleep(0.5)  # a hand rests on it before the click
     xdo("click", 1)
 
 
@@ -1148,10 +1221,12 @@ def checks():
         before = last_color(app)
         app.start_pick()
         xdo("mousemove", *swatch_center("yellow"))
-        time.sleep(0.6)
+        time.sleep(0.6)  # a hand rests on it
         xdo("key", "Escape")
-        time.sleep(1.5)
-        return last_color(app) == before, f"before {before}, after {last_color(app)}"
+        # the frozen screen, or the shield over the live one
+        closed = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker"), 4)
+        return bool(closed) and last_color(app) == before, \
+            f"picker closed {bool(closed)}, color before {before}, after {last_color(app)}"
 
     @test("Pick", "the hotkey Ctrl+Super+C starts a pick")
     def _():
@@ -1162,7 +1237,7 @@ def checks():
     @test("History", "a click on a history color selects it")
     def _():
         xdo("mousemove", 300, 540)
-        time.sleep(0.4)
+        settled(app.win)  # the pointer's hover gone from the bubbles
         want = app.pixel(*AT["history"][2])
         app.click(*AT["history"][2])
         got = wait_for(lambda: last_color(app) == want and last_color(app), 4)
@@ -1171,7 +1246,7 @@ def checks():
     @test("Shades", "a click on a shade selects it")
     def _():
         xdo("mousemove", 300, 540)
-        time.sleep(0.5)
+        settled(app.win)  # the pointer's hover gone from the shades
         want = app.pixel(*AT["shade_spot"][0])
         app.click(*AT["shade_spot"][0])
         got = wait_for(lambda: last_color(app) == want and last_color(app), 4)
@@ -1237,9 +1312,9 @@ def checks():
         app.click(*AT["rail_settings"], wait=1.2)
         app.click(*S("s_formats"), wait=1.0)
         app.shot("formats")
-        app.click(*AT["formats_first_off"], wait=0.8)
-        formats = app.config().get("formats", [])
-        hsv = next((f for f in formats if f.get("key") == "HSV"), {})
+        app.click(*AT["formats_first_off"], wait=0)
+        hsv_of = lambda: next((f for f in app.config().get("formats", []) if f.get("key") == "HSV"), {})
+        hsv = wait_for(lambda: hsv_of().get("enabled") is True and hsv_of(), 3) or hsv_of()
         app.click(*AT["formats_close"], wait=1.0)
         app.click(*AT["rail_picker"], wait=1.0)
         return hsv.get("enabled") is True, f"HSV {hsv}"
@@ -1253,23 +1328,24 @@ def checks():
     @test("Sidebar", "a click on the logo opens all of the sidebar (the window keeps its size)")
     def _():
         before = sidebar_open()
-        app.click(*AT["menu"], wait=1.0)
+        app.click(*AT["menu"], wait=0)
+        opened = wait_for(sidebar_open, 3)
         _, _, w, _ = app.geometry()
-        return not before and sidebar_open() and w == 1000, f"open before {before}, after {sidebar_open()}, width {w}"
+        return not before and opened and w == 1000, f"open before {before}, after {sidebar_open()}, width {w}"
 
     @test("Sidebar", "another click shows only its icons again")
     def _():
-        app.click(*AT["menu"], wait=1.0)
+        app.click(*AT["menu"], wait=0)
+        closed = wait_for(lambda: not sidebar_open(), 3)
         _, _, w, _ = app.geometry()
-        return not sidebar_open() and w == 1000, f"open {sidebar_open()}, width {w}"
+        return closed and w == 1000, f"open {sidebar_open()}, width {w}"
 
     # ---- the window: closed to the tray and opened again --------------------
     @test("Window", "the close button keeps Archtoys running in the tray")
     def _():
         close_window(app.win)
-        time.sleep(1.5)
         # a window manager may take a moment more to unmap it (GNOME on X11)
-        wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 4)
+        wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 6)
         visible = xdo("search", "--onlyvisible", "--name", "^Archtoys$")
         return app.running() and not visible, f"running {app.running()}, window visible {bool(visible)}" + \
             (f" (closed {app.win}, visible {visible.split()}): " + app.output()[-300:] if visible else "")
@@ -1353,17 +1429,21 @@ def checks():
     # to the end of Settings
     wx, wy, _, _ = app.geometry()
     xdo("mousemove", wx + 300, wy + 300)
+    top = None if WAYLAND else settled(app.win)
     for _ in range(40):
         xdo("click", 5)
-    time.sleep(1.0)
+    settled(app.win, top)  # scrolled all the way (a click on its way lands on another switch)
     app.shot("settings-end")
 
     @test("Settings", "Theme: Dark, then Light (the window follows)")
     def _():
-        app.click(*S("s_dark"), wait=1.0)
-        dark = app.config().get("theme"), app.pixel(300, 50)
-        app.click(*S("s_light"), wait=1.0)
-        light = app.config().get("theme"), app.pixel(300, 50)
+        def switch(control, theme):
+            app.click(*S(control), wait=0)
+            wait_for(lambda: app.config().get("theme") == theme, 3)
+            settled(app.win)  # the window's new colors drawn
+            return app.config().get("theme"), app.pixel(300, 50)
+        dark = switch("s_dark", "dark")
+        light = switch("s_light", "light")
         ok = dark[0] == "dark" and light[0] == "light" and sum(dark[1]) < sum(light[1])
         return ok, f"dark {dark}, light {light}"
 
@@ -1384,23 +1464,20 @@ def checks():
 
     @test("Support", "Buy me a coffee opens the support page")
     def _():
-        app.click(*S("s_coffee"), wait=1.5)
-        try:
-            with open(os.path.join(app.home, "opened.txt")) as f:
-                opened = f.read().split()
-        except OSError:
-            return False, "no browser was opened"
         want = "https://mujtaba1i.github.io/Archtoys/support/"
+        app.click(*S("s_coffee"), wait=0)
+        if not wait_for(lambda: want in opened_urls(app), 5):
+            return False, f"no browser was opened on it (opened {opened_urls(app) or 'nothing'})"
+        opened = opened_urls(app).split()
         return want in opened, f"opened {opened[-1] if opened else 'nothing'}"
 
     @test("Report", "Report a problem opens a filled-in GitHub issue")
     def _():
-        app.click(*S("s_report"), wait=1.5)
-        try:
-            with open(os.path.join(app.home, "opened.txt")) as f:
-                url = f.read()
-        except OSError:
-            return False, "no browser was opened"
+        seen = opened_urls(app)
+        app.click(*S("s_report"), wait=0)
+        if not wait_for(lambda: "/issues/new?body=" in opened_urls(app)[len(seen):], 5):
+            return False, f"no browser was opened on a new issue (opened {opened_urls(app)[len(seen):] or 'nothing'})"
+        url = opened_urls(app)[len(seen):]
         need = ["/issues/new?body=", "Archtoys%3A%20", "Screens%3A"]
         if app.output().strip():  # it printed something: the report carries it
             need.append("Recent%20messages")
@@ -1414,7 +1491,8 @@ def checks():
     # (on KDE Plasma, KWin is the window manager)
     wm = wl if WAYLAND or GNOME_X11 else subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("openbox") else None
-    time.sleep(1)
+    if wm and not (WAYLAND or GNOME_X11) and not wait_for(window_manager_up, 10):
+        print("  (openbox didn't say it runs: no _NET_SUPPORTING_WM_CHECK on the screen)", flush=True)
     app = App({"last_page": 2, "text_enabled": True}) if have_tesseract else None
     words = "Archtoys reads this text"
 
@@ -1428,21 +1506,19 @@ def checks():
         app.shot("text")
         # the hotkey, not a click: the window manager's title bar moves the
         # window's contents by its own height (22 px with Ubuntu's openbox)
-        app.start_toy("ctrl+super+t", "--extract")
-        time.sleep(2.5)
+        capture = app.start_toy("ctrl+super+t", "--extract")
+        if not capture:
+            return False, "the capture didn't open: " + app.output()[-300:]
         xdo("mousemove", 890, 110)
         xdo("mousedown", 1)
         xdo("mousemove", 1200, 150)
         xdo("mousemove", 1520, 200)
         xdo("mouseup", 1)
-        time.sleep(4)
-        app.shot("text-toolbar")
-        capture = xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$").split()
-        if not capture:
-            return False, "the capture didn't open (or closed): " + app.output()[-300:]
+        app.shot("text-selection")
         xdo("windowfocus", "--sync", capture[0])
+        # Enter while it's still reading copies as soon as the text is read
         xdo("key", "Return")
-        got = wait_for(lambda: words.lower() in " ".join(clipboard().split()).lower(), 5)
+        got = wait_for(lambda: words.lower() in " ".join(clipboard().split()).lower(), 15)
         keep.close()
         # the history is saved encrypted (v1.0.0): there, and the words not readable in it
         history = os.path.join(app.home, ".local", "share", "archtoys", "text-history.atv")
@@ -1602,8 +1678,8 @@ def micro_checks(wm):
         app.click(*AT["home_micro_switch"], wait=1.0)
         if not wait_for(lambda: app.config().get("micro_screenshot") is True, 4):
             return False, f"the switch didn't turn it on (micro_screenshot {app.config().get('micro_screenshot')})"
-        app.start_toy("ctrl+super+s", "--screenshot")
-        time.sleep(2.5)
+        if not app.start_toy("ctrl+super+s", "--screenshot"):
+            return False, "the capture didn't open: " + app.output()[-300:]
         xdo("mousemove", 100, 100)
         xdo("mousedown", 1)
         xdo("mousemove", 300, 200)
@@ -1677,7 +1753,7 @@ def desktop_checks():
     folder = tempfile.mkdtemp(prefix="archtoys-resize-")
     from PIL import Image
     Image.new("RGB", (640, 480), (40, 90, 200)).save(os.path.join(folder, "pic.png"))
-    app = App({"last_page": 0, "resize_on": True})
+    app = App({"last_page": 0, "resize_on": True, "rename": {"on": True}})
 
     def tray(action, value=0):
         run("gdbus", "call", "--session", "--dest", "io.github.Mujtaba1i.Archtoys", "--object-path", "/io/github/Mujtaba1i/Archtoys",
@@ -1746,6 +1822,54 @@ def desktop_checks():
         if win:
             close_window(win[0])
         return bool(win), "a window titled Image Resizer" if win else "no window: " + app.output()[-300:]
+
+    @test("PowerRename", "its right-click entry is there for Dolphin, Thunar, Nautilus and Nemo")
+    def _():
+        found = {
+            "Dolphin": os.path.join(app.home, ".local", "share", "kio", "servicemenus", "archtoys-powerrename.desktop"),
+            "Nautilus": os.path.join(app.home, ".local", "share", "nautilus", "scripts", "Rename with PowerRename"),
+            "Nemo": os.path.join(app.home, ".local", "share", "nemo", "actions", "archtoys-powerrename.nemo_action"),
+        }
+        missing = [name for name, path in found.items() if not wait_for(lambda path=path: os.path.exists(path), 4)]
+        thunar = os.path.join(app.home, ".config", "Thunar", "uca.xml")
+        if not wait_for(lambda: os.path.exists(thunar) and "--rename %F" in open(thunar).read(), 4):
+            missing.append("Thunar")
+        return not missing, f"no entry for {', '.join(missing)}" if missing else "all four"
+
+    @test("PowerRename", "archtoys --rename opens its window, and a search with Shift+Enter renames, never over a file that's there")
+    def _():
+        folder = tempfile.mkdtemp(prefix="archtoys-rename-")
+        for name in ["report draft.txt", "notes draft.txt", "notes .txt"]:
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(name)
+        subprocess.run([BIN, "--rename", "report draft.txt", "notes draft.txt"], cwd=folder, env=app.env, timeout=10)
+        win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^PowerRename$").split(), 6)
+        if not win:
+            return False, "no window: " + app.output()[-300:]
+        shown = settled(win[0])  # drawn: a click before lands on nothing
+        if not shown:
+            return False, "its window was never drawn"
+        xdo("windowfocus", "--sync", win[0])
+        # Search for (the left column's first field) opens Patterns and variables with the keyboard in it
+        xdo("mousemove", "--window", win[0], 200, 152)
+        xdo("click", 1)
+        if not settled(win[0], shown):  # Patterns and variables faded in: typing before goes nowhere
+            return False, "a click on Search for didn't open Patterns and variables"
+        xdo("type", "--delay", "40", "draft")
+        xdo("key", "Return")  # closes Patterns and variables, keeping it
+        typed = settled(win[0], shown)  # closed, with the preview of the names
+        if not typed:
+            return False, "Patterns and variables didn't close with the preview drawn"
+        # notes .txt is there, so that name has a problem: Shift+Enter renames the
+        # report anyway (like holding Shift on Rename) and leaves the notes alone
+        xdo("key", "shift+Return")
+        renamed = wait_for(lambda: os.path.exists(os.path.join(folder, "report .txt")), 6)
+        names = sorted(os.listdir(folder))
+        done = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^PowerRename$").split(), 4)
+        for w in done or []:
+            close_window(w)
+        kept = open(os.path.join(folder, "notes .txt")).read() == "notes .txt"
+        return bool(renamed) and "notes draft.txt" in names and kept, f"files now {names}"
     app.quit()
     fake.terminate()
 
@@ -1767,12 +1891,9 @@ def ruler_checks(wm):
             return []
 
     def open_ruler():
-        app.start_toy("ctrl+super+m", "--measure")
-        win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$").split(), 8)
-        if not win and WAYLAND:  # the last one may still have been closing: once more
-            app.start_toy("ctrl+super+m", "--measure")
-            win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$").split(), 8)
-        time.sleep(1.0)
+        # the last one closed first: a start while it's still closing is ignored
+        wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4)
+        win = app.start_toy("ctrl+super+m", "--measure")
         if win:
             xdo("windowfocus", "--sync", win[0])
         return win
@@ -1901,9 +2022,10 @@ def ruler_checks(wm):
         app.click(*AT["rail_settings"], wait=1.2)
         wx, wy, _, _ = app.geometry()
         xdo("mousemove", wx + 500, wy + 400)
+        top = None if WAYLAND else settled(app.win)
         for _ in range(RULER_NOTCHES):
             xdo("click", 5)
-        time.sleep(1.0)
+        settled(app.win, top)  # scrolled all the way
         app.shot("ruler-settings")
         app.click(*R("s_ruler_cm"))
         return bool(wait_for(lambda: app.config().get("ruler_units") == 1, 3)), f"ruler_units {app.config().get('ruler_units')}"
@@ -1999,8 +2121,7 @@ def gnome_checks():
         faded = wait_for(lambda: opacity() == 0, 5)
         during = app.geometry()
         minimized = wl.eval(f"(() => {{ {wl.find(app.win)} return w ? w.minimized : null; }})()")
-        wait_for(lambda: app.output().count("freeze picker: ready") > ready, 8)
-        time.sleep(0.5)
+        app.picker_up(ready)  # Esc before it's up goes to the desktop
         xdo("key", "Escape")
         back = wait_for(lambda: opacity() == 255, 5)
         return bool(faded and back) and during == before and minimized is False, \
@@ -2036,7 +2157,7 @@ def gnome_checks():
         time.sleep(0.5)
         want = app.geometry()[:2]
         close_window(app.win)
-        time.sleep(1.5)
+        wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 6)  # hidden before it's asked back
         run(BIN, env=app.env, timeout=20)  # a second launch shows it again
         app.win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys$").split("\n")[0], 5) or app.win
         wl.places.clear()
@@ -2101,10 +2222,11 @@ def gnome_checks():
     @test("GNOME helper", "FancyZones: Super + Right puts the window in a zone, again in the next one")
     def _():
         time.sleep(1.0)
-        app.key("super+Right", wait=1.0)
-        first = app.geometry()
-        app.key("super+Right", wait=1.0)
-        second = app.geometry()
+        app.key("super+Right", wait=0)
+        first = wait_for(lambda: (lambda g: g if abs(g[0] - work[0]) <= 2 and abs(g[2] - half) <= 2 else None)(app.geometry()), 3) \
+            or app.geometry()
+        app.key("super+Right", wait=0)
+        second = wait_for(lambda: (lambda g: g if abs(g[0] - work[0] - half) <= 2 else None)(app.geometry()), 3) or app.geometry()
         ok = abs(first[0] - work[0]) <= 2 and abs(first[2] - half) <= 2 and abs(second[0] - work[0] - half) <= 2
         return ok, f"after one {first}, after two {second} (halves {half} wide from x {work[0]})"
 

@@ -73,10 +73,15 @@ desktop="KDE Plasma ${version#kwin } (Wayland)"
 export WAYLAND_DISPLAY=wayland-k XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE
 unset DISPLAY
 
-# a KWin script, once (each needs its own name)
-kwin() { local n; n="probe$(date +%s%N)"; printf "%s\n" "$1" > "/tmp/$n.js"
+# a KWin script, once (each needs its own name). Returns once KWin ran it (it
+# says so at its end, also when it failed), not after a fixed wait
+kwin() { local n i; n="probe$(date +%s%N)"; printf "try {\n%s\n} finally { print(\"RAN %s\"); }\n" "$1" "$n" > "/tmp/$n.js"
   "$QDBUS" org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "/tmp/$n.js" "$n" >/dev/null
-  "$QDBUS" org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null; sleep 1; }
+  "$QDBUS" org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null
+  for i in $(seq 1 80); do grep -aq "RAN $n" /tmp/kwin.log && return 0; sleep 0.25; done
+  echo "(KWin did not run script $n within 20 s)"; }
+# until KWin has no Archtoys window (closed, so hidden), up to about 20 s
+gone() { local i; for i in $(seq 1 40); do [ "$(where)" = none ] && return 0; sleep 0.25; done; }
 WINDOWS="(workspace.windowList ? workspace.windowList() : workspace.clientList())"
 MAIN="const w = $WINDOWS.find(c => c.caption === \"Archtoys\");"
 where() { local tag; tag="WHERE$(date +%s%N)"
@@ -108,7 +113,7 @@ SLINT_SCALE_FACTOR=1.5 HOME="$H3" "$BIN" > /tmp/app.log 2>&1 & app=$!
 first="$(where_shown)"; echo "scaled 1.5, saved 800x640 at 600,200: $first"
 check "Scaled 1.5 with a saved size: opens at" "its saved size" "$(sized "$first")"
 for _ in 1 2 3; do
-  kwin "$MAIN w.closeWindow();"; sleep 1.5
+  kwin "$MAIN w.closeWindow();"; gone
   SLINT_SCALE_FACTOR=1.5 HOME="$H3" "$BIN" >/dev/null 2>&1; where_shown >/dev/null
 done
 got="$(where_shown)"; echo "after 3 closes and reopens: $got"
@@ -119,7 +124,7 @@ seen="$(grep -ao "SIZES [0-9]*x[0-9]*" /tmp/kwin.log | cut -d" " -f2 | while rea
 echo "sizes the window had: $seen"
 other="$(grep -ao "SIZES [0-9]*x[0-9]*" /tmp/kwin.log | cut -d" " -f2 | while read -r z; do [ "$(sized "0,0 $z")" = "its saved size" ] || echo "$z"; done | sort -u | tr "\n" " ")"
 check "Scaled 1.5: never shown at another size first" "no other size" "${other:-no other size}"
-kill $app; sleep 1
+kill $app; wait $app 2>/dev/null || true
 
 H="$(mktemp -d)"; mkdir -p "$H/.config/archtoys-color-picker"; echo "{\"last_page\":1}" > "$H/.config/archtoys-color-picker/config.json"
 HOME="$H" "$BIN" > /tmp/app.log 2>&1 & app=$!
@@ -127,11 +132,11 @@ echo "opened (KWin places it): $(where_shown)"
 # moved like a user would (the place only: Archtoys sets its own size)
 kwin "$MAIN w.frameGeometry = {x: 400, y: 300, width: w.frameGeometry.width, height: w.frameGeometry.height};"
 echo "moved to 400,300: $(where)"
-kwin "$MAIN w.closeWindow();"; sleep 1
+kwin "$MAIN w.closeWindow();"; gone
 HOME="$H" "$BIN" >/dev/null 2>&1
 got="$(where_shown)"; echo "closed and opened again: $got"
 check "Moved to 400,300, closed, opened again" "400,300" "${got%% *}"
-kill $app; sleep 1
+kill $app; wait $app 2>/dev/null || true
 
 H2="$(mktemp -d)"; mkdir -p "$H2/.config/archtoys-color-picker"
 echo "{\"last_page\":1,\"window_geometry\":[700,250,800,600]}" > "$H2/.config/archtoys-color-picker/config.json"
