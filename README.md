@@ -83,7 +83,7 @@ Select pictures in Dolphin, Nautilus, Nemo or Thunar and right-click: resize the
 
 ### PowerRename
 
-Select files or folders in Dolphin, Nautilus, Nemo or Thunar and right-click **Rename with PowerRename**. Type what to look for and what to put instead, and every new name shows in a preview as you type. Rename only the part before the dot, the extension or both, change the case, number the files, or put in the date a photo was taken or its camera, with patterns for the harder ones. Names that would clash, or that a file already has, show under **Problems** and are never renamed over. Save what you use often, and put everything back with **Undo** right after.
+Select files or folders in Dolphin, Nautilus, Nemo or Thunar and right-click **PowerRename**. Type what to look for and what to put instead, and every new name shows in a preview as you type. Rename only the part before the dot, the extension or both, change the case, number the files, or put in the date a photo was taken or its camera, with patterns for the harder ones. Names that would clash, or that a file already has, show under **Problems** and are never renamed over. Save what you use often, and put everything back with **Undo** right after.
 
 ## Install
 

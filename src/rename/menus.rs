@@ -1,5 +1,5 @@
 //! PowerRename in the file managers' right-click menus (mockup 05): one
-//! "Rename with PowerRename" entry for files and folders in Dolphin, Thunar,
+//! "PowerRename" entry for files and folders in Dolphin, Thunar,
 //! Nautilus (a script, under Scripts) and Nemo. Each runs
 //! `archtoys --rename FILES`. Turning it off removes them all.
 
@@ -9,7 +9,7 @@ use crate::resize::menus::{
 
 const DOLPHIN: &str = "kio/servicemenus/archtoys-powerrename.desktop";
 const NEMO: &str = "nemo/actions/archtoys-powerrename.nemo_action";
-const NAUTILUS: &str = "nautilus/scripts/Rename with PowerRename";
+const NAUTILUS: &str = "nautilus/scripts/PowerRename";
 const THUNAR_ID: &str = "archtoys-rename";
 const NOTE: &str = "# PowerRename, added by Archtoys. Turning it off in Archtoys removes this file.";
 
@@ -17,14 +17,14 @@ pub fn dolphin_file(program: &[String]) -> String {
     format!(
         "{NOTE}\n[Desktop Entry]\nType=Service\nMimeType=all/all;\n\
          X-KDE-ServiceTypes=KonqPopupMenu/Plugin\nIcon=archtoys\nActions=rename;\n\n\
-         [Desktop Action rename]\nName=Rename with PowerRename\nIcon=archtoys\nExec={} --rename %F\n",
+         [Desktop Action rename]\nName=PowerRename\nIcon=archtoys\nExec={} --rename %F\n",
         program.iter().map(|w| desktop_quote(w)).collect::<Vec<_>>().join(" ")
     )
 }
 
 pub fn thunar_action(program: &[String]) -> String {
     format!(
-        "<action>\n\t<icon>archtoys</icon>\n\t<name>Rename with PowerRename</name>\n\t<submenu></submenu>\n\t\
+        "<action>\n\t<icon>archtoys</icon>\n\t<name>PowerRename</name>\n\t<submenu></submenu>\n\t\
          <unique-id>{THUNAR_ID}-1</unique-id>\n\t<command>{} --rename %F</command>\n\t\
          <description>PowerRename (Archtoys)</description>\n\t<range>*</range>\n\t<patterns>*</patterns>\n\t\
          <directories/>\n\t<audio-files/>\n\t<image-files/>\n\t<other-files/>\n\t<text-files/>\n\t<video-files/>\n</action>\n",
@@ -43,7 +43,7 @@ pub fn nautilus_script(program: &[String]) -> String {
 
 pub fn nemo_action(program: &[String]) -> String {
     format!(
-        "{NOTE}\n[Nemo Action]\nName=Rename with PowerRename\nComment=Rename the selected files and folders at once\n\
+        "{NOTE}\n[Nemo Action]\nName=PowerRename\nComment=Rename the selected files and folders at once\n\
          Exec={} --rename %F\nIcon-Name=archtoys\nSelection=NotNone\nExtensions=any;dir;\n",
         shell_words(program)
     )
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn every_file_manager_gets_one_entry_and_thunar_keeps_image_resizer() {
         let p = vec!["/opt/My Apps/archtoys".to_string()];
-        assert!(dolphin_file(&p).contains("Name=Rename with PowerRename\nIcon=archtoys\nExec=\"/opt/My Apps/archtoys\" --rename %F"));
+        assert!(dolphin_file(&p).contains("Name=PowerRename\nIcon=archtoys\nExec=\"/opt/My Apps/archtoys\" --rename %F"));
         assert!(dolphin_file(&p).contains("MimeType=all/all;"));
         assert!(nautilus_script(&p).contains("exec '/opt/My Apps/archtoys' --rename $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"));
         assert!(nemo_action(&p).contains("Exec='/opt/My Apps/archtoys' --rename %F"));

@@ -1827,7 +1827,7 @@ def desktop_checks():
     def _():
         found = {
             "Dolphin": os.path.join(app.home, ".local", "share", "kio", "servicemenus", "archtoys-powerrename.desktop"),
-            "Nautilus": os.path.join(app.home, ".local", "share", "nautilus", "scripts", "Rename with PowerRename"),
+            "Nautilus": os.path.join(app.home, ".local", "share", "nautilus", "scripts", "PowerRename"),
             "Nemo": os.path.join(app.home, ".local", "share", "nemo", "actions", "archtoys-powerrename.nemo_action"),
         }
         missing = [name for name, path in found.items() if not wait_for(lambda path=path: os.path.exists(path), 4)]
