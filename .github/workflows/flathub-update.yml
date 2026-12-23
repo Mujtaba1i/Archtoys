@@ -29,6 +29,8 @@ concurrency:
 jobs:
   update:
     name: Update the Flathub repo
+    # only app releases: the build-tools pre-release (pinned AppImage tools) is a release too
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v'))
     runs-on: ubuntu-latest
     permissions:
       contents: read   # check out this repo at the tag; Flathub is reached with FLATHUB_REPO_TOKEN

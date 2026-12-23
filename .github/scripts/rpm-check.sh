@@ -29,7 +29,8 @@ top=/builddir/build
 
 . /etc/os-release
 suse=""
-case " $ID $ID_LIKE " in *suse*) suse=1 ;; esac
+# Fedora has no ID_LIKE (set -u)
+case " $ID ${ID_LIKE:-} " in *suse*) suse=1 ;; esac
 
 # zypper's downloads get 3 tries with a pause between: openSUSE's CDN once
 # timed out (tesseract-install-test.sh)
