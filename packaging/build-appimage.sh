@@ -27,7 +27,8 @@ if [ -n "${ARCHTOYS_PREBUILT:-}" ]; then
   test -x target/release/archtoys
 else
   echo "[1/5] Building release binary..."
-  cargo build --release --locked
+  # No unwind tables: panic = "abort" never unwinds, 1.3 MB smaller (Cargo.toml)
+  RUSTFLAGS="${RUSTFLAGS:-} -C force-unwind-tables=no" cargo build --release --locked
 fi
 
 echo "[2/5] Preparing AppDir..."
@@ -90,29 +91,51 @@ cp "${APPDIR}/usr/share/icons/hicolor/256x256/apps/archtoys.png" "${APPDIR}/arch
 LINUXDEPLOY="${TOOLS_DIR}/linuxdeploy-${ARCH}.AppImage"
 APPIMAGETOOL="${TOOLS_DIR}/appimagetool-${ARCH}.AppImage"
 
-if [[ ! -x "${LINUXDEPLOY}" ]]; then
-  echo "[3/5] Downloading linuxdeploy..."
-  curl -fL \
-    "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${ARCH}.AppImage" \
-    -o "${LINUXDEPLOY}"
-  chmod +x "${LINUXDEPLOY}"
-fi
+# linuxdeploy and appimagetool are our own copies on this repo's "build-tools"
+# release (v1.2.0), each checked against packaging/build-tools.sha256 on every
+# build, so a release never changes because an upstream "continuous" build did.
+# The Build tools workflow tries the newest ones every week and opens a pull
+# request that moves the pin. A copy is saved as <first 12 of its SHA-256>-<name>,
+# so an older pin still downloads. TOOLS_URL: where the copies are.
+TOOLS_URL="${TOOLS_URL:-https://github.com/Mujtaba1i/Archtoys/releases/download/build-tools}"
+PINS="${ROOT_DIR}/packaging/build-tools.sha256"
+for tool in "${LINUXDEPLOY}" "${APPIMAGETOOL}"; do
+  name="$(basename "${tool}")"
+  sum="$(awk -v n="${name}" '$2 == n { print $1 }' "${PINS}")"
+  if [[ -z "${sum}" ]]; then
+    echo "ERROR: ${name} has no SHA-256 in ${PINS}." >&2
+    exit 1
+  fi
+  if ! echo "${sum}  ${tool}" | sha256sum -c --quiet - >/dev/null 2>&1; then
+    echo "[3/5] Downloading ${name} (pinned ${sum:0:12})..."
+    curl -fL --retry 3 -o "${tool}" "${TOOLS_URL}/${sum:0:12}-${name}"
+    if ! echo "${sum}  ${tool}" | sha256sum -c --quiet -; then
+      echo "ERROR: ${name} does not match its SHA-256 in ${PINS}." >&2
+      exit 1
+    fi
+  fi
+  chmod +x "${tool}"
+done
 
-if [[ ! -x "${APPIMAGETOOL}" ]]; then
-  echo "[3/5] Downloading appimagetool..."
-  curl -fL \
-    "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage" \
-    -o "${APPIMAGETOOL}"
-  chmod +x "${APPIMAGETOOL}"
+# Update information (issue #72): AppImageUpdate, AppImageLauncher and Gear
+# Lever find the newest AppImage through the .zsync file next to it on the
+# newest GitHub release, and download only the parts that changed. appimagetool
+# embeds it and writes the .zsync with zsyncmake. VERSION also becomes
+# X-AppImage-Version in the AppImage's desktop file.
+UPDATE_INFORMATION="gh-releases-zsync|Mujtaba1i|Archtoys|latest|Archtoys-*-${ARCH}.AppImage.zsync"
+if ! command -v zsyncmake >/dev/null; then
+  echo "ERROR: zsyncmake is missing (the zsync package): the AppImage's .zsync file can't be made." >&2
+  exit 1
 fi
 
 echo "[4/5] Building AppImage..."
-rm -f "${DIST_DIR}"/*.AppImage
+rm -f "${DIST_DIR}"/*.AppImage "${DIST_DIR}"/*.zsync
 
 set +e
 (
   cd "${DIST_DIR}"
-  APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${ARCH}" \
+  APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${ARCH}" VERSION="${VERSION}" \
+    LDAI_OUTPUT="${APPIMAGE_NAME}" LDAI_UPDATE_INFORMATION="${UPDATE_INFORMATION}" \
     "${LINUXDEPLOY}" \
     --appdir "${APPDIR}" \
     -e "${APPDIR}/usr/bin/archtoys-bin" \
@@ -125,18 +148,41 @@ set -e
 
 if [[ ${LINUXDEPLOY_EXIT} -ne 0 ]]; then
   echo "linuxdeploy failed, falling back to appimagetool..."
-  APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${ARCH}" \
-    "${APPIMAGETOOL}" \
-    "${APPDIR}" \
-    "${APPIMAGE_PATH}"
-else
-  GENERATED="$(find "${DIST_DIR}" -maxdepth 1 -type f -name '*.AppImage' | head -n 1 || true)"
-  if [[ -z "${GENERATED}" ]]; then
-    echo "linuxdeploy did not produce an AppImage file." >&2
-    exit 1
-  fi
-  mv -f "${GENERATED}" "${APPIMAGE_PATH}"
+  rm -f "${DIST_DIR}"/*.AppImage "${DIST_DIR}"/*.zsync
+  # in dist/, where zsyncmake writes the .zsync
+  (
+    cd "${DIST_DIR}"
+    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${ARCH}" VERSION="${VERSION}" \
+      "${APPIMAGETOOL}" -u "${UPDATE_INFORMATION}" "${APPDIR}" "${APPIMAGE_PATH}"
+  )
+fi
+if [[ ! -f "${APPIMAGE_PATH}" ]]; then
+  echo "No ${APPIMAGE_NAME} was made." >&2
+  exit 1
 fi
 
-echo "[5/5] Done."
+echo "[5/5] Checking the update information..."
+# no APPIMAGE_EXTRACT_AND_RUN here: with it the runtime would start the app
+# instead of answering --appimage-updateinformation (it needs no FUSE)
+GOT="$("${APPIMAGE_PATH}" --appimage-updateinformation | tr -d '\0')"
+if [[ "${GOT}" != "${UPDATE_INFORMATION}" ]]; then
+  echo "ERROR: --appimage-updateinformation says '${GOT}', not '${UPDATE_INFORMATION}'." >&2
+  exit 1
+fi
+# the .zsync points at the AppImage by its name on the release
+if ! grep -aqx "URL: ${APPIMAGE_NAME}" "${APPIMAGE_PATH}.zsync" 2>/dev/null; then
+  echo "ERROR: ${APPIMAGE_NAME}.zsync is missing or doesn't point at ${APPIMAGE_NAME}." >&2
+  exit 1
+fi
+CHECK_DIR="$(mktemp -d)"
+(cd "${CHECK_DIR}" && "${APPIMAGE_PATH}" --appimage-extract archtoys.desktop >/dev/null)
+if ! grep -qx "X-AppImage-Version=${VERSION}" "${CHECK_DIR}/squashfs-root/archtoys.desktop"; then
+  echo "ERROR: the AppImage's desktop file has no X-AppImage-Version=${VERSION}." >&2
+  exit 1
+fi
+rm -rf "${CHECK_DIR}"
+echo "Update information: ${GOT}"
+
+echo "Done."
 echo "AppImage: ${APPIMAGE_PATH}"
+echo "zsync:    ${APPIMAGE_PATH}.zsync"

@@ -123,7 +123,9 @@ modules:
         CARGO_HOME: /run/build/archtoys/cargo
     build-commands:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
-      - cargo --offline build --release --locked
+      # No unwind tables: panic = "abort" never unwinds, 1.3 MB smaller
+      # (30.03 MB -> 28.72 MB, see Cargo.toml)
+      - RUSTFLAGS="${RUSTFLAGS:-} -C force-unwind-tables=no" cargo --offline build --release --locked
       - install -Dm755 target/release/archtoys /app/bin/archtoys
       - install -Dm644 packaging/archtoys.desktop /app/share/applications/archtoys.desktop
       - install -Dm644 packaging/io.github.Mujtaba1i.Archtoys.metainfo.xml /app/share/metainfo/io.github.Mujtaba1i.Archtoys.metainfo.xml

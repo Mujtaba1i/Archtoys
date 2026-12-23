@@ -7,6 +7,31 @@ License:        MIT
 URL:            https://github.com/Mujtaba1i/Archtoys
 Source0:        %{url}/archive/v%{version}/Archtoys-%{version}.tar.gz
 
+# openSUSE may not define it (v1.2.0). Fedora does, so there this does nothing
+%{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
+
+%if 0%{?suse_version}
+# openSUSE Tumbleweed and Leap 16 (v1.2.0): the same libraries by their
+# pkg-config names. Fedora's list follows, as before.
+BuildRequires:  rust
+BuildRequires:  cargo
+BuildRequires:  pkgconfig
+BuildRequires:  pkgconfig(x11)
+BuildRequires:  pkgconfig(xcb)
+BuildRequires:  pkgconfig(xcursor)
+BuildRequires:  pkgconfig(xi)
+BuildRequires:  pkgconfig(xrandr)
+BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(freetype2)
+BuildRequires:  pkgconfig(gl)
+BuildRequires:  pkgconfig(egl)
+BuildRequires:  pkgconfig(dbus-1)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(wayland-protocols)
+BuildRequires:  pkgconfig(xkbcommon)
+BuildRequires:  pkgconfig(libpipewire-0.3)
+BuildRequires:  desktop-file-utils
+%else
 # --- Core build toolchain ---
 BuildRequires:  rust
 BuildRequires:  cargo
@@ -40,6 +65,7 @@ BuildRequires:  pipewire-devel
 
 # --- Desktop integration ---
 BuildRequires:  desktop-file-utils
+%endif
 
 Requires:       hicolor-icon-theme
 
@@ -57,10 +83,18 @@ Requires:       libwayland-egl.so.1()(64bit)
 Requires:       libEGL.so.1()(64bit)
 Requires:       libGL.so.1()(64bit)
 Recommends:     xdg-desktop-portal
+%if 0%{?suse_version}
+# openSUSE's names for the same packages (v1.2.0)
+Recommends:     Mesa-dri
+# Text Extractor (v0.7.0); Archtoys can also install it when it is turned on
+Suggests:       tesseract-ocr
+Suggests:       tesseract-ocr-traineddata-eng
+%else
 Recommends:     mesa-dri-drivers
 # Text Extractor (v0.7.0); Archtoys can also install it when it is turned on
 Suggests:       tesseract
 Suggests:       tesseract-langpack-eng
+%endif
 
 %description
 Archtoys is a set of PowerToys-style tools for Linux, inspired by Microsoft
@@ -85,7 +119,9 @@ EOF
 
 %build
 # Cargo.toml strips the binary; rpmbuild strips it itself and needs the symbols
-# to make the debuginfo package, so keep them here.
+# to make the debuginfo package, so keep them here. No unwind tables: panic =
+# "abort" never unwinds, 1.3 MB smaller (30.03 MB -> 28.72 MB, see Cargo.toml).
+export RUSTFLAGS="${RUSTFLAGS:-} -C force-unwind-tables=no"
 cargo build --release --frozen --offline --config profile.release.strip=false
 
 %install
