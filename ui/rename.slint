@@ -1,7 +1,6 @@
-// PowerRename (v1.1.0), a Micro-toy used from the file manager's right-click
-// menu. Rust (src/rename/) works out the new names and renames. Here: the
-// window (mockups 01, 01-b, 01-c, 02 and 03-b), Done (04), and the global
-// Home and Settings use. Colors: the mockups' dark values, light from 06.
+// PowerRename, a Micro-toy from the file manager's right-click menu. Rust (src/rename/) works
+// out the new names and renames. Here: the window, Done, and the global Home and Settings use.
+// Mockups 01, 01-b, 01-c, 02, 03-b and 04: their dark values, light ones from 06.
 import { Skin, Switch } from "common.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -34,6 +33,12 @@ export struct RenamePreset {
     name: string,
     // the search, or the replacement in Replace with's list
     line: string,
+}
+
+// One of S.P.R's patterns under Search for's arrow: "Screenshot", "10 names".
+export struct RenameFound {
+    text: string,
+    count: string,
 }
 
 struct HelpItem {
@@ -266,38 +271,98 @@ component ProblemRow inherits Rectangle {
     }
 }
 
-// Search for or Replace with in the window: a click opens Patterns and
-// variables (mockup 02), the arrow the saved and recent ones (01-b).
+// Search for or Replace with in the window: typed in right there (the i
+// opens Patterns and variables, mockup 02), the arrow opens the saved and
+// recent ones (01-b).
 component NameField inherits Rectangle {
     in property <string> label;
-    in property <string> value;
+    in-out property <string> value;
     in property <length> size: 16px;
     in property <bool> lit;
     in property <bool> open;
-    callback clicked;
+    out property <bool> focused: input.has-focus;
+    // S.P.R (mockups 01 and 02): its stars while what it filled in stays, the light passing once,
+    // the arrow's edge pulsing while more patterns wait in its list
+    in property <bool> spr;
+    in property <bool> shine;
+    in property <bool> pulse;
+    out property <bool> stars-hover;
+    callback edited;
+    callback accepted;
     callback arrow;
+    public function take-focus() {
+        input.focus();
+    }
+    property <float> sweep: root.shine ? 1 : 0;
+    animate sweep { duration: 1400ms; easing: ease-in-out; }
+    property <float> glow: root.pulse ? (1 - Math.cos(animation-tick() / 1800ms * 360deg)) / 2 : 0;
+    changed spr => { if !root.spr { root.stars-hover = false; } }
     height: 46px;
     border-radius: 10px;
     background: Skin.bg-color;
     border-width: root.lit ? 1.5px : 1px;
     border-color: root.lit ? Skin.aurora-accent : Skin.border-strong;
-    accessible-role: text-input;
-    accessible-label: root.label;
-    accessible-value: root.value;
-    accessible-action-default => { root.clicked(); }
-    TouchArea { mouse-cursor: text; clicked => { root.clicked(); } }
+    TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 6px;
         spacing: 8px;
-        Text {
-            text: root.value;
-            color: Skin.text-main;
-            font-family: Skin.mono;
-            font-size: root.size;
-            vertical-alignment: center;
-            overflow: elide;
+        Rectangle {
             horizontal-stretch: 1;
+            clip: true;
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.value;
+                color: Skin.text-main;
+                font-family: Skin.mono;
+                font-size: root.size;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-label: root.label;
+                edited => { root.edited(); }
+                accepted => { root.accepted(); }
+            }
+            // The light (mockup F: an accent band, 40-60% of a gradient 2.5x the text's width, sweeping
+            // 130% to -30% in 1.4 s). The software renderer draws text in one color, so the band is the
+            // text again in the accent, in thin clipped slices fading to its edges.
+            probe := Text { visible: false; text: root.value; font-family: Skin.mono; font-size: root.size; }
+            if root.spr && root.shine && root.sweep < 1 : Rectangle {
+                width: parent.width;
+                height: parent.height;
+                for i in [0, 1, 2, 3, 4, 5, 6] : Rectangle {
+                    x: (2.4 * root.sweep - 0.95) * probe.preferred-width + i * probe.preferred-width / 14;
+                    y: 0;
+                    width: probe.preferred-width / 14;
+                    height: parent.height;
+                    clip: true;
+                    Text {
+                        x: -parent.x;
+                        y: 0;
+                        width: probe.preferred-width;
+                        height: parent.height;
+                        text: root.value;
+                        color: Skin.aurora-accent.with-alpha(1 - Math.abs((2 * i + 1) / 7.0 - 1));
+                        font-family: Skin.mono;
+                        font-size: root.size;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        if root.spr : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                accessible-role: button;
+                accessible-label: "Filled in by S.P.R";
+                Image { source: @image-url("spr.svg"); width: 20px; height: 20px; colorize: Skin.aurora-accent; }
+                TouchArea {
+                    mouse-cursor: MouseCursor.help;
+                    changed has-hover => { root.stars-hover = self.has-hover; }
+                }
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -306,6 +371,9 @@ component NameField inherits Rectangle {
                 height: 34px;
                 border-radius: 8px;
                 background: root.open ? Skin.aurora-accent.transparentize(0.85) : a.has-hover ? Skin.surface-hover : Skin.control;
+                // inset 1.5px, the accent from 12% to full and back in 1.8 s
+                border-width: root.pulse ? 1.5px : 0;
+                border-color: Skin.aurora-accent.with-alpha(0.12 + 0.88 * root.glow);
                 accessible-role: button;
                 accessible-label: "Saved and recent";
                 accessible-action-default => { root.arrow(); }
@@ -313,7 +381,7 @@ component NameField inherits Rectangle {
                     source: @image-url("chevron-down.svg");
                     width: 16px;
                     height: 16px;
-                    colorize: root.open ? Skin.aurora-accent : Skin.text-muted;
+                    colorize: root.open || root.pulse ? Skin.aurora-accent : Skin.text-muted;
                     transform-rotation: root.open ? 180deg : 0deg;
                     animate transform-rotation { duration: 150ms; }
                 }
@@ -362,6 +430,10 @@ component EditField inherits Rectangle {
 // The list under an arrow: saved (with Edit), then recent (mockup 01-b);
 // Edit: rename or delete the saved ones (01-c).
 component SavedList inherits Rectangle {
+    // S.P.R's patterns, above Saved (Search for's list only)
+    in property <[RenameFound]> found;
+    in property <bool> show-found;
+    callback pick-found(int);
     in property <[RenamePreset]> saved;
     in property <[string]> recent;
     in property <string> current;
@@ -383,6 +455,36 @@ component SavedList inherits Rectangle {
     list := VerticalLayout {
         visible: !root.editing;
         padding: 8px;
+        if root.show-found && root.found.length > 0 : VerticalLayout {
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 6px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Image { source: @image-url("spr.svg"); width: 16px; height: 16px; colorize: Skin.aurora-accent; }
+                }
+                Text { text: "Found in your names"; color: Skin.text-muted; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+            }
+            for g[i] in root.found : Rectangle {
+                height: g-row.preferred-height;
+                border-radius: 8px;
+                background: g.text == root.current ? Skin.surface-hover : gt.has-hover ? Skin.control : Skin.control.transparentize(1);
+                accessible-role: button;
+                accessible-label: g.text + ", " + g.count;
+                accessible-action-default => { root.pick-found(i); }
+                g-row := HorizontalLayout {
+                    padding: 10px;
+                    spacing: 10px;
+                    Text { text: g.text; color: Skin.text-main; font-family: Skin.mono; font-size: 15px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: g.count; color: Skin.text-muted; font-size: 13px; vertical-alignment: center; }
+                }
+                gt := TouchArea { clicked => { root.pick-found(i); } }
+            }
+            Rectangle { height: 17px; Rectangle { x: 10px; width: parent.width - 20px; height: 1px; background: Skin.pick(#ecedf01a, #16171a1a); } }
+        }
         HorizontalLayout {
             padding-left: 10px;
             padding-right: 10px;
@@ -559,13 +661,22 @@ export component RenameWindow inherits Window {
     in property <int> unchecked;
     // match but stay (their new name is the same)
     in property <int> problems;
-    // 0 All, 1 Renamed, 2 Problems
-    in-out property <int> tab: 1;
+    // 0 All, 1 Renamed (when S.P.R fills in Search for), 2 Problems
+    in-out property <int> tab: 0;
     in property <[RenamePreset]> saved-searches;
     in property <[RenamePreset]> saved-replaces;
     in property <[string]> recent-searches;
     in property <[string]> recent-replaces;
     in-out property <string> saved-note;
+    // S.P.R filled in Search for (its stars until it's typed in): the pattern and why, the light
+    // once, and all it found
+    in-out property <bool> spr;
+    in property <bool> spr-shine;
+    in property <string> spr-text;
+    in property <string> spr-why;
+    in property <[RenameFound]> found;
+    // "2 pictures will be converted to JPG. See-through parts turn white."
+    in property <string> convert-note;
 
     callback changed();
     callback toggle-row(int);
@@ -576,9 +687,22 @@ export component RenameWindow inherits Window {
     callback save-preset(string);
     callback rename-saved(int, string);
     callback delete-saved(int);
+    callback pick-found(int);
 
     property <bool> shift;
+    // the list under Search for's arrow was opened: its edge stops pulsing
+    property <bool> spr-seen;
     property <bool> tip;
+    property <bool> on-i;
+    property <bool> on-tip;
+    property <bool> on-link;
+    // the tip closes once the pointer is off all three: leaving the i without crossing the tip left it over
+    // Replace with, and the link's hover took the tip's (it closed before the link could be clicked)
+    Timer {
+        interval: 400ms;
+        running: root.tip && !root.on-i && !root.on-tip && !root.on-link;
+        triggered => { root.tip = false; }
+    }
     // 0 none, 1 under Search for, 2 under Replace with
     property <int> menu;
     property <bool> editing-saved;
@@ -589,7 +713,8 @@ export component RenameWindow inherits Window {
     property <string> replace-before;
     property <bool> naming;
     property <string> preset-name;
-    // the field a click in Patterns and variables puts its code in (0 search, 1 replace)
+    // the field a click in Patterns and variables puts its code in (0 search,
+    // 1 replace): the one last typed in, and what the i opens it on
     property <int> target: 1;
     property <bool> forcing: root.shift && root.problems > 0 && root.renaming > 0;
 
@@ -622,7 +747,10 @@ export component RenameWindow inherits Window {
 
     init => { keys.focus(); }
 
-    // Shift (rename anyway), Esc and Enter, wherever the keyboard is in the window
+    // Shift (rename anyway), Esc and Enter, wherever the keyboard is in the
+    // window. Esc in Search for or Replace with only leaves it (the text
+    // stays), a second Esc closes the window. Tab goes from Search for to
+    // Replace with, Shift+Tab back.
     keys := FocusScope {
         capture-key-pressed(event) => {
             root.shift = event.modifiers.shift;
@@ -630,7 +758,16 @@ export component RenameWindow inherits Window {
                 if root.naming { root.naming = false; }
                 else if root.menu != 0 { root.menu = 0; root.editing-saved = false; }
                 else if root.helping { root.close-help(false); }
+                else if search-box.focused || replace-box.focused { keys.focus(); }
                 else { root.cancel(); }
+                return accept;
+            }
+            if event.text == Key.Tab && !event.modifiers.shift && search-box.focused {
+                replace-box.take-focus();
+                return accept;
+            }
+            if (event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift)) && replace-box.focused {
+                search-box.take-focus();
                 return accept;
             }
             reject
@@ -666,11 +803,16 @@ export component RenameWindow inherits Window {
                 Text { text: "Search for"; color: Skin.text-muted; font-size: 15px; }
                 search-box := NameField {
                     label: "Search for";
-                    value: root.search;
+                    value <=> root.search;
                     lit: true;
                     open: root.menu == 1;
-                    clicked => { root.open-help(0); }
-                    arrow => { root.menu = root.menu == 1 ? 0 : 1; root.editing-saved = false; root.tip = false; }
+                    spr: root.spr;
+                    shine: root.spr-shine;
+                    pulse: root.found.length > 1 && !root.spr-seen;
+                    edited => { root.spr = false; root.changed(); }
+                    accepted => { root.go(); }
+                    changed focused => { if self.focused { root.target = 0; } }
+                    arrow => { root.menu = root.menu == 1 ? 0 : 1; root.spr-seen = true; root.editing-saved = false; root.tip = false; }
                 }
                 if root.pattern-error != "" : Text { text: "Not a pattern: " + root.pattern-error; color: #F5A524; font-size: 13px; wrap: word-wrap; }
             }
@@ -688,21 +830,26 @@ export component RenameWindow inherits Window {
                         border-color: Skin.pick(#ecedf047, #16171a4d);
                         accessible-role: button;
                         accessible-label: "What the variables in this name mean";
-                        accessible-action-default => { root.tip = !root.tip; }
+                        accessible-action-default => { root.open-help(root.target); }
                         Text { text: "i"; color: Skin.text-muted; font-size: 13px; font-weight: 700; }
                         TouchArea {
                             mouse-cursor: MouseCursor.help;
-                            changed has-hover => { if self.has-hover { root.tip = true; } }
-                            clicked => { root.tip = !root.tip; }
+                            changed has-hover => {
+                                root.on-i = self.has-hover;
+                                if self.has-hover { root.tip = true; root.on-tip = false; root.on-link = false; }
+                            }
+                            clicked => { root.open-help(root.target); }
                         }
                     }
                 }
                 replace-box := NameField {
                     label: "Replace with";
-                    value: root.replace;
+                    value <=> root.replace;
                     size: 15px;
                     open: root.menu == 2;
-                    clicked => { root.open-help(1); }
+                    edited => { root.changed(); }
+                    accepted => { root.go(); }
+                    changed focused => { if self.focused { root.target = 1; } }
                     arrow => { root.menu = root.menu == 2 ? 0 : 2; root.editing-saved = false; root.tip = false; }
                 }
             }
@@ -945,6 +1092,7 @@ export component RenameWindow inherits Window {
                             vertical-alignment: center;
                         }
                     }
+                    if root.convert-note != "" : Text { text: root.convert-note; color: Skin.text-faint; font-size: 13px; overflow: elide; }
                 }
                 HorizontalLayout {
                     spacing: 10px;
@@ -979,7 +1127,7 @@ export component RenameWindow inherits Window {
         drop-shadow-offset-y: Skin.real-shadows ? 14px : 0;
         drop-shadow-color: #00000073;
         TouchArea {
-            changed has-hover => { if !self.has-hover { root.tip = false; } }
+            changed has-hover => { root.on-tip = self.has-hover; }
         }
         tip-col := VerticalLayout {
             padding: 14px;
@@ -1003,7 +1151,47 @@ export component RenameWindow inherits Window {
                 font-weight: 500;
                 accessible-role: button;
                 accessible-action-default => { root.open-help(1); }
-                TouchArea { mouse-cursor: pointer; clicked => { root.open-help(1); } }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    changed has-hover => { root.on-link = self.has-hover; }
+                    clicked => { root.open-help(1); }
+                }
+            }
+        }
+    }
+
+    // S.P.R's stars, hovered: where the pattern came from (mockups 01 and 02)
+    if root.spr && search-box.stars-hover : Rectangle {
+        x: search-box.absolute-position.x - root.absolute-position.x + search-box.width + 2px - self.width;
+        y: search-box.absolute-position.y - root.absolute-position.y + 48px;
+        width: 330px;
+        height: spr-col.preferred-height;
+        border-radius: 12px;
+        background: Skin.control;
+        border-width: 1px;
+        border-color: Skin.border-strong;
+        drop-shadow-blur: Skin.real-shadows ? 40px : 0;
+        drop-shadow-offset-y: Skin.real-shadows ? 14px : 0;
+        drop-shadow-color: #00000073;
+        spr-col := VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 6px;
+            Text { text: "Filled in by S.P.R"; color: Skin.text-main; font-size: 14px; font-weight: 600; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 4px;
+                Text { text: root.spr-why; color: Skin.icon-tint; font-size: 14px; }
+                HorizontalLayout {
+                    Text { text: root.spr-text; color: Skin.aurora-accent; font-family: Skin.mono; font-size: 14px; overflow: elide; }
+                    if root.found.length > 1 : Text { text: "."; color: Skin.icon-tint; font-size: 14px; }
+                }
+            }
+            if root.found.length > 1 && !root.spr-seen : Text {
+                text: root.found.length == 2 ? "1 more pattern found, see the arrow." : (root.found.length - 1) + " more patterns found, see the arrow.";
+                color: Skin.icon-tint;
+                font-size: 14px;
             }
         }
     }
@@ -1016,6 +1204,9 @@ export component RenameWindow inherits Window {
         saved: root.menu == 1 ? root.saved-searches : root.saved-replaces;
         recent: root.menu == 1 ? root.recent-searches : root.recent-replaces;
         current: root.menu == 1 ? root.search : root.replace;
+        found: root.found;
+        show-found: root.menu == 1;
+        pick-found(i) => { root.pick-found(i); root.menu = 0; }
         editing <=> root.editing-saved;
         pick-saved(i) => { root.pick-saved(i); root.menu = 0; }
         pick-recent(i) => {
@@ -1045,7 +1236,7 @@ export component RenameWindow inherits Window {
                     help-search := EditField {
                         label: "Search for";
                         value <=> root.search;
-                        edited => { root.target = 0; root.changed(); }
+                        edited => { root.target = 0; root.spr = false; root.changed(); }
                         accepted => { root.close-help(true); }
                         changed focused => { if self.focused { root.target = 0; } }
                     }

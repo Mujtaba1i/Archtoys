@@ -1,8 +1,8 @@
-//! PowerRename's new names, without the window: what each file would be
-//! called (the preview), what's wrong with a name (Problems), and the renames
-//! themselves, never over an existing file, and back again (Undo).
+//! PowerRename without the window: the preview of new names, Problems, and the renames
+//! (never over an existing file) with Undo. A picture given another format's extension is converted.
 
 use super::meta::{Meta, Stamp};
+use crate::resize::magick::{label, PICTURES};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -89,6 +89,9 @@ pub struct Row {
     pub problem: Option<String>,
     /// what changed, in `new` (bytes): from the first match to the end of the last
     pub mid: (usize, usize),
+    /// a picture made anew in the format its new extension says: (its real
+    /// format, the new one), as ImageMagick names them
+    pub convert: Option<(&'static str, &'static str)>,
 }
 
 impl Row {
@@ -108,12 +111,18 @@ pub trait Facts {
     /// when it was made: created, else last changed
     fn made(&mut self, path: &Path) -> Option<Stamp>;
     fn random(&mut self, buf: &mut [u8]);
+    /// the picture format the file really is (its first bytes), None for anything else
+    fn picture(&mut self, path: &Path) -> Option<&'static str>;
+    /// ImageMagick is installed (it makes the pictures in a new format)
+    fn imagemagick(&mut self) -> bool;
 }
 
 /// The real files.
 #[derive(Default)]
 pub struct Disk {
     metas: HashMap<PathBuf, Meta>,
+    pictures: HashMap<PathBuf, Option<&'static str>>,
+    magick: Option<bool>,
 }
 
 impl Facts for Disk {
@@ -127,11 +136,19 @@ impl Facts for Disk {
     fn random(&mut self, buf: &mut [u8]) {
         if getrandom::fill(buf).is_err() {
             // no random source: still different per file
-            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            let seed = nanos();
             for (i, b) in buf.iter_mut().enumerate() {
                 *b = (seed >> ((i % 16) * 8)) as u8 ^ (i as u8).wrapping_mul(97);
             }
         }
+    }
+    fn picture(&mut self, path: &Path) -> Option<&'static str> {
+        use crate::resize::magick::{read_head, sniff};
+        *self.pictures.entry(path.to_path_buf()).or_insert_with(|| read_head(path).ok().and_then(|head| sniff(&head)))
+    }
+    fn imagemagick(&mut self) -> bool {
+        // looked for once a window (running it on each keystroke would be slow)
+        *self.magick.get_or_insert_with(|| crate::resize::magick::find_tool().is_some())
     }
 }
 
@@ -396,6 +413,9 @@ pub fn list(selected: &[PathBuf], opts: &Options, limit: usize) -> Vec<Item> {
             if out.len() >= limit {
                 return out;
             }
+            if is_own_temp(&path) {
+                continue;
+            }
             if is_dir {
                 walk.push((path.clone(), depth + 1));
             }
@@ -405,22 +425,30 @@ pub fn list(selected: &[PathBuf], opts: &Options, limit: usize) -> Vec<Item> {
     out
 }
 
-/// The preview: one row per item Files and Folders let through.
+/// Archtoys' own hidden working files (an original kept for Undo, a picture
+/// being written): renaming one would lose it.
+fn is_own_temp(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| {
+        let n = n.as_encoded_bytes();
+        n.starts_with(b".archtoys-original-") || n.starts_with(b".archtoys-part-")
+    })
+}
+
+/// The preview: one row per item (the All tab lists everything selected).
+/// Files and Folders only say what can change.
 pub fn preview(items: &[Item], opts: &Options, facts: &mut dyn Facts) -> Vec<Row> {
     let find = finder(opts).ok();
     let mut rows = Vec::new();
     let mut count = 0u64;
     for (i, item) in items.iter().enumerate() {
-        if (item.is_dir && !opts.folders) || (!item.is_dir && !opts.files) {
-            continue;
-        }
+        let left_out = (item.is_dir && !opts.folders) || (!item.is_dir && !opts.files);
         let old = item.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let (before, target, after) = split(&old, item.is_dir, opts.part);
         let mut changed_part = None;
         let mut hit = false;
         // the part's unchanged start and end (bytes), around the matches
         let (mut head, mut tail) = (0, 0);
-        if !opts.search.is_empty() {
+        if !left_out && !opts.search.is_empty() {
             let matched = match &find {
                 Some(Finder::Pattern(re)) => re.is_match(target),
                 Some(Finder::Text(t)) => !text_matches(target, t, opts.case, false).is_empty(),
@@ -457,7 +485,7 @@ pub fn preview(items: &[Item], opts: &Options, facts: &mut dyn Facts) -> Vec<Row
                     None => target.to_string(),
                 });
             }
-        } else if opts.letters != Letters::AsIs {
+        } else if !left_out && opts.letters != Letters::AsIs {
             hit = letters(target, opts.letters) != target;
             if item.checked {
                 changed_part = Some(target.to_string());
@@ -477,10 +505,56 @@ pub fn preview(items: &[Item], opts: &Options, facts: &mut dyn Facts) -> Vec<Row
             None => old.clone(),
         };
         let renamed = item.checked && new != old;
-        rows.push(Row { item: i, old, new, renamed, hit: hit && (renamed || !item.checked), problem: None, mid });
+        let convert = if renamed && !item.is_dir { conversion(&old, &new, &item.path, facts) } else { None };
+        rows.push(Row { item: i, old, new, renamed, hit: hit && (renamed || !item.checked), problem: None, mid, convert });
     }
     find_problems(items, &mut rows);
+    for r in rows.iter_mut().filter(|r| r.problem.is_none()) {
+        if let Some((_, to)) = r.convert.filter(|_| !facts.imagemagick()) {
+            let why = format!("Making it a {} picture needs ImageMagick. Turn Image Resizer on in Archtoys to install it", label(to));
+            r.problem = Some(why);
+        }
+    }
     rows
+}
+
+/// A picture whose new name ends in another picture format's extension: (its real format,
+/// the new one). Not for a respelling (jpeg to jpg) or a file that isn't really a picture.
+fn conversion(old: &str, new: &str, path: &Path, facts: &mut dyn Facts) -> Option<(&'static str, &'static str)> {
+    let ext = |name: &str| name.rfind('.').filter(|&i| i > 0).map(|i| name[i + 1..].to_ascii_lowercase());
+    let to = ext(new)?;
+    if ext(old).as_deref() == Some(to.as_str()) {
+        return None;
+    }
+    let (target, _) = PICTURES.iter().find(|(_, exts)| exts.contains(&to.as_str()))?;
+    let real = facts.picture(path)?;
+    (real != *target).then_some((real, *target))
+}
+
+/// What converting the pictures means, under the preview ("" when none is):
+/// "2 pictures will be converted to JPG. See-through parts turn white."
+pub fn convert_note(rows: &[Row]) -> String {
+    let pairs: Vec<(&str, &str)> = rows.iter().filter(|r| r.renamed && r.problem.is_none()).filter_map(|r| r.convert).collect();
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let mut into: Vec<&str> = pairs.iter().map(|p| label(p.1)).collect();
+    into.sort_unstable();
+    into.dedup();
+    let n = pairs.len();
+    let what = if n == 1 { "1 picture will be".to_string() } else { format!("{n} pictures will be") };
+    let mut note = format!("{what} converted to {}.", into.join(" and "));
+    if pairs.iter().any(|(from, to)| *to == "JPEG" && !matches!(*from, "JPEG" | "BMP")) {
+        note.push_str(" See-through parts turn white.");
+    }
+    if pairs.iter().any(|(from, _)| matches!(*from, "GIF" | "WEBP")) {
+        note.push_str(" An animated one keeps only its first frame.");
+    }
+    let lossy: Vec<&str> = into.iter().copied().filter(|f| matches!(*f, "JPG" | "WebP" | "HEIC" | "AVIF")).collect();
+    if !lossy.is_empty() {
+        note.push_str(&format!(" {} loses a little quality.", lossy.join(" and ")));
+    }
+    note
 }
 
 fn folder_name(dir: &Path) -> String {
@@ -490,7 +564,6 @@ fn folder_name(dir: &Path) -> String {
 /// "Same new name as a.jpg and b.jpg", "A file with this name is already in Pictures"...
 fn find_problems(items: &[Item], rows: &mut [Row]) {
     let parent = |r: &Row| items[r.item].path.parent().map(Path::to_path_buf).unwrap_or_default();
-    // where each renamed one would go
     let mut targets: HashMap<PathBuf, Vec<usize>> = HashMap::new();
     let leaving: HashSet<PathBuf> = rows.iter().filter(|r| r.renamed).map(|r| items[r.item].path.clone()).collect();
     for (i, r) in rows.iter_mut().enumerate() {
@@ -498,7 +571,10 @@ fn find_problems(items: &[Item], rows: &mut [Row]) {
             continue;
         }
         let new = &r.new;
-        r.problem = if new.is_empty() || new.chars().all(|c| c == ' ') {
+        r.problem = if items[r.item].path.file_name().and_then(|n| n.to_str()).is_none() {
+            // its letters were shown as stand-ins: renaming would write those in
+            Some("This name has letters Archtoys can't read. Rename it in your file manager".into())
+        } else if new.is_empty() || new.chars().all(|c| c == ' ') {
             Some("The new name is empty".into())
         } else if new.contains('/') {
             Some("A name can't have a / in it".into())
@@ -558,11 +634,44 @@ pub struct Done {
     pub renamed: Vec<(PathBuf, PathBuf, usize)>,
     /// (name, why)
     pub failed: Vec<(String, String)>,
+    /// a picture made in a new format: (the new picture, where its original
+    /// is kept hidden, for Undo, until the Done window closes)
+    pub kept: Vec<(PathBuf, PathBuf)>,
 }
 
-/// Renames without ever replacing a file (renameat2 NOREPLACE; a
-/// filesystem without it gets a check just before).
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+/// What one job does.
+#[derive(Debug, Clone, PartialEq)]
+enum How {
+    Rename,
+    /// makes the picture in the new format (real format, new format)
+    Convert(&'static str, &'static str),
+    /// Undo of that: the kept original back, the new picture gone
+    Restore(PathBuf),
+}
+
+/// Makes a picture in another format with ImageMagick, as Image Resizer does:
+/// only its first frame, turned upright, its metadata kept, never over a file.
+fn convert_picture(src: &Path, to: &Path, from: &str, into: &str) -> std::io::Result<()> {
+    use crate::resize::magick::{find_tool, make_hidden, ON_WHITE};
+    let fail = |why: String| std::io::Error::other(why);
+    let tool = find_tool().ok_or_else(|| fail("ImageMagick isn't installed. Turn Image Resizer on in Archtoys to install it".into()))?;
+    let mut args: Vec<String> = ["-delete", "1--1", "-auto-orient"].map(String::from).into();
+    if into == "JPEG" {
+        args.extend(ON_WHITE.map(String::from));
+    }
+    let part = make_hidden(tool, src, from, &args, to, into, "ImageMagick couldn't make the new picture").map_err(fail)?;
+    rename_new(&part, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
+}
+
+fn nanos() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+}
+
+/// Renames without ever replacing a file (renameat2 NOREPLACE, or a check just before on a
+/// filesystem without it).
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let a = CString::new(from.as_os_str().as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
@@ -612,43 +721,85 @@ pub fn apply(items: &[Item], rows: &[Row]) -> Done {
         .map(|r| {
             let from = items[r.item].path.clone();
             let to = from.with_file_name(&r.new);
-            (items[r.item].depth, from, to)
+            let how = r.convert.map_or(How::Rename, |(real, into)| How::Convert(real, into));
+            (items[r.item].depth, from, to, how)
         })
         .collect();
     run(jobs, true)
 }
 
-/// Undo: every name back, folders first (their files' paths are under the old name).
-pub fn undo(done: &Done) -> Done {
-    run(done.renamed.iter().map(|(before, after, depth)| (*depth, after.clone(), before.clone())).collect(), false)
+/// Undo: every name back, folders first (their files' paths are under the old name), and each
+/// converted picture back to its original. One that can't go back stays kept, `forget` won't delete it.
+pub fn undo(done: &mut Done) -> Done {
+    let jobs = done.renamed.iter().map(|(before, after, depth)| {
+        let how = done.kept.iter().find(|(made, _)| made == after).map_or(How::Rename, |(_, kept)| How::Restore(kept.clone()));
+        (*depth, after.clone(), before.clone(), how)
+    });
+    let back = run(jobs.collect(), false);
+    done.kept.clear();
+    back
 }
 
-/// One depth at a time; in each, a name another file is still leaving goes
-/// through a temporary name first, so swaps and chains work.
-fn run(mut jobs: Vec<(usize, PathBuf, PathBuf)>, deepest_first: bool) -> Done {
+/// The Done window closed: the originals kept for Undo go. Each is where
+/// it was put, or in the folder a rename around it moved it to.
+pub fn forget(done: &Done) {
+    for (_, kept) in &done.kept {
+        let mut now = kept.clone();
+        // done.renamed is deepest first: a folder's own rename comes after its files'
+        for (before, after, _) in &done.renamed {
+            if let Some(rest) = now.strip_prefix(before).ok().filter(|r| !r.as_os_str().is_empty()) {
+                now = after.join(rest);
+            }
+        }
+        let _ = std::fs::remove_file(now);
+    }
+}
+
+/// One depth at a time. A name another file is still leaving goes through a temporary name first,
+/// so swaps and chains work. A converted picture always does: its original stays there for Undo.
+fn run(mut jobs: Vec<(usize, PathBuf, PathBuf, How)>, deepest_first: bool) -> Done {
     let mut done = Done::default();
     jobs.sort_by(|a, b| if deepest_first { b.0.cmp(&a.0) } else { a.0.cmp(&b.0) });
     let mut at = 0;
     while at < jobs.len() {
         let depth = jobs[at].0;
-        let level: Vec<(PathBuf, PathBuf)> = jobs[at..].iter().take_while(|j| j.0 == depth).map(|j| (j.1.clone(), j.2.clone())).collect();
+        let level: Vec<(PathBuf, PathBuf, How)> =
+            jobs[at..].iter().take_while(|j| j.0 == depth).map(|j| (j.1.clone(), j.2.clone(), j.3.clone())).collect();
         at += level.len();
-        let sources: HashSet<PathBuf> = level.iter().map(|(f, _)| f.clone()).collect();
+        let sources: HashSet<PathBuf> = level.iter().map(|(f, _, _)| f.clone()).collect();
         let mut moves = Vec::new();
-        for (n, (from, to)) in level.into_iter().enumerate() {
-            if sources.contains(&to) {
-                let tmp = from.with_file_name(format!(".archtoys-rename-{}-{n}", std::process::id()));
+        for (n, (from, to, how)) in level.into_iter().enumerate() {
+            let aside = matches!(how, How::Convert(..));
+            if aside || sources.contains(&to) {
+                let tmp = if aside {
+                    from.with_file_name(format!(".archtoys-original-{}-{}-{n}", std::process::id(), nanos()))
+                } else {
+                    from.with_file_name(format!(".archtoys-rename-{}-{n}", std::process::id()))
+                };
                 match rename_new(&from, &tmp) {
-                    Ok(()) => moves.push((from, tmp, to)),
+                    Ok(()) => moves.push((from, tmp, to, how)),
                     Err(err) => done.failed.push((name_of(&from), why(&err, from.parent().unwrap_or(&from)))),
                 }
             } else {
-                moves.push((from.clone(), from, to));
+                moves.push((from.clone(), from, to, how));
             }
         }
-        for (original, now, to) in moves {
-            match rename_new(&now, &to) {
-                Ok(()) => done.renamed.push((original, to, depth)),
+        for (original, now, to, how) in moves {
+            let result = match &how {
+                How::Rename => rename_new(&now, &to),
+                How::Convert(real, into) => convert_picture(&now, &to, real, into),
+                // the original back first: the new picture goes only once it's there
+                How::Restore(kept) => rename_new(kept, &to).map(|()| {
+                    let _ = std::fs::remove_file(&now);
+                }),
+            };
+            match result {
+                Ok(()) => {
+                    if matches!(how, How::Convert(..)) {
+                        done.kept.push((to.clone(), now));
+                    }
+                    done.renamed.push((original, to, depth));
+                }
                 Err(err) => {
                     if now != original {
                         let _ = rename_new(&now, &original);
@@ -680,6 +831,35 @@ mod tests {
         }
         fn random(&mut self, buf: &mut [u8]) {
             buf.iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
+        }
+        /// what its extension says, except a "fake" one
+        fn picture(&mut self, path: &Path) -> Option<&'static str> {
+            let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+            let name = path.file_name()?.to_string_lossy();
+            PICTURES.iter().find(|(_, exts)| exts.contains(&ext.as_str())).map(|(f, _)| *f).filter(|_| !name.starts_with("fake"))
+        }
+        fn imagemagick(&mut self) -> bool {
+            true
+        }
+    }
+
+    /// Fake, on a computer without ImageMagick.
+    struct NoMagick;
+    impl Facts for NoMagick {
+        fn meta(&mut self, path: &Path) -> Meta {
+            Fake.meta(path)
+        }
+        fn made(&mut self, path: &Path) -> Option<Stamp> {
+            Fake.made(path)
+        }
+        fn random(&mut self, buf: &mut [u8]) {
+            Fake.random(buf)
+        }
+        fn picture(&mut self, path: &Path) -> Option<&'static str> {
+            Fake.picture(path)
+        }
+        fn imagemagick(&mut self) -> bool {
+            false
         }
     }
 
@@ -829,6 +1009,7 @@ mod tests {
             hit: true,
             problem: None,
             mid: (0, 0),
+            convert: None,
         };
         // a and b swap, the folder and the file in it both change
         let rows = vec![row(0, "b.txt"), row(1, "a.txt"), row(2, "Lisbon"), row(3, "c2.txt")];
@@ -849,7 +1030,7 @@ mod tests {
         let gone = apply(&[item("nothere.txt", false, 0)], &[row(0, "x.txt")]);
         assert_eq!(gone.failed[0].1, "It was moved or deleted after the list was made");
         // Undo
-        let back = undo(&done);
+        let back = undo(&mut done.clone());
         assert!(back.failed.is_empty(), "{:?}", back.failed);
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a.txt");
         assert_eq!(std::fs::read_to_string(dir.join("Trip/c.txt")).unwrap(), "Trip/c.txt");
@@ -870,10 +1051,109 @@ mod tests {
         assert_eq!(all.len(), 4);
         assert_eq!(all.iter().map(|i| i.depth).max(), Some(2));
         assert_eq!(list(&[dir.join("A")], &opts, 2).len(), 2);
+        // nothing searched: All lists every item
+        assert_eq!(preview(&all, &opts, &mut Fake).len(), 4);
+        // Folders off: the folders stay in All, only the files change
         opts.folders = false;
         opts.search = "o".into();
         let rows = preview(&all, &opts, &mut Fake);
-        assert!(rows.iter().all(|r| !all[r.item].is_dir) && rows.len() == 2);
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|r| r.renamed != all[r.item].is_dir), "{rows:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_picture_extension_converts_a_real_picture() {
+        let opts = Options { search: "png".into(), replace: "jpg".into(), part: Part::Ext, ..Default::default() };
+        let rows = preview(&items(&["a.png", "b.PNG", "fake.png", "c.jpg"]), &opts, &mut Fake);
+        assert_eq!(news(&rows), ["a.jpg", "b.jpg", "fake.jpg", "c.jpg"]);
+        assert_eq!(rows.iter().map(|r| r.convert).collect::<Vec<_>>(), [Some(("PNG", "JPEG")), Some(("PNG", "JPEG")), None, None]);
+        assert_eq!(convert_note(&rows), "2 pictures will be converted to JPG. See-through parts turn white. JPG loses a little quality.");
+        // the same format spelled another way is only a new name
+        let opts = Options { search: "jpeg".into(), replace: "jpg".into(), part: Part::Ext, ..Default::default() };
+        assert_eq!(preview(&items(&["d.jpeg"]), &opts, &mut Fake)[0].convert, None);
+        let opts = Options { search: "gif".into(), replace: "png".into(), part: Part::Both, ..Default::default() };
+        let rows = preview(&items(&["moving.gif"]), &opts, &mut Fake);
+        assert_eq!(convert_note(&rows), "1 picture will be converted to PNG. An animated one keeps only its first frame.");
+        // without ImageMagick: a problem, so it's never just renamed
+        let rows = preview(&items(&["moving.gif"]), &opts, &mut NoMagick);
+        assert!(rows[0].problem.as_deref().is_some_and(|p| p.contains("needs ImageMagick")), "{rows:?}");
+        assert_eq!(convert_note(&rows), "");
+    }
+
+    #[test]
+    fn a_converted_picture_keeps_its_original_until_done_and_undo_brings_it_back() {
+        if crate::resize::magick::find_tool().is_none() {
+            eprintln!("no ImageMagick here: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("archtoys-rename-convert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::new(4, 4).save(dir.join("pic.png")).unwrap();
+        let list = vec![Item { path: dir.join("pic.png"), is_dir: false, depth: 0, checked: true }];
+        let opts = Options { search: "png".into(), replace: "jpg".into(), part: Part::Ext, ..Default::default() };
+        let rows = preview(&list, &opts, &mut Disk::default());
+        assert_eq!(rows[0].convert, Some(("PNG", "JPEG")));
+        let done = apply(&list, &rows);
+        assert!(done.failed.is_empty(), "{:?}", done.failed);
+        let jpg = std::fs::read(dir.join("pic.jpg")).unwrap();
+        assert!(jpg.starts_with(&[0xFF, 0xD8, 0xFF]));
+        assert!(!dir.join("pic.png").exists() && done.kept[0].1.exists());
+        // Undo: the original back, the new picture gone
+        let back = undo(&mut done.clone());
+        assert!(back.failed.is_empty(), "{:?}", back.failed);
+        assert!(dir.join("pic.png").exists() && !dir.join("pic.jpg").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // Done closed: the kept original goes
+        let done = apply(&list, &rows);
+        forget(&done);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>(), ["pic.jpg"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_that_isnt_utf8_is_no_longer_mangled() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("archtoys-rename-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let odd = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9 IMG.jpg"));
+        std::fs::write(&odd, "photo").unwrap();
+        std::fs::write(dir.join("plain IMG.jpg"), "photo").unwrap();
+        let list = list(&[odd.clone(), dir.join("plain IMG.jpg")], &Options::default(), 10);
+        let opts = Options { search: "IMG".into(), replace: "Photo".into(), ..Default::default() };
+        let rows = preview(&list, &opts, &mut Fake);
+        assert!(rows[0].problem.as_deref().is_some_and(|p| p.contains("can't read")), "{rows:?}");
+        assert_eq!(rows[1].problem, None);
+        let done = apply(&list, &rows);
+        assert_eq!(done.renamed.len(), 1);
+        assert!(odd.exists() && dir.join("plain Photo.jpg").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_original_that_undo_couldnt_put_back_is_no_longer_deleted() {
+        let dir = std::env::temp_dir().join(format!("archtoys-rename-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // pic.png was made pic.jpg, its original kept hidden, then a new pic.png came
+        let kept = dir.join(".archtoys-original-1-2-0");
+        std::fs::write(&kept, "the original").unwrap();
+        std::fs::write(dir.join("pic.jpg"), "the new picture").unwrap();
+        std::fs::write(dir.join("pic.png"), "someone else's").unwrap();
+        let mut done = Done {
+            renamed: vec![(dir.join("pic.png"), dir.join("pic.jpg"), 0)],
+            kept: vec![(dir.join("pic.jpg"), kept.clone())],
+            ..Default::default()
+        };
+        let back = undo(&mut done);
+        assert_eq!(back.failed.len(), 1);
+        // the Done window closes
+        forget(&done);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "the original");
+        assert_eq!(std::fs::read_to_string(dir.join("pic.png")).unwrap(), "someone else's");
+        assert_eq!(std::fs::read_to_string(dir.join("pic.jpg")).unwrap(), "the new picture");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -883,5 +1163,209 @@ mod tests {
         assert!(!pattern_error(&opts).is_empty());
         assert!(preview(&items(&["IMG_(1).jpg"]), &opts, &mut Fake).iter().all(|r| !r.renamed));
         assert_eq!(pattern_error(&Options { search: "IMG_(".into(), ..Default::default() }), "");
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+    use crate::hunt;
+
+    /// Facts at every edge: a date that can't be, the widest random bytes, any picture.
+    struct Odd;
+    impl Facts for Odd {
+        fn meta(&mut self, _: &Path) -> Meta {
+            Meta { taken: Some(Stamp::new(-5, 0, 0, 99, 99, 99, 9999)), camera: Some("$1 ${x} /\n".into()), size: Some((0, u32::MAX)) }
+        }
+        fn made(&mut self, _: &Path) -> Option<Stamp> {
+            None
+        }
+        fn random(&mut self, buf: &mut [u8]) {
+            buf.fill(0xff);
+        }
+        fn picture(&mut self, _: &Path) -> Option<&'static str> {
+            Some("PNG")
+        }
+        fn imagemagick(&mut self) -> bool {
+            false
+        }
+    }
+
+    const TEMPLATES: [&str; 6] = [
+        "${start=-9223372036854775808,increment=9223372036854775807,padding=20}",
+        "${rstringalnum=255}${rstringdigit=0}${rstringalpha=256}${ruuidv4}",
+        "$YYYY$YY$MMMM$MMM$MM$DDDD$DDD$DD$hh$mm$ss$fff$CAMERA_MODEL$WIDTH$HEIGHT",
+        "$1$$$0${",
+        "${padding=99999999999999999999}${start=}${=}${,,,}",
+        "a/b\0c",
+    ];
+
+    /// What a renamed row without a problem would be called: a real name.
+    fn sane(r: &Row) {
+        if r.renamed && r.problem.is_none() {
+            assert!(!r.new.is_empty() && r.new.len() <= 255 && !r.new.contains(['/', '\0']) && r.new != "." && r.new != "..", "{r:?}");
+        }
+    }
+
+    #[test]
+    fn the_preview_survives_hostile_names_patterns_and_variables() {
+        let items: Vec<Item> = hunt::names()
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| Item { path: Path::new("/nowhere").join(n), is_dir: i % 5 == 0, depth: i % 3, checked: i % 7 != 0 })
+            .collect();
+        let parts = [Part::Name, Part::Ext, Part::Both];
+        let letters = [Letters::AsIs, Letters::Lower, Letters::Upper, Letters::Sentence, Letters::Words];
+        let texts = hunt::texts();
+        for (i, text) in texts.iter().enumerate() {
+            let replace = if i % 3 == 0 { TEMPLATES[i % TEMPLATES.len()].to_string() } else { texts[(i * 7) % texts.len()].clone() };
+            // a long text searched in every name is slow: the first names are enough for it
+            let some = if text.len() > 1000 { &items[..4] } else { &items[..] };
+            let opts = Options {
+                search: if i % 17 == 0 { String::new() } else { text.clone() },
+                replace,
+                regex: i % 2 == 0,
+                all: i % 3 == 0,
+                case: i % 4 == 0,
+                number: i % 5 != 0,
+                part: parts[i % 3],
+                letters: letters[i % 5],
+                files: i % 11 != 0,
+                folders: i % 13 != 0,
+                subfolders: false,
+            };
+            let _ = pattern_error(&opts);
+            let rows = preview(some, &opts, &mut Odd);
+            rows.iter().for_each(sane);
+            rows.iter().for_each(|r| drop(r.parts()));
+            let _ = convert_note(&rows);
+        }
+    }
+
+    #[test]
+    fn counters_and_variables_survive_any_text() {
+        let path = Path::new("/nowhere/a.jpg");
+        for text in hunt::texts().iter().chain(TEMPLATES.iter().map(|t| t.to_string()).collect::<Vec<_>>().iter()) {
+            for count in [0, 1, u64::MAX] {
+                let _ = counter(text, count, &mut Odd);
+                let opts = Options { regex: count == 1, ..Default::default() };
+                let _ = expand(text, &opts, path, count, &mut Odd);
+            }
+        }
+    }
+
+    /// Every regular file under `root` (links not followed): its bytes, sorted.
+    fn contents(root: &Path) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut walk = vec![root.to_path_buf()];
+        while let Some(dir) = walk.pop() {
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => walk.push(e.path()),
+                    Ok(t) if t.is_file() => out.push(std::fs::read(e.path()).unwrap_or_default()),
+                    _ => {}
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn renames_on_a_hostile_tree_never_lose_or_overwrite_a_file() {
+        let root = std::env::temp_dir().join(format!("archtoys-hunt-rename-{}", std::process::id()));
+        hunt::tree(&root, 3000);
+        let mut before = contents(&root);
+        let opts = Options { letters: Letters::Upper, part: Part::Both, subfolders: true, ..Default::default() };
+        let started = std::time::Instant::now();
+        let items = list(std::slice::from_ref(&root), &opts, 5000);
+        assert!(items.len() <= 5000 && items.len() > 3000, "{}", items.len());
+        // the folder itself stays as it is: only what's in it
+        let items: Vec<Item> = items.into_iter().map(|i| Item { checked: i.depth > 0, ..i }).collect();
+        let rows = preview(&items, &opts, &mut Disk::default());
+        rows.iter().for_each(sane);
+        // meanwhile: one file is renamed by someone else, another's new name is taken
+        let moved = rows.iter().find(|r| r.renamed && r.problem.is_none() && !items[r.item].is_dir).unwrap();
+        std::fs::rename(&items[moved.item].path, root.join("moved away")).unwrap();
+        let taken = rows.iter().rev().find(|r| r.renamed && r.problem.is_none() && !items[r.item].is_dir).unwrap();
+        std::io::Write::write_all(&mut std::fs::File::create_new(items[taken.item].path.with_file_name(&taken.new)).unwrap(), b"intruder")
+            .unwrap();
+        before.push(b"intruder".to_vec());
+        before.sort();
+        let mut done = apply(&items, &rows);
+        assert!(done.failed.len() >= 2, "{:?}", done.failed);
+        assert_eq!(contents(&root), before, "a file was lost or written over");
+        let back = undo(&mut done);
+        assert!(back.failed.is_empty(), "{:?}", back.failed);
+        assert_eq!(contents(&root), before);
+        assert!(root.join("deep/d0/d1").is_dir() && root.join("wide/IMG_00042.jpg").exists());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        hunt::untree(&root);
+    }
+
+    #[test]
+    fn a_broken_picture_given_another_extension_keeps_its_name_and_bytes() {
+        if crate::resize::magick::find_tool().is_none() {
+            return eprintln!("no ImageMagick here: skipped");
+        }
+        let dir = std::env::temp_dir().join(format!("archtoys-hunt-convert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pictures = hunt::pictures();
+        let items: Vec<Item> = pictures
+            .iter()
+            .map(|(name, bytes)| {
+                std::fs::write(dir.join(name), bytes).unwrap();
+                Item { path: dir.join(name), is_dir: false, depth: 0, checked: true }
+            })
+            .collect();
+        // every extension made .webp (.png for a WebP one): each real picture start is converted
+        let opts = Options {
+            search: r"^(png|jpg|gif|bmp|tif|heic)$".into(),
+            regex: true,
+            replace: "webp".into(),
+            part: Part::Ext,
+            ..Default::default()
+        };
+        let mut rows = preview(&items, &opts, &mut Disk::default());
+        let webp = Options { search: "webp".into(), replace: "png".into(), part: Part::Ext, ..Default::default() };
+        let more = preview(&items, &webp, &mut Disk::default());
+        for (r, m) in rows.iter_mut().zip(more) {
+            if m.renamed {
+                *r = m;
+            }
+        }
+        assert!(rows.iter().filter(|r| r.convert.is_some()).count() > 10);
+        let mut done = apply(&items, &rows);
+        for (name, bytes) in &pictures {
+            let still = std::fs::read(dir.join(name));
+            let converted = done.renamed.iter().any(|(b, _, _)| b == &dir.join(name));
+            assert!(converted || still.as_deref().ok() == Some(&bytes[..]), "{name} was lost");
+        }
+        undo(&mut done);
+        forget(&done);
+        // every picture is back as it was, and nothing hidden is left
+        for (name, bytes) in &pictures {
+            assert_eq!(std::fs::read(dir.join(name)).ok().as_deref(), Some(&bytes[..]), "{name}");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), pictures.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_kept_original_is_no_longer_listed_for_a_second_rename() {
+        // pic.jpg was converted, its original kept hidden while Done is open
+        let dir = std::env::temp_dir().join(format!("archtoys-own-temp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["pic.jpg", ".archtoys-original-1-2-0", ".archtoys-part-1-0", ".hidden"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let opts = Options { subfolders: true, ..Options::default() };
+        let names: Vec<String> = list(std::slice::from_ref(&dir), &opts, 100)
+            .iter()
+            .skip(1)
+            .map(|i| i.path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, [".hidden", "pic.jpg"]);
     }
 }

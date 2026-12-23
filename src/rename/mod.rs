@@ -5,14 +5,17 @@
 pub mod engine;
 pub mod menus;
 pub mod meta;
+pub mod spr;
 
-use crate::{AppWindow, RenameDone, RenameFailure, RenamePreset, RenameRow, RenameWindow, Renamer};
+use crate::{AppWindow, RenameDone, RenameFailure, RenameFound, RenamePreset, RenameRow, RenameWindow, Renamer};
 use engine::{Disk, Item, Letters, Options, Part, Row};
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A saved search and its replacement (Save preset in Patterns and variables).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -67,6 +70,8 @@ struct Win {
     listed_subfolders: bool,
     rows: Vec<Row>,
     facts: Disk,
+    /// S.P.R's suggestions, best first
+    found: Vec<spr::Found>,
 }
 
 thread_local! {
@@ -79,6 +84,8 @@ thread_local! {
 
 /// A huge folder with Subfolders on can't freeze the window.
 const LIMIT: usize = 5000;
+/// Which window S.P.R's answer is for (a newer one may have opened meanwhile).
+static SPR_RUN: AtomicU64 = AtomicU64::new(0);
 const WEEK: u64 = 7 * 24 * 3600;
 
 fn main_ui() -> Option<AppWindow> {
@@ -268,16 +275,16 @@ fn refresh() {
         let mut guard = cell.borrow_mut();
         let Some(win) = guard.as_mut() else { return };
         let w = win.window.clone_strong();
+        // S.P.R's text follows Use patterns (a pattern gets it escaped)
+        if w.get_spr() {
+            w.set_search(spr_search(&w.get_spr_text(), w.get_use_patterns()).into());
+        }
         let opts = opts_from(&w);
         if opts.subfolders != win.listed_subfolders {
-            let ticked: Vec<(PathBuf, bool)> = win.items.iter().map(|i| (i.path.clone(), i.checked)).collect();
-            win.items = engine::list(&win.selected, &opts, LIMIT);
-            for item in &mut win.items {
-                if let Some((_, on)) = ticked.iter().find(|(p, _)| *p == item.path) {
-                    item.checked = *on;
-                }
-            }
+            win.items = relist(&win.items, &win.selected, &opts);
             win.listed_subfolders = opts.subfolders;
+            // what S.P.R looks at changed with it
+            spr_start(win.selected.clone(), opts.subfolders);
         }
         w.set_pattern_error(engine::pattern_error(&opts).into());
         win.rows = engine::preview(&win.items, &opts, &mut win.facts);
@@ -310,6 +317,7 @@ fn refresh() {
         w.set_unchecked(ui_rows.iter().filter(|r| !r.checked).count() as i32);
         w.set_renaming(count as i32);
         w.set_problems(problems.len() as i32);
+        w.set_convert_note(engine::convert_note(&win.rows).into());
         // Problems closes up when the last one is fixed
         if problems.is_empty() && w.get_tab() == 2 {
             w.set_tab(1);
@@ -318,6 +326,19 @@ fn refresh() {
         set_rows(&w.get_renamed_rows(), renaming, |m| w.set_renamed_rows(m));
         set_rows(&w.get_problem_rows(), problems, |m| w.set_problem_rows(m));
     });
+}
+
+/// The list again (Subfolders switched): what was unticked stays unticked.
+fn relist(old: &[Item], selected: &[PathBuf], opts: &Options) -> Vec<Item> {
+    // a map: 10,000 selected files took a second a click looked up one by one
+    let ticked: HashMap<&Path, bool> = old.iter().map(|i| (i.path.as_path(), i.checked)).collect();
+    let mut items = engine::list(selected, opts, LIMIT);
+    for item in &mut items {
+        if let Some(&on) = ticked.get(item.path.as_path()) {
+            item.checked = on;
+        }
+    }
+    items
 }
 
 /// Updates a list in place (the scroll position stays while typing).
@@ -400,11 +421,24 @@ pub fn start(files: Vec<String>) {
         with_win(|w| {
             w.set_search(p.search.into());
             w.set_replace(p.replace.into());
+            w.set_spr(false);
         });
         refresh();
     });
     w.on_pick_recent(|menu, text| {
-        with_win(|w| if menu == 1 { w.set_search(text) } else { w.set_replace(text) });
+        with_win(|w| {
+            if menu == 1 {
+                w.set_search(text);
+                w.set_spr(false);
+            } else {
+                w.set_replace(text);
+            }
+        });
+        refresh();
+    });
+    w.on_pick_found(|i| {
+        let Some(found) = WIN.with(|cell| cell.borrow().as_ref().and_then(|win| win.found.get(i as usize).cloned())) else { return };
+        with_win(|w| spr_fill(w, &found));
         refresh();
     });
     w.on_save_preset(|name| {
@@ -442,11 +476,88 @@ pub fn start(files: Vec<String>) {
     let _ = w.show();
     let subfolders = w.get_subfolders();
     let items = engine::list(&selected, &opts_from(&w), LIMIT);
+    spr_start(selected.clone(), subfolders);
     WIN.with(|cell| {
-        *cell.borrow_mut() =
-            Some(Win { window: w, selected, items, listed_subfolders: subfolders, rows: Vec::new(), facts: Disk::default() })
+        *cell.borrow_mut() = Some(Win {
+            window: w,
+            selected,
+            items,
+            listed_subfolders: subfolders,
+            rows: Vec::new(),
+            facts: Disk::default(),
+            found: Vec::new(),
+        })
     });
     refresh();
+}
+
+/// S.P.R looks at the names away from the window: a big folder takes a while.
+/// Inside the selected folders only with Subfolders on.
+fn spr_start(selected: Vec<PathBuf>, subfolders: bool) {
+    let run = SPR_RUN.fetch_add(1, Ordering::Relaxed) + 1;
+    std::thread::spawn(move || {
+        let found = spr::find(&spr::names(&selected, spr::MAX_NAMES, spr::depth(subfolders)));
+        let _ = slint::invoke_from_event_loop(move || spr_found(run, found));
+    });
+}
+
+/// S.P.R's answer: its suggestions under the arrow, and the best one in
+/// Search for when nothing was typed there meanwhile (the preview then opens
+/// on Renamed). What it filled in before is swapped for the new best, or
+/// taken out when there's none.
+fn spr_found(run: u64, found: Vec<spr::Found>) {
+    if SPR_RUN.load(Ordering::Relaxed) != run {
+        return;
+    }
+    let filled = with_win(|w| {
+        let list: Vec<RenameFound> =
+            found.iter().map(|f| RenameFound { text: f.text.as_str().into(), count: format!("{} names", f.count).into() }).collect();
+        w.set_found(ModelRc::new(VecModel::from(list)));
+        let by_spr = w.get_spr();
+        let best = spr_best(&found, &w.get_search(), by_spr);
+        if let Some(best) = best {
+            spr_fill(w, best);
+            w.set_spr_shine(true);
+            if !by_spr {
+                w.set_tab(1);
+            }
+        } else if by_spr {
+            w.set_search(SharedString::new());
+            w.set_spr(false);
+        }
+        best.is_some() || by_spr
+    });
+    WIN.with(|cell| {
+        if let Some(win) = cell.borrow_mut().as_mut() {
+            win.found = found;
+        }
+    });
+    if filled == Some(true) {
+        refresh();
+    }
+}
+
+/// What S.P.R puts in Search for: its best pattern, unless something was
+/// typed there first (what it filled in itself it may swap). With one the
+/// preview opens on Renamed, else it stays on All.
+fn spr_best<'a>(found: &'a [spr::Found], search: &str, by_spr: bool) -> Option<&'a spr::Found> {
+    found.first().filter(|_| search.is_empty() || by_spr)
+}
+
+/// One of S.P.R's patterns in Search for, with its stars (a pattern search gets it as plain text).
+fn spr_fill(w: &RenameWindow, found: &spr::Found) {
+    w.set_search(spr_search(&found.text, w.get_use_patterns()).into());
+    w.set_spr(true);
+    w.set_spr_text(found.text.as_str().into());
+    w.set_spr_why(found.why.as_str().into());
+}
+
+fn spr_search(text: &str, patterns: bool) -> String {
+    if patterns {
+        regex_lite::escape(text)
+    } else {
+        text.to_string()
+    }
 }
 
 fn with_win<R>(f: impl FnOnce(&RenameWindow) -> R) -> Option<R> {
@@ -461,7 +572,6 @@ fn rename_now() {
     else {
         return;
     };
-    let done = engine::apply(&items, &rows);
     remember(&opts.search, &opts.replace);
     with_state(|s| {
         s.last = Options { search: String::new(), replace: String::new(), ..opts };
@@ -472,7 +582,11 @@ fn rename_now() {
     }
     persist();
     close();
-    show_done(done);
+    // ImageMagick takes a while a picture: the renames run away from the window
+    std::thread::spawn(move || {
+        let done = engine::apply(&items, &rows);
+        let _ = slint::invoke_from_event_loop(move || show_done(done));
+    });
 }
 
 // ---- Done (mockup 04) ----
@@ -505,7 +619,20 @@ fn failures(failed: &[(String, String)]) -> ModelRc<RenameFailure> {
     ))
 }
 
+/// Closes the Done window: the originals of the pictures made anew go then.
+/// shortcut: quitting Archtoys with it open leaves them as hidden files, a
+/// cleanup at the next start if people find them.
+fn close_done() {
+    DONE.with(|d| {
+        if let Some((w, done)) = d.borrow_mut().take() {
+            let _ = w.hide();
+            engine::forget(&done);
+        }
+    })
+}
+
 fn show_done(done: engine::Done) {
+    close_done();
     let Ok(w) = RenameDone::new() else { return };
     skin!(w);
     if done.renamed.is_empty() {
@@ -516,37 +643,36 @@ fn show_done(done: engine::Done) {
     }
     w.set_renamed(done.renamed.len() as i32);
     w.set_failures(failures(&done.failed));
-    let close_done = || {
-        DONE.with(|d| {
-            if let Some((w, _)) = d.borrow_mut().take() {
-                let _ = w.hide();
-            }
-        })
-    };
     w.on_done(close_done);
-    w.window().on_close_requested(move || {
+    w.window().on_close_requested(|| {
         close_done();
         slint::CloseRequestResponse::HideWindow
     });
     w.on_undo(|| {
         DONE.with(|d| {
-            let d = d.borrow();
-            let Some((w, done)) = d.as_ref() else { return };
-            let back = engine::undo(done);
-            w.set_heading(names_text(&back.renamed, "Put back").into());
+            let mut d = d.borrow_mut();
+            let Some((w, done)) = d.as_mut().filter(|(w, _)| !w.get_undone()) else { return };
+            // from now on Done is about the names put back (Show in Files selects them)
+            *done = engine::undo(done);
+            w.set_heading(names_text(&done.renamed, "Put back").into());
             w.set_line(String::new().into());
-            w.set_failures(failures(&back.failed));
+            w.set_failures(failures(&done.failed));
             w.set_undone(true);
         });
     });
     w.on_show(|| {
-        let paths: Vec<PathBuf> = DONE.with(|d| {
-            d.borrow().as_ref().map(|(_, done)| done.renamed.iter().filter(|r| r.2 == 0).map(|r| r.1.clone()).collect()).unwrap_or_default()
-        });
+        let paths = DONE.with(|d| d.borrow().as_ref().map(|(_, done)| to_show(done)).unwrap_or_default());
         std::thread::spawn(move || show_in_files(&paths));
     });
     let _ = w.show();
     DONE.with(|d| *d.borrow_mut() = Some((w, done)));
+}
+
+/// What Show in Files selects: the renamed ones nearest the top (the files
+/// inside a selected folder when the folder kept its name).
+fn to_show(done: &engine::Done) -> Vec<PathBuf> {
+    let top = done.renamed.iter().map(|r| r.2).min().unwrap_or(0);
+    done.renamed.iter().filter(|r| r.2 == top).map(|r| r.1.clone()).collect()
 }
 
 /// The file manager with the renamed files selected (FileManager1), else their folder.
@@ -584,6 +710,66 @@ fn uri_path(path: &Path) -> String {
     s
 }
 
+/// `archtoys --rename-speed` (the release benchmark, v1.2.0): on made-up
+/// empty files, the preview and the rename of 100, 1,000 and 10,000 files
+/// (timed apart), a folder 12 deep with Subfolders on, and S.P.R on it and
+/// on names sharing many patterns. Returns (what, ms) and the peak memory (KB).
+pub fn speed_report() -> (Vec<(String, f64)>, u64) {
+    use std::time::Instant;
+    let ms = |start: Instant| start.elapsed().as_secs_f64() * 1e3;
+    let root = std::env::temp_dir().join(format!("archtoys-rename-speed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut lines = Vec::new();
+    let opts = Options { search: "IMG".into(), replace: "Trip".into(), ..Options::default() };
+    for n in [100, 1_000, 10_000] {
+        let dir = root.join(n.to_string());
+        let _ = std::fs::create_dir_all(&dir);
+        let files: Vec<PathBuf> = (0..n).map(|i| dir.join(format!("IMG_{i:05}.jpg"))).collect();
+        for f in &files {
+            let _ = std::fs::write(f, b"");
+        }
+        let items = engine::list(&files, &opts, usize::MAX);
+        let start = Instant::now();
+        let rows = engine::preview(&items, &opts, &mut Disk::default());
+        lines.push((format!("preview of {n} files"), ms(start)));
+        let start = Instant::now();
+        std::hint::black_box(engine::apply(&items, &rows));
+        lines.push((format!("rename of {n} files"), ms(start)));
+    }
+    // 12 folders, one in the other, 100 files in each
+    let deep = root.join("deep");
+    let mut at = deep.clone();
+    for level in 1..=12 {
+        let _ = std::fs::create_dir_all(&at);
+        for i in 0..100 {
+            let _ = std::fs::write(at.join(format!("Screenshot_2026-12-{level:02}_{i:04}.png")), b"");
+        }
+        at = at.join(format!("level {level}"));
+    }
+    let deep_opts = Options { search: "Screenshot".into(), replace: "Desktop".into(), subfolders: true, ..Options::default() };
+    let start = Instant::now();
+    let items = engine::list(std::slice::from_ref(&deep), &deep_opts, LIMIT);
+    std::hint::black_box(engine::preview(&items, &deep_opts, &mut Disk::default()));
+    lines.push(("list and preview of a folder 12 deep (1200 files, Subfolders on)".into(), ms(start)));
+    let start = Instant::now();
+    std::hint::black_box(spr::find(&spr::names(std::slice::from_ref(&deep), spr::MAX_NAMES, spr::MAX_DEPTH)));
+    lines.push(("S.P.R on that folder".into(), ms(start)));
+    // 40 words they start with, 27 years of months and days, 25 words in the middle
+    let word = |k: usize| format!("{}{}cam", (b'a' + (k / 26 % 26) as u8) as char, (b'a' + (k % 26) as u8) as char);
+    let names: Vec<(String, bool)> = (0..spr::MAX_NAMES)
+        .map(|i| (format!("{} {}-{:02}-{:02} {} {i}.jpg", word(i % 40), 2000 + i % 27, 1 + i % 12, 1 + i % 28, word(100 + i % 25)), false))
+        .collect();
+    let start = Instant::now();
+    std::hint::black_box(spr::find(&names));
+    lines.push((format!("S.P.R on {} names sharing many patterns", names.len()), ms(start)));
+    let _ = std::fs::remove_dir_all(&root);
+    let peak = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("VmHWM:").and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())))
+        .unwrap_or(0);
+    (lines, peak)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,6 +788,19 @@ mod tests {
     }
 
     #[test]
+    fn s_p_r_fills_an_empty_search_only() {
+        let found = spr::find(&[("IMG_1.jpg".to_string(), false), ("IMG_2.jpg".to_string(), false)]);
+        assert_eq!(spr_best(&found, "", false).map(|f| f.text.as_str()), Some("IMG"));
+        // typed first: left alone (and the preview stays on the tab it's on)
+        assert_eq!(spr_best(&found, "trip", false), None);
+        // filled in by S.P.R (Subfolders switched): swapped for the new best
+        assert_eq!(spr_best(&found, "Screenshot", true).map(|f| f.text.as_str()), Some("IMG"));
+        // nothing found: the field stays empty, the preview on All
+        assert_eq!(spr_best(&[], "", false), None);
+        assert_eq!(spr_best(&[], "IMG", true), None);
+    }
+
+    #[test]
     fn done_reads_like_the_mockup() {
         let renamed = vec![
             (PathBuf::from("/p/Pictures/IMG_2041.jpg"), PathBuf::from("/p/Pictures/Lisbon 2026-08-12 001.jpg"), 0),
@@ -610,5 +809,53 @@ mod tests {
         assert_eq!(done_line(&renamed), "In Pictures, from IMG_2041.jpg to Lisbon 2026-08-12 001.jpg and on");
         assert_eq!(names_text(&renamed, "Renamed"), "Renamed 2 files");
         assert_eq!(uri_path(Path::new("/a b/ü#.jpg")), "/a%20b/%C3%BC%23.jpg");
+    }
+
+    #[test]
+    fn show_in_files_selects_the_files_renamed_inside_a_folder() {
+        // Subfolders on, the selected folder kept its name: only its files were renamed
+        let done = engine::Done {
+            renamed: vec![
+                (PathBuf::from("/p/Trip/IMG_1.jpg"), PathBuf::from("/p/Trip/Lisbon 1.jpg"), 1),
+                (PathBuf::from("/p/Trip/day 2/IMG_2.jpg"), PathBuf::from("/p/Trip/day 2/Lisbon 2.jpg"), 2),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(to_show(&done), vec![PathBuf::from("/p/Trip/Lisbon 1.jpg")]);
+    }
+
+    #[test]
+    fn show_in_files_after_undo_selects_the_names_put_back() {
+        let dir = std::env::temp_dir().join(format!("archtoys-rename-show-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("IMG_1.jpg");
+        std::fs::write(&file, b"x").unwrap();
+        let opts = Options { search: "IMG".into(), replace: "Trip".into(), ..Options::default() };
+        let items = engine::list(std::slice::from_ref(&file), &opts, LIMIT);
+        let mut done = engine::apply(&items, &engine::preview(&items, &opts, &mut Disk::default()));
+        assert_eq!(to_show(&done), vec![dir.join("Trip_1.jpg")]);
+        // what the Done window's Undo does
+        done = engine::undo(&mut done);
+        assert_eq!(to_show(&done), vec![file]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn subfolders_on_a_big_selection_no_longer_freezes_the_window() {
+        let selected: Vec<PathBuf> = (0..20_000).map(|i| PathBuf::from(format!("/nowhere/Lisbon 2026/IMG_{i:05}.jpg"))).collect();
+        let mut old = engine::list(&selected, &Options::default(), LIMIT);
+        for item in old.iter_mut().step_by(3) {
+            item.checked = false;
+        }
+        let start = std::time::Instant::now();
+        let items = relist(&old, &selected, &Options { subfolders: true, ..Options::default() });
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+        assert_eq!(items, old);
+    }
+
+    #[test]
+    fn s_p_r_text_follows_use_patterns() {
+        assert_eq!(spr_search("2026-12", true), "2026\\-12");
+        assert_eq!(spr_search("2026-12", false), "2026-12");
     }
 }

@@ -1,10 +1,7 @@
-//! PowerRename in the file managers' right-click menus (mockup 05): one
-//! "PowerRename" entry for files and folders in Dolphin, Thunar,
-//! Nautilus (a script, under Scripts) and Nemo. Each runs
-//! `archtoys --rename FILES`. Turning it off removes them all.
+//! PowerRename's entry in the file managers' right-click menus (Dolphin, Thunar, Nemo, and a Nautilus script).
 
 use crate::resize::menus::{
-    data_dir, desktop_quote, installed, shell_words, thunar_edit, thunar_merge_id, thunar_remove_id, write, xml_escape,
+    data_dir, desktop_words, installed, shell_words, thunar_edit, thunar_merge_id, thunar_remove_id, write, xml_escape,
 };
 
 const DOLPHIN: &str = "kio/servicemenus/archtoys-powerrename.desktop";
@@ -18,7 +15,7 @@ pub fn dolphin_file(program: &[String]) -> String {
         "{NOTE}\n[Desktop Entry]\nType=Service\nMimeType=all/all;\n\
          X-KDE-ServiceTypes=KonqPopupMenu/Plugin\nIcon=archtoys\nActions=rename;\n\n\
          [Desktop Action rename]\nName=PowerRename\nIcon=archtoys\nExec={} --rename %F\n",
-        program.iter().map(|w| desktop_quote(w)).collect::<Vec<_>>().join(" ")
+        desktop_words(program)
     )
 }
 
@@ -49,7 +46,7 @@ pub fn nemo_action(program: &[String]) -> String {
     )
 }
 
-/// Adds the entry to the file managers this computer has (all of them when it has none).
+/// Installs in the file managers found, or in all of them when none is found.
 pub fn install() -> Result<(), String> {
     let program = crate::sandbox::launch_command();
     let found: Vec<&str> = ["dolphin", "thunar", "nautilus", "nemo"].into_iter().filter(|p| installed(p)).collect();
@@ -91,7 +88,7 @@ mod tests {
         let both = thunar_merge_id(&resizer, &thunar_action(&p), THUNAR_ID);
         assert!(both.contains("<command>'/opt/My Apps/archtoys' --rename %F</command>"));
         assert!(both.contains("Resize to 25%"));
-        // again: replaced, not doubled; off: Image Resizer's stay
+        // run again: replaced, not doubled. Off: Image Resizer's stay
         assert_eq!(thunar_merge_id(&both, &thunar_action(&p), THUNAR_ID).matches("PowerRename</name>").count(), 1);
         assert_eq!(thunar_remove_id(&both, THUNAR_ID), resizer);
     }

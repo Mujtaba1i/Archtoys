@@ -1,7 +1,5 @@
-//! What PowerRename's variables read from a file: when a photo was taken and
-//! with which camera (EXIF, in JPEG and TIFF-based files such as DNG, NEF,
-//! CR2 and ARW), and a picture's size (PNG, JPEG, GIF, WebP, BMP, TIFF). Only
-//! the start of the file is read.
+//! What PowerRename's variables read from a file: EXIF date taken and camera (JPEG and
+//! TIFF-based raws) and a picture's size. Only the start of the file is read.
 //! shortcut: HEIC/AVIF and PNG's eXIf aren't read (their date falls back to the file's), add them if people ask.
 
 use std::io::Read;
@@ -257,7 +255,7 @@ mod tests {
             t.extend_from_slice(&count.to_le_bytes());
             t.extend_from_slice(&value.to_le_bytes());
         };
-        // IFD0 ends at 8 + 2 + 24 + 4 = 38; Model at 38, Exif IFD at 46
+        // IFD0 ends at 8 + 2 + 24 + 4 = 38, Model at 38, Exif IFD at 46
         entry(&mut t, 0x0110, 2, model.len() as u32, 38);
         entry(&mut t, 0x8769, 4, 1, 46);
         t.extend_from_slice(&0u32.to_le_bytes());
@@ -314,5 +312,51 @@ mod tests {
         assert_eq!(weekday(1970, 1, 1), 4);
         assert_eq!(weekday(2026, 12, 18), 5);
         assert_eq!(weekday(2000, 2, 29), 2);
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+    use crate::hunt;
+
+    #[test]
+    fn photo_details_survive_broken_and_hostile_files() {
+        for bytes in hunt::files() {
+            let _ = parse(&bytes);
+        }
+        let mut rng = hunt::Rng::new(0x3e7a);
+        for (_, bytes) in hunt::pictures() {
+            let _ = parse(&bytes);
+            // the start of each, with every later byte changed at random
+            for _ in 0..50 {
+                let mut b = bytes.clone();
+                let n = rng.below(64) as usize;
+                b.extend(rng.bytes(n));
+                for _ in 0..4 {
+                    let at = rng.below(b.len() as u64) as usize;
+                    if at >= 4 {
+                        b[at] = rng.next() as u8;
+                    }
+                }
+                let _ = parse(&b);
+            }
+        }
+        // EXIF in a JPEG, and TIFF blocks, made of random entries pointing anywhere
+        for i in 0..3000 {
+            let mut t = if i % 2 == 0 { b"II*\0".to_vec() } else { b"MM\0*".to_vec() };
+            let n = 4 + rng.below(200) as usize;
+            t.extend(rng.bytes(n));
+            let _ = parse(&t);
+            let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1, ((t.len() + 8) >> 8) as u8, (t.len() + 8) as u8];
+            jpeg.extend_from_slice(b"Exif\0\0");
+            jpeg.extend(&t);
+            let _ = parse(&jpeg);
+        }
+        for text in hunt::texts() {
+            let _ = exif_date(&text);
+        }
+        let _ = read(Path::new("/nowhere/at/all.jpg"));
+        let _ = read(Path::new("/"));
     }
 }
