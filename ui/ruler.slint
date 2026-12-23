@@ -1,6 +1,6 @@
-// The Screen Ruler (v0.7.4): what it draws over the frozen screen (the lines,
-// the boxes, their sizes and the toolbar), the drawing of the latest
-// measurement, and its page. Rust (ruler/) works out every position.
+// The Screen Ruler: what it draws over the frozen screen (the lines, the boxes, their sizes and
+// the toolbar), the drawing of the latest measurement, and its page. Rust (ruler/) works out
+// every position.
 import { ScrollView } from "std-widgets.slint";
 import { Skin, RingGlow, CardButton, CopyIcon, SectionLabel, EmptyState } from "common.slint";
 
@@ -136,7 +136,7 @@ export component RulerOverlay inherits Rectangle {
     in property <length> box-y;
     in property <length> box-w;
     in property <length> box-h;
-    // its 8 handles: the box can be moved and resized after drawing (v1.0.0, issue #56)
+    // its 8 handles: the box can be moved and resized after drawing (issue #56)
     in property <bool> handles;
     in property <int> tolerance;
     // − and + buttons for the tolerance, else the scroll wheel

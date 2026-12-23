@@ -1,6 +1,5 @@
-//! The Screen Ruler on the frozen screen (`freeze.rs`): the lines from the
-//! mouse to the nearest edges (Spacing, Horizontal, Vertical), the boxes
-//! (Bounds, up to 3), the tolerance, and copying the sizes.
+//! The Screen Ruler on the frozen screen (`freeze.rs`): lines to the nearest edges,
+//! or up to 3 boxes in Bounds.
 
 use super::logic::{self, Mode, Size, Unit};
 use crate::freeze::{self, Aside, Layout, Session, Toy};
@@ -11,22 +10,22 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// What the ruler opens with (the settings, and the lines' color).
 pub(crate) struct Start {
     pub mode: Mode,
     pub tolerance: i32,
-    /// − and + buttons for the tolerance, else the scroll wheel
+    /// tolerance − and + buttons, else the scroll wheel
     pub buttons: bool,
     pub unit: Unit,
     pub line: crate::color::Rgb,
-    /// the app's theme (Skin's dark-t: 1 dark, 0 light): the frozen screen's windows don't have it
+    /// Skin's dark-t (1 dark, 0 light): the frozen screen's windows don't have the app's theme
     pub dark: f32,
-    /// a measure may go on past its screen's edge (Settings, with several screens)
+    /// a measure may go past its screen's edge
     pub cross: bool,
+    /// sizes in scaled pixels, each screen at its own scale
+    pub logical: bool,
 }
 
-/// A box measured in Bounds: on window `i`, its corners in screenshot
-/// pixels, and its size in screen pixels.
+/// Corners in screenshot pixels, size in screen pixels (scaled when that's on).
 #[derive(Clone, Copy, Debug)]
 struct Shape {
     i: usize,
@@ -37,8 +36,7 @@ struct Shape {
     size: Size,
 }
 
-/// What the lines measure now: on window `i`, the edges found (left, right,
-/// top, bottom, inclusive) around the point, all in screenshot pixels.
+/// Point and edges (left, right, top, bottom, inclusive) in screenshot pixels.
 #[derive(Clone, Copy, Debug)]
 struct Reach {
     i: usize,
@@ -55,19 +53,20 @@ struct State {
     line: Color,
     dark: f32,
     cross: bool,
+    logical: bool,
     aside: Aside,
-    /// the measuring point (Spacing, Horizontal, Vertical), screenshot pixels
+    /// screenshot pixels
     point: Cell<Option<(i32, i32)>>,
     reach: Cell<Option<Reach>>,
     kept: RefCell<Vec<Shape>>,
     current: Cell<Option<Shape>>,
-    /// mm per screen pixel of each window's monitor, once asked (None inside: it doesn't say)
+    /// per window, once asked (inner None: the monitor gives no size)
     mm: RefCell<Vec<Option<Option<f32>>>>,
     toast: Cell<u64>,
 }
 
 thread_local! {
-    /// The running ruler, for the windows' own buttons (UI thread only).
+    /// for the windows' own buttons
     static CURRENT: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
 }
 
@@ -75,7 +74,7 @@ struct Measure {
     state: Rc<State>,
 }
 
-/// Shows the frozen screen for measuring. UI thread only.
+/// UI thread only.
 pub(crate) fn show(ui_weak: slint::Weak<crate::AppWindow>, shot: freeze::Screenshot, start: Start, aside: Aside) {
     let (r, g, b) = start.line;
     let state = Rc::new(State {
@@ -86,6 +85,7 @@ pub(crate) fn show(ui_weak: slint::Weak<crate::AppWindow>, shot: freeze::Screens
         line: Color::from_rgb_u8(r, g, b),
         dark: start.dark,
         cross: start.cross,
+        logical: start.logical,
         aside,
         point: Cell::new(None),
         reach: Cell::new(None),
@@ -104,7 +104,6 @@ pub(crate) fn show(ui_weak: slint::Weak<crate::AppWindow>, shot: freeze::Screens
     freeze::show(ui_weak, Rc::new(Measure { state }), shot, fallback);
 }
 
-/// Runs `f` with the running frozen screen and ruler, if any.
 fn with(f: impl FnOnce(&Rc<Session>, &Rc<State>)) {
     let state = CURRENT.with(|c| c.borrow().clone());
     if let (Some(session), Some(state)) = (freeze::active(), state) {
@@ -115,7 +114,7 @@ fn with(f: impl FnOnce(&Rc<Session>, &Rc<State>)) {
 }
 
 impl State {
-    /// A size's pill: bare pixels as in mockup 18 ("2320 × 368"), else with its unit.
+    /// Bare pixels as in mockup 18 ("2320 × 368"), else with its unit.
     fn label(&self, mode: Mode, size: Size, s: &Session, i: usize) -> String {
         match self.unit {
             Unit::Px => logic::numbers(mode, size),
@@ -123,8 +122,23 @@ impl State {
         }
     }
 
-    /// mm per screen pixel on window `i`'s monitor, if it reports its size.
+    fn scale(&self, s: &Session, i: usize) -> f32 {
+        if !self.logical {
+            return 1.0;
+        }
+        s.windows.borrow().get(i).map_or(1.0, |(w, _)| w.window().scale_factor())
+    }
+
+    fn shown(&self, s: &Session, i: usize, size: Size) -> Size {
+        logic::scaled(size, self.scale(s, i))
+    }
+
+    /// Per measured pixel, so cm and inches stay the same with scaled pixels.
     fn mm(&self, s: &Session, i: usize) -> Option<f32> {
+        self.screen_mm(s, i).map(|mm| mm * self.scale(s, i))
+    }
+
+    fn screen_mm(&self, s: &Session, i: usize) -> Option<f32> {
         if let Some(known) = self.mm.borrow().get(i).copied().flatten() {
             return known;
         }
@@ -141,14 +155,12 @@ impl State {
         found
     }
 
-    /// The biggest a measure on monitor `i` may be: that screen, or all of them added up.
     fn most(&self, layout: &Layout, i: usize) -> (u32, u32) {
         let screens: Vec<(u32, u32)> = (0..layout.screens.len()).map(|j| layout.pixels(j)).collect();
         logic::most(&screens, i, self.cross)
     }
 
-    /// Measures from the point: how far its color reaches each way, on the
-    /// screen the mouse is on (or every screen, but not the gaps between them).
+    /// On the mouse's screen, or with `cross` every screen but not the gaps between them.
     fn measure(&self, s: &Session) {
         let Some(point) = self.point.get() else { return };
         let reach = {
@@ -166,13 +178,12 @@ impl State {
             let (l, r, t, b) = edges;
             // shortcut: across screens with different scaling, the size uses this screen's scale
             let size = Size { w: logic::screen_px(r - l + 1, step), h: logic::screen_px(b - t + 1, step) };
-            Reach { i, point, edges, size: logic::capped(size, self.most(layout, i)) }
+            Reach { i, point, edges, size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
         };
         self.reach.set(Some(reach));
         self.redraw(s);
     }
 
-    /// Draws what is measured on every window: the lines or the boxes, and their sizes.
     fn redraw(&self, s: &Session) {
         let mode = self.mode.get();
         let layout = s.layout.borrow();
@@ -185,7 +196,7 @@ impl State {
             let mut bars: Vec<RulerBar> = vec![];
             let mut labels: Vec<RulerLabel> = vec![];
             if mode == Mode::Bounds {
-                // the kept ones dashed (the first of three see-through), the one being drawn by the window
+                // the one being drawn is drawn by the window itself
                 for (n, shape) in kept.iter().enumerate().filter(|(_, sh)| sh.i == j || self.cross) {
                     let (x0, y0) = layout.to_window(j, shape.x0 as f32, shape.y0 as f32);
                     let (x1, y1) = layout.to_window(j, shape.x1 as f32, shape.y1 as f32);
@@ -198,11 +209,10 @@ impl State {
                         labels.push(RulerLabel { x: x0, y: (y0 - 30.0).max(4.0), text: text.into(), centered: false });
                     }
                 }
-                // across screens: the part of the box being drawn that is on this screen (its own window draws the rest)
+                // across screens: this screen's part of the box being drawn
                 if let Some(shape) = current.filter(|c| c.i != j && self.cross) {
                     let (x0, y0) = layout.to_window(j, shape.x0 as f32, shape.y0 as f32);
                     let (x1, y1) = layout.to_window(j, shape.x1 as f32, shape.y1 as f32);
-                    // the light fill the box has on its own screen, then its outline
                     bars.push(RulerBar { x: x0, y: y0, w: x1 - x0, h: y1 - y0, faint: false, fill: true });
                     for (x, y, w, h) in
                         [(x0, y0, x1 - x0, 2.0), (x0, y1 - 2.0, x1 - x0, 2.0), (x0, y0, 2.0, y1 - y0), (x1 - 2.0, y0, 2.0, y1 - y0)]
@@ -210,7 +220,7 @@ impl State {
                         bars.push(RulerBar { x, y, w, h, faint: false, fill: false });
                     }
                 }
-                // its size by the bottom-right corner, on the screen that corner is on (across screens, maybe not its own)
+                // the size goes on the screen of its bottom-right corner, maybe not its own
                 let corner_on = |c: &Shape| layout.place(c.x1 - 1, c.y1 - 1).map_or(c.i, |p| p.0);
                 if let Some(shape) = current.filter(|c| corner_on(c) == j) {
                     let (x1, y1) = layout.to_window(j, shape.x1 as f32, shape.y1 as f32);
@@ -237,7 +247,6 @@ impl State {
                 if reach.i == j {
                     let (cx, cy) = layout.to_window(j, px, py);
                     let text = self.label(mode, reach.size, s, j);
-                    // above and right of the pointer (mockup 18)
                     labels.push(RulerLabel { x: cx + 12.0, y: (cy - 34.0).max(4.0), text: text.into(), centered: false });
                 }
             }
@@ -247,7 +256,6 @@ impl State {
         }
     }
 
-    /// A short message at the bottom, for a moment.
     fn toast(&self, s: &Session, text: &str) {
         let n = self.toast.get() + 1;
         self.toast.set(n);
@@ -271,7 +279,6 @@ impl State {
             return;
         }
         self.mode.set(mode);
-        // a new mode starts clean
         self.kept.borrow_mut().clear();
         self.current.set(None);
         self.reach.set(None);
@@ -301,8 +308,7 @@ impl State {
         self.measure(s);
     }
 
-    /// The box being dragged or moved, in window `i` (logical pixels).
-    /// A drag past the window's edge stops at its screen's edge (unless across screens is on).
+    /// Logical pixels. Without `cross` a drag stops at its screen's edge.
     fn drag(&self, s: &Session, i: usize, x: f32, y: f32, w: f32, h: f32) {
         let (Some((mut x0, mut y0)), Some((mut x1, mut y1))) = (s.pixel(i, x, y), s.pixel(i, x + w, y + h)) else { return };
         let shape = {
@@ -315,15 +321,13 @@ impl State {
             }
             let step = layout.screens[i].step;
             let size = Size { w: logic::screen_px(x1 - x0, step), h: logic::screen_px(y1 - y0, step) };
-            Shape { i, x0, y0, x1, y1, size: logic::capped(size, self.most(layout, i)) }
+            Shape { i, x0, y0, x1, y1, size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
         };
         self.current.set(Some(shape));
         self.redraw(s);
     }
 
-    /// A press on a kept box in window `i` (logical pixels): it becomes the
-    /// box being edited, and the one being edited until now is kept in its
-    /// place. False when no kept box is under the press (v1.0.0, issue #56).
+    /// A press on a kept box swaps it with the one being edited (issue #56). False when none is under it.
     fn grab(&self, s: &Session, i: usize, x: f32, y: f32) -> bool {
         let found = {
             let layout = s.layout.borrow();
@@ -360,7 +364,7 @@ impl State {
         true
     }
 
-    /// Shift-click: keeps the box on the screen, to draw another. Three at most.
+    /// Shift-click: keeps the box on the screen to draw another.
     fn keep(&self, s: &Session) {
         let Some(current) = self.current.get() else { return };
         if !logic::room_to_keep(self.kept.borrow().len()) {
@@ -375,7 +379,6 @@ impl State {
         self.redraw(s);
     }
 
-    /// Copies what is measured, puts it in the history and closes.
     fn copy(&self, s: &Session) {
         let mode = self.mode.get();
         let (sizes, i): (Vec<Size>, usize) = if mode == Mode::Bounds {
@@ -445,14 +448,13 @@ impl Toy for Measure {
         }
     }
 
-    /// A click copies (Spacing, Horizontal, Vertical; Bounds draws with drags).
+    /// Bounds draws with drags instead.
     fn click(&self, s: &Rc<Session>, _i: usize, _x: f32, _y: f32) {
         if self.state.mode.get() != Mode::Bounds {
             self.state.copy(s);
         }
     }
 
-    /// The measuring point moves one screen pixel (ten with Shift).
     fn nudge(&self, s: &Rc<Session>, dx: i32, dy: i32) {
         let st = &self.state;
         if st.mode.get() == Mode::Bounds {

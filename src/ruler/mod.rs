@@ -1,14 +1,6 @@
-//! The Screen Ruler (v0.7.4): measure anything on the screen, on the same
-//! frozen screen the Color Picker and Text Extractor use. Inspired by
-//! PixelKit's ruler (github.com/Kuucheen/PixelKit, MIT licence).
-//!
-//! * `logic`: the edges, the sizes as text, the preview, the icon (tested).
-//! * `measure`: the ruler on the frozen screen.
-//! * `screen_size`: a screen's real size, for cm and inches.
-//! * `page`: what the ruler's page does.
-//!
-//! The history keeps the copied measurements (sizes only, never the
-//! screenshot) in `~/.local/share/archtoys/ruler-history.json`.
+//! The Screen Ruler: measures on the same frozen screen the Color Picker and Text Extractor use.
+//! Inspired by PixelKit's ruler (github.com/Kuucheen/PixelKit, MIT licence).
+//! The history keeps sizes only, never the screenshot.
 
 pub(crate) mod logic;
 mod measure;
@@ -28,15 +20,13 @@ use std::sync::atomic::Ordering;
 
 const MAX: usize = 500;
 
-/// One copied measurement.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Entry {
-    /// "Spacing"
     mode: String,
-    /// each shape's width and height, in screen pixels
+    /// screen pixels
     shapes: Vec<[u32; 2]>,
-    /// the screen's mm per pixel, when it reports its size
+    /// when the screen reports its size
     mm_per_px: Option<f32>,
     /// seconds since 1970 (UTC)
     time: u64,
@@ -51,7 +41,7 @@ impl Entry {
         self.shapes.iter().map(|[w, h]| Size { w: *w, h: *h }).collect()
     }
 
-    /// "300 × 150, 200 × 200 px" in `unit`
+    /// "300 × 150, 200 × 200 px"
     fn text(&self, unit: Unit) -> String {
         logic::text_all(self.mode(), &self.sizes(), unit, self.mm_per_px)
     }
@@ -59,11 +49,10 @@ impl Entry {
 
 thread_local! {
     static HISTORY: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
-    /// the colors picked, for the lines' color (the last bright one)
+    /// the colors picked, for the lines' color
     static PICKS: RefCell<Option<HistoryStore>> = const { RefCell::new(None) };
-    /// the history entry the page's card shows (0: the newest)
+    /// the history entry the card shows (0: the newest)
     static SHOWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// saves the settings (config.json), set at startup
     static SAVE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
@@ -96,7 +85,6 @@ fn save(entries: &[Entry]) {
     }
 }
 
-/// At startup: the history, the icon, the page. `save` saves the settings.
 pub(crate) fn install(ui: &AppWindow, picks: &HistoryStore, save: impl Fn() + 'static) {
     HISTORY.with(|h| *h.borrow_mut() = load());
     PICKS.with(|p| *p.borrow_mut() = Some(picks.clone()));
@@ -104,7 +92,6 @@ pub(crate) fn install(ui: &AppWindow, picks: &HistoryStore, save: impl Fn() + 's
     refresh(ui);
 }
 
-/// Saves the ruler's settings (its mode and tolerance changed on the screen).
 pub(crate) fn save_settings(_ui: &AppWindow) {
     SAVE.with(|s| {
         if let Some(save) = s.borrow().as_ref() {
@@ -113,12 +100,11 @@ pub(crate) fn save_settings(_ui: &AppWindow) {
     });
 }
 
-/// The lines' color: the last bright pick, else Archtoys orange.
 fn line_color() -> Rgb {
     PICKS.with(|p| p.borrow().as_ref().map(|store| logic::line_color(&store.lock().unwrap())).unwrap_or(logic::DEFAULT_LINE))
 }
 
-/// Opens the ruler over the screen (the window steps aside first). UI thread only.
+/// UI thread only.
 pub(crate) fn start(ui: &AppWindow) {
     if crate::picker::PICKER_ACTIVE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return; // a pick, a capture or a measurement is already running
@@ -136,13 +122,14 @@ pub(crate) fn start(ui: &AppWindow) {
         line: line_color(),
         dark: ui.global::<crate::Skin>().get_dark_t(),
         cross: ui.get_setting_ruler_cross(),
+        logical: ui.get_setting_ruler_logical(),
     };
     let (aside, visible) = crate::freeze::step_aside(ui);
     let ui_weak = ui.as_weak();
     let wayland = crate::picker::on_wayland();
     std::thread::spawn(move || {
         if visible {
-            // give the desktop a moment to take the window off the screen
+            // let the desktop take the window off the screen first
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
         let shot = crate::picker::take_screenshot(wayland);
@@ -159,7 +146,6 @@ pub(crate) fn start(ui: &AppWindow) {
     });
 }
 
-/// A measurement was copied: it goes to the history (the newest first).
 fn record(ui: &AppWindow, mode: Mode, sizes: &[Size], mm_per_px: Option<f32>) {
     let entry = Entry {
         mode: mode.name().to_string(),
@@ -176,33 +162,28 @@ fn record(ui: &AppWindow, mode: Mode, sizes: &[Size], mm_per_px: Option<f32>) {
     refresh(ui);
 }
 
-/// The newest first, the last 500 kept.
 fn add(history: &mut Vec<Entry>, entry: Entry) {
     history.insert(0, entry);
     history.truncate(MAX);
 }
 
-/// The text of the measurement the card shows, in the chosen unit, for Copy on the page.
 fn latest_text(ui: &AppWindow) -> Option<String> {
     let unit = Unit::from_index(ui.get_setting_ruler_units());
     let shown = SHOWN.with(|s| s.get());
     HISTORY.with(|h| h.borrow().get(shown).map(|e| e.text(unit)))
 }
 
-/// A history entry's text in the chosen unit (its Copy button).
 fn entry_text(ui: &AppWindow, index: i32) -> Option<String> {
     let unit = Unit::from_index(ui.get_setting_ruler_units());
     HISTORY.with(|h| h.borrow().get(usize::try_from(index).ok()?).map(|e| e.text(unit)))
 }
 
-/// A click on a history entry: the card shows it.
 fn select(ui: &AppWindow, index: i32) {
     SHOWN.with(|s| s.set(index.max(0) as usize));
     refresh(ui);
 }
 
-/// The entry the card shows after entry `deleted` went: the same one if it is
-/// still there, else the one that took its place (or the last).
+/// The same entry if still there, else the one that took its place (or the last).
 fn shown_after_delete(shown: usize, deleted: usize, len: usize) -> usize {
     let shown = if deleted < shown { shown - 1 } else { shown };
     shown.min(len.saturating_sub(1))
@@ -234,8 +215,7 @@ fn detail(e: &Entry, now: u64) -> String {
     format!("{} · {}", e.mode, crate::ocr::history::when_label(e.time, now))
 }
 
-/// A history row's size (mockup 13b): "360 × 94 px", or "3 boxes" for several
-/// shapes (all of them are copied).
+/// "360 × 94 px", or "3 boxes" for several shapes.
 fn title(e: &Entry) -> String {
     match (e.shapes.len(), e.mode()) {
         (0 | 1, _) => e.text(Unit::Px),
@@ -244,7 +224,6 @@ fn title(e: &Entry) -> String {
     }
 }
 
-/// The page, Home's Recent and the icon, from the history.
 fn refresh(ui: &AppWindow) {
     let now = crate::ocr::history::now();
     let (r, g, b) = line_color();
@@ -264,18 +243,15 @@ fn refresh(ui: &AppWindow) {
             ui.set_ruler_icon(icon(4));
             return;
         };
-        // the card: the entry clicked in the history, else the newest
         let latest = &h[shown];
         let (mode, sizes) = (latest.mode(), latest.sizes());
         let last_shape = sizes.last().copied().unwrap_or(Size { w: 0, h: 0 });
         ui.set_ruler_has_latest(true);
         ui.set_ruler_shown(shown as i32);
-        // the card's line under the size (mockup 13): "Spacing · Today 14:20"
         ui.set_ruler_latest_title(detail(latest, now).into());
-        // the drawing: the newest shape's size, 0 for the side a line doesn't measure
+        // 0 for the side a line doesn't measure
         ui.set_ruler_latest_w(if mode == Mode::Vertical { 0 } else { last_shape.w as i32 });
         ui.set_ruler_latest_h(if mode == Mode::Horizontal { 0 } else { last_shape.h as i32 });
-        // one shape: its size; several: "3 boxes", their sizes in chips
         ui.set_ruler_latest_big(if sizes.len() > 1 { title(latest) } else { logic::text(mode, last_shape, Unit::Px, None) }.into());
         ui.set_ruler_latest_physical(logic::physical_line(mode, last_shape, latest.mm_per_px).into());
         ui.set_ruler_latest_wide(sizes.len() > 1);
@@ -288,7 +264,7 @@ fn refresh(ui: &AppWindow) {
         ui.set_ruler_preview_scale(scale);
         ui.set_ruler_preview_frames(ModelRc::new(VecModel::from(frames)));
         ui.set_ruler_preview_labels(ModelRc::new(VecModel::from(labels)));
-        // the icon's teeth: a tooth per cm of the newest shape's longest side
+        // the icon: a tooth per cm of the newest shape's longest side
         let newest_shape = newest.sizes().last().copied().unwrap_or(Size { w: 0, h: 0 });
         ui.set_ruler_icon(icon(logic::teeth(newest_shape.w.max(newest_shape.h), newest.mm_per_px)));
     });
@@ -310,8 +286,8 @@ mod tests {
         }
         assert_eq!(history.len(), 500);
         assert_eq!(history[0].shapes, vec![[500, 500]]);
-        assert_eq!(history[499].shapes, vec![[1, 1]]); // the oldest went
-                                                       // only sizes go in the file (no screenshot): it reads back the same
+        assert_eq!(history[499].shapes, vec![[1, 1]]);
+
         let data = serde_json::to_string(&history[..1]).unwrap();
         assert_eq!(serde_json::from_str::<Vec<Entry>>(&data).unwrap(), history[..1]);
         assert_eq!(history[0].text(Unit::Px), "500 × 500 px");

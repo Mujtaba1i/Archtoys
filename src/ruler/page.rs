@@ -1,4 +1,4 @@
-//! The Screen Ruler's page: what its buttons do (wired once at startup, main.rs).
+//! The Screen Ruler page's buttons.
 
 use crate::config::{persist_config, HistoryStore};
 use crate::AppWindow;
