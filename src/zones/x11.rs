@@ -1,10 +1,6 @@
-//! FancyZones on X11: a thread waits for the mouse's buttons (XInput 2's raw
-//! events, which come even while the window manager moves a window), and
-//! while the left one is down, for its moves and the keys. When the active
-//! window moves meanwhile, it's being dragged: the zones follow (`dragged`),
-//! and on the drop the window is moved to its zone with _NET_MOVERESIZE_WINDOW
-//! (the window manager does it, frame included). Before v1.0.2 the thread
-//! asked the X server every 60 ms where the pointer was, also with no drag.
+//! FancyZones on X11. XInput 2 raw button events (they come even while the window manager moves a window)
+//! wake a thread, and while the left button is down an active window that moves is being dragged.
+//! On the drop it's moved with _NET_MOVERESIZE_WINDOW, so the window manager handles the frame.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -17,7 +13,7 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
-/// An X11 session (not XWayland under a Wayland desktop).
+/// Not XWayland under a Wayland desktop.
 pub(super) fn session() -> bool {
     match std::env::var("XDG_SESSION_TYPE") {
         Ok(kind) if !kind.is_empty() => kind.eq_ignore_ascii_case("x11"),
@@ -25,7 +21,6 @@ pub(super) fn session() -> bool {
     }
 }
 
-/// The modifier bit of a key in X11's pointer state.
 fn key_mask(key: &str) -> u16 {
     match key {
         "Ctrl" => 4,
@@ -37,10 +32,9 @@ fn key_mask(key: &str) -> u16 {
 
 const BUTTON1: u16 = 0x100;
 
-/// Win + arrow keys couldn't be taken: the window manager has them.
+/// The window manager has Win + arrow keys.
 pub(super) static ARROWS_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The arrow keys' keysyms (Left, Up, Right, Down) and where they go.
 const ARROWS: [(u32, super::layout::Dir); 4] = [
     (0xff51, super::layout::Dir::Left),
     (0xff52, super::layout::Dir::Up),
@@ -48,25 +42,41 @@ const ARROWS: [(u32, super::layout::Dir); 4] = [
     (0xff54, super::layout::Dir::Down),
 ];
 
-/// The keycodes of the arrow keys.
-fn arrow_keys(conn: &RustConnection) -> Vec<(u8, super::layout::Dir)> {
-    let setup = conn.setup();
-    let (min, max) = (setup.min_keycode, setup.max_keycode);
-    let Some(map) = conn.get_keyboard_mapping(min, max - min + 1).ok().and_then(|c| c.reply().ok()) else { return Vec::new() };
-    let per = map.keysyms_per_keycode.max(1) as usize;
-    ARROWS
-        .iter()
-        .filter_map(|(sym, dir)| map.keysyms.chunks(per).position(|syms| syms.contains(sym)).map(|i| (min + i as u8, *dir)))
-        .collect()
+/// Super + an arrow, Super + Ctrl + a number, Super + Ctrl + Page Down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Act {
+    Arrow(super::layout::Dir),
+    Zone(usize),
+    Cycle,
 }
 
-/// Takes (or gives back) Super + the arrow keys, with Caps Lock and Num Lock on or off.
-/// False: another program has them.
-fn grab_arrows(conn: &RustConnection, root: Window, keys: &[(u8, super::layout::Dir)], take: bool) -> bool {
+const SUPER: u16 = 64;
+const SUPER_CTRL: u16 = 64 | 4;
+
+fn key_codes(conn: &RustConnection, syms: &[u32]) -> Vec<Option<u8>> {
+    let setup = conn.setup();
+    let (min, max) = (setup.min_keycode, setup.max_keycode);
+    let Some(map) = conn.get_keyboard_mapping(min, max - min + 1).ok().and_then(|c| c.reply().ok()) else { return vec![None; syms.len()] };
+    let per = map.keysyms_per_keycode.max(1) as usize;
+    syms.iter().map(|sym| map.keysyms.chunks(per).position(|k| k.contains(sym)).map(|i| min + i as u8)).collect()
+}
+
+/// (keycode, modifiers, action)
+fn zone_keys(conn: &RustConnection) -> Vec<(u8, u16, Act)> {
+    let mut wanted: Vec<(u32, u16, Act)> = ARROWS.iter().map(|(sym, dir)| (*sym, SUPER, Act::Arrow(*dir))).collect();
+    // '1' to '9', then Page Down
+    wanted.extend((1..=9u32).map(|n| (0x30 + n, SUPER_CTRL, Act::Zone(n as usize))));
+    wanted.push((0xff56, SUPER_CTRL, Act::Cycle));
+    let codes = key_codes(conn, &wanted.iter().map(|w| w.0).collect::<Vec<_>>());
+    wanted.into_iter().zip(codes).filter_map(|((_, mods, act), code)| code.map(|c| (c, mods, act))).collect()
+}
+
+/// Grabs with Caps Lock and Num Lock on or off too. False: another program has them.
+fn grab_keys(conn: &RustConnection, root: Window, keys: &[(u8, u16, Act)], take: bool) -> bool {
     let mut ok = true;
-    for (code, _) in keys {
+    for (code, base, _) in keys {
         for extra in [0u16, 2, 16, 18] {
-            let mods = ModMask::from(64u16 | extra);
+            let mods = ModMask::from(base | extra);
             if take {
                 ok &= conn.grab_key(false, root, mods, *code, GrabMode::ASYNC, GrabMode::ASYNC).is_ok_and(|c| c.check().is_ok());
             } else {
@@ -78,25 +88,29 @@ fn grab_arrows(conn: &RustConnection, root: Window, keys: &[(u8, super::layout::
     ok
 }
 
-/// The monitors from RandR: name, place, size and the scale winit would use
-/// (Xft.dpi / 96, else 1).
+/// Xft.dpi / 96. Never 0: "Xft.dpi: 0" once divided the zones and gaps by zero.
+fn xft_scale(resources: &str) -> Option<f64> {
+    let dpi = resources.lines().find_map(|l| l.strip_prefix("Xft.dpi:").and_then(|v| v.trim().parse::<f64>().ok()))?;
+    Some(dpi / 96.0).filter(|s| s.is_finite() && *s > 0.0)
+}
+
+/// From RandR, with the scale winit would use.
 /// shortcut: winit also guesses a scale from a monitor's size in mm when
 /// Xft.dpi isn't set, not done here, only used before the window is shown.
 pub(super) fn monitors() -> Vec<(String, i32, i32, i32, i32, f64)> {
     use x11rb::protocol::randr::ConnectionExt as _;
     let Ok((conn, n)) = x11rb::connect(None) else { return Vec::new() };
     let root = conn.setup().roots[n].root;
-    let scale =
-        std::env::var("WINIT_X11_SCALE_FACTOR").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0).unwrap_or_else(|| {
+    let scale = std::env::var("WINIT_X11_SCALE_FACTOR")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or_else(|| {
             conn.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, 100_000)
                 .ok()
                 .and_then(|c| c.reply().ok())
-                .and_then(|r| {
-                    String::from_utf8_lossy(&r.value)
-                        .lines()
-                        .find_map(|l| l.strip_prefix("Xft.dpi:").and_then(|v| v.trim().parse::<f64>().ok()))
-                })
-                .map_or(1.0, |dpi| dpi / 96.0)
+                .and_then(|r| xft_scale(&String::from_utf8_lossy(&r.value)))
+                .unwrap_or(1.0)
         });
     let Some(reply) = conn.randr_get_monitors(root, true).ok().and_then(|c| c.reply().ok()) else { return Vec::new() };
     reply
@@ -115,9 +129,9 @@ pub(super) fn monitors() -> Vec<(String, i32, i32, i32, i32, f64)> {
         .collect()
 }
 
-/// The watching thread, woken when the settings change (it sleeps while FancyZones is off).
+/// Parked while FancyZones is off, woken when the settings change.
 static THREAD: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
-/// Its own window: a message to it ends its wait for X events (wake).
+/// A message to this window ends the thread's wait for X events.
 static WAKER: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn start() {
@@ -142,8 +156,7 @@ pub(super) fn wake() {
     if waker == 0 {
         return;
     }
-    // a round trip, not a flush: the message is handled before this connection
-    // goes (v1.0.1's lesson: a busy X server dropped it otherwise)
+    // a round trip, not a flush: a busy X server dropped the message otherwise
     if let Ok((conn, _)) = x11rb::connect(None) {
         let event = ClientMessageEvent::new(32, waker, AtomEnum::NONE, [0u32; 5]);
         let _ = conn.send_event(false, waker, EventMask::NO_EVENT, event);
@@ -185,8 +198,7 @@ fn watch() -> Result<(), String> {
         let all = cardinals(&conn, root, workarea_atom, AtomEnum::CARDINAL);
         all.get(desk * 4..desk * 4 + 4).or(all.get(0..4)).map(|a| (a[0] as i32, a[1] as i32, a[2] as i32, a[3] as i32))
     };
-    // the zones go just under the dragged window's frame (its top window under
-    // the root), the Snap Assistant's strip over it
+    // the zones go just under the dragged window's frame, the Snap Assistant's strip over it
     let below = |w: Window| {
         use std::sync::atomic::Ordering::Relaxed;
         let overlay = super::OVERLAY_XID.load(Relaxed);
@@ -208,12 +220,16 @@ fn watch() -> Result<(), String> {
         let _ = conn.configure_window(overlay, &ConfigureWindowAux::new().sibling(top).stack_mode(StackMode::BELOW));
         let _ = conn.flush();
     };
-    let keys = arrow_keys(&conn);
+    let keys = zone_keys(&conn);
+    let arrows: Vec<(u8, u16, Act)> = keys.iter().copied().filter(|k| matches!(k.2, Act::Arrow(_))).collect();
+    let numbers: Vec<(u8, u16, Act)> = keys.iter().copied().filter(|k| matches!(k.2, Act::Zone(_))).collect();
+    let cycles: Vec<(u8, u16, Act)> = keys.iter().copied().filter(|k| k.2 == Act::Cycle).collect();
     let mut grabbed = false;
+    // (numbers, cycle key): numbers follow Win + arrow keys, the cycle key has its own switch
+    let mut extra = (false, false);
     let mut drag: Option<Drag> = None;
-    // XInput 2: the buttons always, the moves and keys too while the left one is down
     conn.xinput_xi_query_version(2, 2).map_err(|e| e.to_string())?.reply().map_err(|e| format!("XInput 2: {e}"))?;
-    // what's asked for now: None nothing, Some(dragging); sent only when it changes
+    // None: nothing, Some(dragging): buttons, plus moves and keys while dragging
     let mut selected: Option<Option<bool>> = None;
     let mut select = |what: Option<bool>| {
         if selected == Some(what) {
@@ -238,23 +254,30 @@ fn watch() -> Result<(), String> {
     let mut down = false;
     let mut last_move = Instant::now();
     loop {
-        // Win + arrow keys: taken while both switches are on
         let on = super::settings().on;
         let want = on && super::settings().win_arrows;
         if want != grabbed {
             grabbed = want;
-            let ok = grab_arrows(&conn, root, &keys, want);
+            let ok = grab_keys(&conn, root, &arrows, want);
             if want && !ok {
-                grab_arrows(&conn, root, &keys, false);
+                grab_keys(&conn, root, &arrows, false);
             }
             let taken = want && !ok;
             if ARROWS_TAKEN.swap(taken, std::sync::atomic::Ordering::Relaxed) != taken {
                 let _ = slint::invoke_from_event_loop(super::refresh_page);
             }
         }
+        let want_extra = (want, on && super::settings().cycle);
+        if want_extra != extra {
+            for (keys, before, now) in [(&numbers, extra.0, want_extra.0), (&cycles, extra.1, want_extra.1)] {
+                if before != now && !grab_keys(&conn, root, keys, now) && now {
+                    eprintln!("zones: another program has Super + Ctrl + a number or Page Down");
+                }
+            }
+            extra = want_extra;
+        }
         if !on {
-            // FancyZones off: no drags followed, no keys taken, no X events
-            // asked for: nothing to do until the settings change (they wake it)
+            // no X events asked for until the settings change
             drag = None;
             down = false;
             select(None);
@@ -264,8 +287,15 @@ fn watch() -> Result<(), String> {
         select(Some(down));
         match conn.wait_for_event().map_err(|e| e.to_string())? {
             Event::KeyPress(key) => {
-                let Some(dir) = keys.iter().find(|(code, _)| *code == key.detail).map(|k| k.1) else { continue };
+                // each key is grabbed with one set of modifiers, so its code is enough
+                let Some(act) = keys.iter().find(|(code, _, _)| *code == key.detail).map(|k| k.2) else { continue };
                 let Some(window) = active() else { continue };
+                if act == Act::Cycle {
+                    if let Err(err) = cycle(&conn, root, window) {
+                        eprintln!("zones: couldn't switch to the next window in the zone: {err}");
+                    }
+                    continue;
+                }
                 let mut top = window;
                 while let Some(tree) = conn.query_tree(top).ok().and_then(|c| c.reply().ok()) {
                     if tree.parent == root || tree.parent == 0 {
@@ -276,16 +306,20 @@ fn watch() -> Result<(), String> {
                 let Some(g) = conn.get_geometry(top).ok().and_then(|c| c.reply().ok()) else { continue };
                 let frame = (g.x as i32, g.y as i32, g.width as i32, g.height as i32);
                 let work = workarea();
-                let _ = slint::invoke_from_event_loop(move || super::arrow(window, frame, dir, work));
+                let _ = slint::invoke_from_event_loop(move || match act {
+                    Act::Arrow(dir) => super::arrow(window, frame, dir, work),
+                    Act::Zone(n) => super::to_zone(window, frame, n, work),
+                    Act::Cycle => {}
+                });
                 continue;
             }
             Event::XinputRawButtonPress(e) if e.detail == 1 => down = true,
-            // the step below sees the button up and puts the window in its zone
+            // the step below then puts the window in its zone
             Event::XinputRawButtonRelease(e) if e.detail == 1 => down = false,
-            // a mouse can send 1000 moves a second: 60 are enough to follow it
+            // a mouse can send 1000 moves a second, 60 are enough
             Event::XinputRawMotion(_) if down && last_move.elapsed() >= Duration::from_millis(16) => last_move = Instant::now(),
             Event::XinputRawKeyPress(_) | Event::XinputRawKeyRelease(_) if down => {}
-            // the waker's message (the settings changed), a move too soon, the other buttons
+            // the waker's message, a move too soon, the other buttons
             _ => continue,
         }
         let p = conn.query_pointer(root).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
@@ -295,14 +329,17 @@ fn watch() -> Result<(), String> {
             if let Some(d) = drag.take().filter(|d| d.moving) {
                 let window = d.window;
                 let _ = slint::invoke_from_event_loop(move || {
-                    // after the window manager is done with its own move
-                    if let Some(to) = super::dropped() {
-                        slint::Timer::single_shot(Duration::from_millis(150), move || {
-                            if let Err(err) = move_window(window, to) {
-                                eprintln!("zones: couldn't move the window: {err}");
-                            }
-                        });
-                    }
+                    let to = super::dropped();
+                    // let the window manager finish its own move
+                    slint::Timer::single_shot(Duration::from_millis(150), move || {
+                        let done = match to {
+                            Some(to) => move_window(window, to),
+                            None => restore_size(window, x),
+                        };
+                        if let Err(err) = done {
+                            eprintln!("zones: couldn't move the window: {err}");
+                        }
+                    });
                 });
             }
             continue;
@@ -335,28 +372,110 @@ fn watch() -> Result<(), String> {
             d.last = Some((x, y, held));
             let work = d.work;
             let _ = slint::invoke_from_event_loop(move || super::dragged(x, y, held, work));
-            // the zones were shown on the last move (or now): the window stays on top of them
             below(d.window);
         }
     }
 }
 
-/// Asks the window manager to put `window` at (x, y, w, h), its frame included.
-/// shortcut: a maximized window stays maximized on window managers that don't
-/// unmaximize it on the drag, add a _NET_WM_STATE remove if one shows up.
-pub(super) fn move_window(window: Window, (x, y, w, h): (i32, i32, i32, i32)) -> Result<(), String> {
+fn same_place(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    (a.0 - b.0).abs() <= 4 && (a.1 - b.1).abs() <= 4 && (a.2 - b.2).abs() <= 4 && (a.3 - b.3).abs() <= 4
+}
+
+/// A window, its frame (x, y, w, h), and whether it's on this desktop and shown.
+type Stacked = (Window, (i32, i32, i32, i32), bool);
+
+/// The lowest other window in the active one's place (`stack` is bottom to top), so pressing again cycles.
+fn next_in_zone(stack: &[Stacked], active: Window, at: (i32, i32, i32, i32)) -> Option<Window> {
+    stack.iter().find(|(w, f, here)| *w != active && *here && same_place(*f, at)).map(|s| s.0)
+}
+
+/// Super + Ctrl + Page Down: raises the next window in the active window's zone.
+fn cycle(conn: &RustConnection, root: Window, active: Window) -> Result<(), String> {
+    let frame = |w: Window| extents(conn, w).ok().and_then(|e| frame_now(conn, root, w, e));
+    let Some(at) = frame(active) else { return Ok(()) };
+    let (desktop, state, hidden) = (atom(conn, "_NET_WM_DESKTOP")?, atom(conn, "_NET_WM_STATE")?, atom(conn, "_NET_WM_STATE_HIDDEN")?);
+    let desk = |w: Window| cardinals(conn, w, desktop, AtomEnum::CARDINAL).first().copied();
+    let stack: Vec<Stacked> = cardinals(conn, root, atom(conn, "_NET_CLIENT_LIST_STACKING")?, AtomEnum::WINDOW)
+        .into_iter()
+        .filter_map(|w| {
+            let here = desk(w) == desk(active) && !cardinals(conn, w, state, AtomEnum::ATOM).contains(&hidden);
+            frame(w).map(|f| (w, f, here))
+        })
+        .collect();
+    let Some(next) = next_in_zone(&stack, active, at) else { return Ok(()) };
+    // source 2: a pager-like tool, time 0: now
+    let event = ClientMessageEvent::new(32, next, atom(conn, "_NET_ACTIVE_WINDOW")?, [2u32, 0, 0, 0, 0]);
+    conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event).map_err(|e| e.to_string())?;
+    conn.flush().map_err(|e| e.to_string())
+}
+
+/// Zoned windows: (size before, zone size). Dragged out, a window gets its size back, as KWin tiles do.
+type Sizes = std::collections::BTreeMap<Window, ((i32, i32), (i32, i32))>;
+static BEFORE: std::sync::Mutex<Sizes> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// (left, right, top, bottom)
+fn extents(conn: &RustConnection, window: Window) -> Result<[i32; 4], String> {
+    let frame = cardinals(conn, window, atom(conn, "_NET_FRAME_EXTENTS")?, AtomEnum::CARDINAL);
+    Ok(<[u32; 4]>::try_from(frame).unwrap_or([0; 4]).map(|v| v as i32))
+}
+
+fn frame_now(conn: &RustConnection, root: Window, window: Window, [l, r, t, b]: [i32; 4]) -> Option<(i32, i32, i32, i32)> {
+    let g = conn.get_geometry(window).ok()?.reply().ok()?;
+    let at = conn.translate_coordinates(window, root, 0, 0).ok()?.reply().ok()?;
+    Some((i32::from(at.dst_x) - l, i32::from(at.dst_y) - t, i32::from(g.width) + l + r, i32::from(g.height) + t + b))
+}
+
+/// Keeps the pointer as far into the `w` wide window as it was into `frame`.
+pub(super) fn unzoned_x(frame: (i32, i32, i32, i32), w: i32, px: i32) -> i32 {
+    if frame.2 <= 0 {
+        return px;
+    }
+    px - (i64::from(px - frame.0) * i64::from(w) / i64::from(frame.2)) as i32
+}
+
+/// Dropped on no zone: a window Archtoys zoned gets its size back, unless it was resized since.
+pub(super) fn restore_size(window: Window, px: i32) -> Result<(), String> {
+    let Some((size, zone)) = BEFORE.lock().unwrap_or_else(|e| e.into_inner()).remove(&window) else { return Ok(()) };
     let (conn, n) = x11rb::connect(None).map_err(|e| format!("connect: {e}"))?;
     let root = conn.setup().roots[n].root;
-    let frame = cardinals(&conn, window, atom(&conn, "_NET_FRAME_EXTENTS")?, AtomEnum::CARDINAL);
-    let [l, r, t, b] = <[u32; 4]>::try_from(frame).unwrap_or([0; 4]).map(|v| v as i32);
-    // north-west gravity (x, y are the frame's corner), all four set, from a pager-like tool
+    let ext = extents(&conn, window)?;
+    let Some(f) = frame_now(&conn, root, window, ext) else { return Ok(()) };
+    if (f.2 - zone.0).abs() > 2 || (f.3 - zone.1).abs() > 2 {
+        return Ok(());
+    }
+    send_move(&conn, root, window, (unzoned_x(f, size.0, px), f.1, size.0, size.1), ext)
+}
+
+/// `to` includes the frame. Remembers the size from before the first zone.
+/// shortcut: a maximized window stays maximized on window managers that don't
+/// unmaximize it on the drag, add a _NET_WM_STATE remove if one shows up.
+pub(super) fn move_window(window: Window, to: (i32, i32, i32, i32)) -> Result<(), String> {
+    let (conn, n) = x11rb::connect(None).map_err(|e| format!("connect: {e}"))?;
+    let root = conn.setup().roots[n].root;
+    let ext = extents(&conn, window)?;
+    if let Some(now) = frame_now(&conn, root, window, ext) {
+        let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+        let size = before.get(&window).map_or((now.2, now.3), |b| b.0);
+        before.insert(window, (size, (to.2, to.3)));
+    }
+    send_move(&conn, root, window, to, ext)
+}
+
+fn send_move(
+    conn: &RustConnection,
+    root: Window,
+    window: Window,
+    (x, y, w, h): (i32, i32, i32, i32),
+    [l, r, t, b]: [i32; 4],
+) -> Result<(), String> {
+    // north-west gravity, all four set, from a pager-like tool
     let flags = 1 | (0b1111 << 8) | (2 << 12);
     let data = [flags, x as u32, y as u32, (w - l - r).max(1) as u32, (h - t - b).max(1) as u32];
-    let event = ClientMessageEvent::new(32, window, atom(&conn, "_NET_MOVERESIZE_WINDOW")?, data);
+    let event = ClientMessageEvent::new(32, window, atom(conn, "_NET_MOVERESIZE_WINDOW")?, data);
     conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event).map_err(|e| e.to_string())?;
-    // and the plain request (ICCCM: x, y are the frame's corner), for window managers that skip the first
+    // the plain ICCCM request too, for window managers that skip the first
     let plain = ConfigureWindowAux::new().x(x).y(y).width(data[3]).height(data[4]);
-    // checked: a round trip, so the requests are handled before the connection closes
+    // a round trip, so the requests are handled before the connection closes
     let done = conn.configure_window(window, &plain).map_err(|e| e.to_string())?.check();
     done.map_err(|e| e.to_string())
 }
@@ -366,10 +485,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_zero_xft_dpi_no_longer_makes_the_zones_scale_zero() {
+        assert_eq!(xft_scale("Xft.dpi: 0"), None);
+        assert_eq!(xft_scale("Xft.dpi:\tnan"), None);
+        assert_eq!(xft_scale("Xft.dpi: inf"), None);
+        assert_eq!(xft_scale("Xft.dpi: -96"), None);
+        assert_eq!(xft_scale("Xcursor.size: 24\nXft.dpi:\t144"), Some(1.5));
+        assert_eq!(xft_scale(""), None);
+    }
+
+    #[test]
     fn each_key_has_its_bit() {
         assert_eq!(key_mask("Shift"), 1);
         assert_eq!(key_mask("Ctrl"), 4);
         assert_eq!(key_mask("Alt"), 8);
         assert_eq!(key_mask("Super"), 64);
+    }
+
+    #[test]
+    fn the_next_window_in_the_zone_is_the_lowest_other_one_there() {
+        let zone = (0, 0, 800, 600);
+        // bottom to top: elsewhere, zone on another desktop, zone (off by a pixel), the active one
+        let stack = [(1, (800, 0, 800, 600), true), (2, zone, false), (3, (2, 1, 801, 600), true), (4, zone, true)];
+        assert_eq!(next_in_zone(&stack, 4, zone), Some(3));
+        assert_eq!(next_in_zone(&stack[..2], 4, zone), None);
+    }
+
+    #[test]
+    fn a_window_dragged_out_of_its_zone_keeps_the_pointer_as_far_into_it() {
+        // the pointer 60% into the zone stays 60% into the 500 wide window
+        assert_eq!(unzoned_x((100, 0, 1000, 800), 500, 700), 400);
+        assert_eq!(unzoned_x((0, 0, 0, 0), 500, 50), 50);
     }
 }

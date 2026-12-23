@@ -1,10 +1,8 @@
-//! FancyZones' layouts (v1.0.0): a screen cut into zones, kept as a tree of
-//! splits so a line between two zones can be dragged and a zone split again.
+//! FancyZones layouts: a tree of splits, so a line between two zones can be dragged and a zone split again.
 
 use serde::{Deserialize, Serialize};
 
-/// A zone, or zones side by side (`across`) or on top of each other, each
-/// with its share of the space (the shares add up to 1).
+/// Shares add up to 1. `across`: side by side, else stacked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Node {
     Zone,
@@ -15,12 +13,12 @@ pub enum Node {
 pub struct Layout {
     pub name: String,
     pub root: Node,
-    /// pixels between the zones and around them (0: none)
+    /// pixels between the zones and around them
     #[serde(default)]
     pub space: i32,
 }
 
-/// Part of the screen, as fractions of it (0 to 1).
+/// Fractions of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -29,28 +27,26 @@ pub struct Rect {
     pub h: f32,
 }
 
-/// A line between two zones: the split it belongs to (its path in the tree)
-/// and which two parts it's between (`index` and `index + 1`).
+/// Between parts `index` and `index + 1` of the split at `path`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub path: Vec<usize>,
     pub index: usize,
-    /// a vertical line (between zones side by side)
     pub vertical: bool,
-    /// where it is (x for a vertical line, else y), where it starts and how long it is
+    /// x for a vertical line, else y
     pub at: f32,
     pub start: f32,
     pub len: f32,
 }
 
-/// The smallest share a zone keeps when a line is dragged (of the screen).
+/// The smallest share of the screen a zone keeps when a line is dragged.
 const MIN: f32 = 0.05;
 
 fn split(across: bool, n: usize) -> Node {
     Node::Split { across, parts: (0..n).map(|_| (1.0 / n as f32, Node::Zone)).collect() }
 }
 
-/// The four layouts every screen starts with: Columns (the default), Rows, Main + side, Grid.
+/// Columns is the default.
 pub fn presets() -> Vec<Layout> {
     let layout = |name: &str, root| Layout { name: name.into(), root, space: 0 };
     vec![
@@ -61,8 +57,7 @@ pub fn presets() -> Vec<Layout> {
     ]
 }
 
-/// The Snap Assistant's layouts at the top of the screen (mockup 07): always
-/// these four, whatever the screens use.
+/// Always these four, whatever the screens use.
 pub fn snap_layouts() -> Vec<Layout> {
     let layout = |name: &str, root| Layout { name: name.into(), root, space: 0 };
     let p = presets();
@@ -70,7 +65,7 @@ pub fn snap_layouts() -> Vec<Layout> {
 }
 
 impl Layout {
-    /// Every zone in order (1, 2, 3 on the screen) with its path in the tree.
+    /// In screen order, with each zone's path in the tree.
     pub fn zones(&self) -> Vec<(Vec<usize>, Rect)> {
         let mut out = Vec::new();
         walk(&self.root, UNIT, 0.0, &mut Vec::new(), &mut |path, node, r| {
@@ -85,8 +80,7 @@ impl Layout {
         self.zones().into_iter().map(|(_, r)| r).collect()
     }
 
-    /// The zones in `area` with `gap` between them (none around them), each
-    /// split's shares cut from what's left after its gaps, as a CSS grid does.
+    /// `gap` between zones, none around. Shares are cut from what's left after the gaps, like a CSS grid.
     pub fn spans(&self, area: Rect, gap: f32) -> Vec<Rect> {
         let mut out = Vec::new();
         walk(&self.root, area, gap, &mut Vec::new(), &mut |_, node, r| {
@@ -97,17 +91,15 @@ impl Layout {
         out
     }
 
-    /// Each zone as (a, b): its place is `a` times the box plus `b` times the
-    /// gap (every edge is linear in both), so a preview of any size and gap
-    /// draws it like `spans` would.
+    /// Each zone is `a` times the box plus `b` times the gap (edges are linear in both),
+    /// so a preview of any size draws it like `spans` would.
     pub fn coefficients(&self) -> Vec<(Rect, Rect)> {
         let a = self.spans(UNIT, 0.0);
         let b = self.spans(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, 1.0);
         a.into_iter().zip(b).collect()
     }
 
-    /// Where windows go on a screen at (sx, sy) sized (sw, sh), in pixels:
-    /// `space` around the zones and between them.
+    /// In pixels, with `space` around the zones and between them.
     pub fn placed(&self, (sx, sy, sw, sh): (i32, i32, i32, i32), space: i32) -> Vec<(i32, i32, i32, i32)> {
         let g = space.max(0) as f32;
         let area = Rect { x: sx as f32 + g, y: sy as f32 + g, w: sw as f32 - 2.0 * g, h: sh as f32 - 2.0 * g };
@@ -121,8 +113,7 @@ impl Layout {
             .collect()
     }
 
-    /// Every line between two zones, in `area` with `gap` between the zones:
-    /// in the middle of the gap, as long as the split it cuts.
+    /// Each line sits in the middle of its gap.
     pub fn lines_in(&self, area: Rect, gap: f32) -> Vec<Line> {
         let mut out = Vec::new();
         walk(&self.root, area, gap, &mut Vec::new(), &mut |path, node, r| {
@@ -145,14 +136,11 @@ impl Layout {
         out
     }
 
-    /// Every line between two zones, as fractions of the screen.
     pub fn lines(&self) -> Vec<Line> {
         self.lines_in(UNIT, 0.0)
     }
 
-    /// Moves line `index` of the split at `path` to `to`: the share before it,
-    /// as a fraction of its split (0 to 1), as far as the zones on both sides
-    /// keep a little room.
+    /// `to`: the share before it, as a fraction of its split. Both sides keep at least `MIN`.
     pub fn move_line(&mut self, path: &[usize], index: usize, to: f32) {
         let Some(r) = rect_of(&self.root, path) else { return };
         let Some(Node::Split { across, parts }) = node_mut(&mut self.root, path) else { return };
@@ -168,8 +156,7 @@ impl Layout {
         parts[index + 1].0 = pair - local;
     }
 
-    /// Drags line number `line` (as `lines_in` lists them for `area` and
-    /// `gap`) so its middle is at `to` (in the area's units).
+    /// `line` indexes `lines_in(area, gap)`, `to` is in the area's units.
     pub fn drag_line(&mut self, area: Rect, gap: f32, line: usize, to: f32) {
         let Some(l) = self.lines_in(area, gap).into_iter().nth(line) else { return };
         let mut split = None;
@@ -184,9 +171,7 @@ impl Layout {
         self.move_line(&l.path, l.index, share);
     }
 
-    /// Cuts zone `zone` in two, side by side or top and bottom. A zone that is
-    /// already part of a split the same way gets a new neighbour in it instead
-    /// (three columns, not two with one cut again).
+    /// A zone already in a split the same way gets a new neighbour in it instead (three columns, not nested).
     pub fn split_zone(&mut self, zone: usize, across: bool) {
         let Some((path, _)) = self.zones().into_iter().nth(zone) else { return };
         if let Some((&last, parent)) = path.split_last() {
@@ -204,8 +189,7 @@ impl Layout {
         }
     }
 
-    /// Takes zone `zone` out: its room goes to its neighbour in the same split
-    /// (the one before it, or the one after the first). False for the last zone.
+    /// Its room goes to the neighbour before it (after, for the first). False for the last zone.
     pub fn remove_zone(&mut self, zone: usize) -> bool {
         let Some((path, _)) = self.zones().into_iter().nth(zone) else { return false };
         let Some((&i, parent)) = path.split_last() else { return false };
@@ -222,8 +206,7 @@ impl Layout {
         true
     }
 
-    /// Joins two zones next to each other in the same split into one; false
-    /// when they aren't (they'd make a shape that isn't a rectangle).
+    /// False unless they're neighbours in one split: anything else wouldn't be a rectangle.
     pub fn merge(&mut self, a: usize, b: usize) -> bool {
         let zones = self.zones();
         let (Some((pa, _)), Some((pb, _))) = (zones.get(a), zones.get(b)) else { return false };
@@ -246,9 +229,29 @@ impl Layout {
     }
 }
 
+/// Makes a config tree safe: an empty split is a zone, a one-part split is that part,
+/// and shares become positive numbers adding up to 1.
+pub fn tidy(node: Node) -> Node {
+    let Node::Split { across, parts } = node else { return Node::Zone };
+    let mut parts: Vec<(f32, Node)> = parts.into_iter().map(|(share, child)| (share, tidy(child))).collect();
+    match parts.len() {
+        0 => Node::Zone,
+        1 => parts.remove(0).1,
+        n => {
+            let sum: f32 = parts.iter().map(|p| p.0).sum();
+            let fine = sum.is_finite() && parts.iter().all(|p| p.0.is_finite() && p.0 > 0.0);
+            if !fine || (sum - 1.0).abs() > 1e-3 {
+                for p in &mut parts {
+                    p.0 = if fine { p.0 / sum } else { 1.0 / n as f32 };
+                }
+            }
+            Node::Split { across, parts }
+        }
+    }
+}
+
 const UNIT: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
 
-/// Visits every node with its place: a split's parts share what's left of it after `gap` between each two.
 fn walk(node: &Node, r: Rect, gap: f32, path: &mut Vec<usize>, f: &mut impl FnMut(&[usize], &Node, Rect)) {
     f(path, node, r);
     if let Node::Split { across, parts } = node {
@@ -285,7 +288,6 @@ fn node_mut<'a>(node: &'a mut Node, path: &[usize]) -> Option<&'a mut Node> {
     }
 }
 
-/// A direction for Win + arrow keys.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dir {
     Left,
@@ -306,12 +308,11 @@ impl Dir {
     }
 }
 
-/// Win + arrow keys: the zone a window at `frame` goes to. A window that
-/// isn't in a zone yet goes to the one under its middle, one in a zone goes
-/// to the nearest zone that way (None: there is none).
+/// Win + arrow keys. A window not in a zone goes to the one under its middle, one in a zone to the
+/// nearest zone that way.
 pub fn next_zone(zones: &[(i32, i32, i32, i32)], frame: (i32, i32, i32, i32), dir: Dir) -> Option<usize> {
     let mid = |r: (i32, i32, i32, i32)| (r.0 as f32 + r.2 as f32 / 2.0, r.1 as f32 + r.3 as f32 / 2.0);
-    // in a zone: its edges within a few pixels (the window manager may round, or keep a size step)
+    // the window manager may round, or keep a size step
     let fits = |z: &(i32, i32, i32, i32)| {
         (z.0 - frame.0).abs() <= 24 && (z.1 - frame.1).abs() <= 24 && (z.2 - frame.2).abs() <= 48 && (z.3 - frame.3).abs() <= 48
     };
@@ -327,7 +328,7 @@ pub fn next_zone(zones: &[(i32, i32, i32, i32)], frame: (i32, i32, i32, i32), di
         .filter(|(i, _)| *i != now)
         .filter_map(|(i, z)| {
             let (zx, zy) = mid(*z);
-            // that way, and side by side with it (sharing some of the other axis) first
+            // zones sharing some of the other axis come first
             let (ahead, across, shares) = match dir {
                 Dir::Left => (cx - zx, (zy - cy).abs(), z.1 < r.1 + r.3 && z.1 + z.3 > r.1),
                 Dir::Right => (zx - cx, (zy - cy).abs(), z.1 < r.1 + r.3 && z.1 + z.3 > r.1),
@@ -340,7 +341,6 @@ pub fn next_zone(zones: &[(i32, i32, i32, i32)], frame: (i32, i32, i32, i32), di
         .map(|(i, _)| i)
 }
 
-/// The zone a point (fractions of the screen) is in.
 pub fn zone_at(rects: &[Rect], x: f32, y: f32) -> Option<usize> {
     rects.iter().position(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
 }
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(zone_at(&r, 0.1, 0.9), Some(0));
         let main = &presets()[2];
         assert_eq!(main.placed((0, 0, 2560, 1440), 0), vec![(0, 0, 1707, 1440), (1707, 0, 853, 720), (1707, 720, 853, 720)]);
-        // the mockup's numbers with 16px of space: 1675 x 1408 and 837 x 696
+        // the mockup's numbers with 16px of space
         let spaced = main.placed((0, 0, 2560, 1440), 16);
         assert_eq!(spaced[0], (16, 16, 1675, 1408));
         assert_eq!((spaced[1].2, spaced[1].3), (837, 696));
@@ -477,10 +477,107 @@ mod tests {
     }
 
     #[test]
+    fn a_garbage_layout_from_the_config_no_longer_panics_the_editor() {
+        let read = |json: &str| Layout { name: "x".into(), root: tidy(serde_json::from_str(json).unwrap()), space: 0 };
+        // a split of one part: deleting its zone emptied it
+        let mut one = read(r#"{"Split": {"across": true, "parts": [[1.0, "Zone"]]}}"#);
+        assert!(!one.remove_zone(0) && !one.merge(0, 1));
+        assert_eq!(one.root, Node::Zone);
+        // 1e39 is infinite as f32: dragging the line between them clamped to NaN
+        let mut wild = read(
+            r#"{"Split": {"across": true, "parts": [[1e39, "Zone"], [-1e39, "Zone"], [0, {"Split": {"across": false, "parts": []}}]]}}"#,
+        );
+        wild.move_line(&[], 0, 0.5);
+        wild.drag_line(UNIT, 0.0, 1, 0.9);
+        assert_eq!(wild.rects().len(), 3);
+        assert!(wild.rects().iter().all(|r| r.w > 0.0 && r.h > 0.0 && (r.x + r.w) <= 1.0 + 1e-4));
+        // an empty split once left no zone at all
+        assert_eq!(read(r#"{"Split": {"across": false, "parts": []}}"#).rects().len(), 1);
+        // a fine layout keeps its shares exactly
+        let main = presets()[2].clone();
+        assert_eq!(tidy(main.root.clone()), main.root);
+    }
+
+    #[test]
     fn layouts_survive_the_config_file() {
         let all = presets();
         let text = serde_json::to_string(&all).unwrap();
         let back: Vec<Layout> = serde_json::from_str(&text).unwrap();
         assert_eq!(back, all);
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+    use crate::hunt::{self, Rng};
+
+    /// A random tree, as a damaged config could hold: any shares, empty and one-part splits.
+    fn wild(rng: &mut Rng, depth: u32) -> Node {
+        if depth == 0 || rng.below(3) == 0 {
+            return Node::Zone;
+        }
+        let shares = [0.0, -1.0, 1e-30, 0.5, 1.0, 3.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
+        let n = rng.below(5) as usize;
+        let parts = (0..n).map(|_| (shares[rng.below(shares.len() as u64) as usize], wild(rng, depth - 1))).collect();
+        Node::Split { across: rng.below(2) == 0, parts }
+    }
+
+    #[test]
+    fn layouts_survive_any_tree_and_any_edit() {
+        let mut rng = Rng::new(0x20e5);
+        for _ in 0..1500 {
+            // set_settings keeps it 0 to 200
+            let mut l = Layout { name: String::new(), root: tidy(wild(&mut rng, 5)), space: rng.below(201) as i32 };
+            for _ in 0..12 {
+                let n = l.zones().len();
+                assert!(n >= 1);
+                assert!(l.rects().iter().all(|r| r.w.is_finite() && r.h.is_finite() && r.w >= 0.0 && r.h >= 0.0), "{l:?}");
+                // the window passes any i32 it gets, at least 0
+                let pick = |rng: &mut Rng| [0, 1, n.saturating_sub(1), n, i32::MAX as usize][rng.below(5) as usize];
+                // a pointer far off the window, never NaN
+                let at = [-1e30, -1.0, 0.0, 0.5, 1.0, 1e30][rng.below(6) as usize];
+                match rng.below(6) {
+                    0 => l.split_zone(pick(&mut rng), rng.below(2) == 0),
+                    1 => drop(l.remove_zone(pick(&mut rng))),
+                    2 => drop(l.merge(pick(&mut rng), pick(&mut rng))),
+                    3 => l.move_line(&[rng.below(3) as usize], pick(&mut rng), at),
+                    4 => l.drag_line(Rect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, 8.0, pick(&mut rng), at * 1000.0),
+                    _ => l.move_line(&[], pick(&mut rng), at),
+                }
+                let screen = [(0, 0, 2560, 1440), (0, 0, 0, 0), (-5, -5, 1, 1), (-30000, 30000, 7680, 4320)][rng.below(4) as usize];
+                let placed = l.placed(screen, l.space);
+                assert_eq!(placed.len(), l.zones().len());
+                let _ = (l.lines(), l.coefficients(), l.lines_in(Rect { x: 0.0, y: 0.0, w: -5.0, h: f32::NAN }, -3.0));
+                let frame = placed[rng.below(placed.len() as u64) as usize];
+                for dir in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+                    if let Some(i) = next_zone(&placed, frame, dir) {
+                        assert!(i < placed.len());
+                    }
+                }
+                let _ = (zone_at(&l.rects(), at, at), zone_at(&l.rects(), f32::NAN, at));
+            }
+        }
+        let _ = next_zone(&[], (0, 0, 0, 0), Dir::Left);
+    }
+
+    #[test]
+    fn layouts_from_a_garbage_config_survive() {
+        for v in hunt::json_values().iter().chain(hunt::texts().iter()) {
+            for json in [
+                v.clone(),
+                format!("{{\"name\": \"x\", \"root\": {v}, \"space\": {v}}}"),
+                format!("{{\"Split\": {{\"across\": true, \"parts\": [[{v}, \"Zone\"], [1, {v}]]}}}}"),
+            ] {
+                if let Ok(l) = serde_json::from_str::<Layout>(&json) {
+                    let l = Layout { root: tidy(l.root), ..l };
+                    assert!(!l.zones().is_empty());
+                }
+                if let Ok(n) = serde_json::from_str::<Node>(&json) {
+                    let _ = Layout { name: String::new(), root: tidy(n), space: 0 }.placed((0, 0, 100, 100), 0);
+                }
+            }
+        }
+        assert_eq!(Dir::parse("LEFT"), None);
     }
 }

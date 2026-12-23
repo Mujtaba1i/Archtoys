@@ -1,5 +1,5 @@
-// FancyZones (v1.0.0): the page (mockup 04), the layout editor (05) and the
-// zones over the screen while a window is dragged (06, 07). Rust: src/zones/.
+// FancyZones: the page (mockup 04), the layout editor (05) and the zones over the screen while
+// a window is dragged (06, 07). Rust: src/zones/.
 import { ScrollView } from "std-widgets.slint";
 import { Skin, Switch, SectionLabel } from "common.slint";
 
@@ -61,12 +61,13 @@ export global FancyZones {
     in property <bool> key-fixed;
     in property <bool> key-listening;
     in-out property <bool> win-arrows;
-    // the Snap Assistant (dragging a window to the top), on by default (v1.0.1)
+    // Win + Ctrl + Page Down goes through the windows in a zone (off by default)
+    in-out property <bool> cycle;
+    // the Snap Assistant (dragging a window to the top)
     in-out property <bool> snap-assist: true;
-    // false where there's no Snap Assistant yet (KDE Plasma on Wayland, until v1.0.2)
+    // false where there's no Snap Assistant
     in property <bool> snap-available: true;
     in property <string> snap-text: "Snap Assistant: drag a window to the top, then onto a zone";
-    // FancyZones on (off by default)
     in-out property <bool> on;
     // where zones can't work, why ("" = they can)
     in property <string> note;
@@ -78,6 +79,7 @@ export global FancyZones {
     callback change-key();
     callback win-arrows-changed(bool);
     callback snap-assist-changed(bool);
+    callback cycle-changed(bool);
     callback on-changed(bool);
 }
 
@@ -450,7 +452,7 @@ export component ZonesPage inherits Rectangle {
                                 alignment: center;
                                 horizontal-stretch: 1;
                                 Text { text: "Win + arrow keys move windows between zones"; color: Skin.text-main; font-size: 15px; }
-                                Text { text: "Off: Win + arrows work the way your desktop sets them"; color: Skin.text-muted; font-size: 13px; }
+                                Text { text: "Win + Ctrl + a number puts it in that zone. Off: Win + arrows work the way your desktop sets them"; color: Skin.text-muted; font-size: 13px; wrap: word-wrap; }
                             }
                             VerticalLayout {
                                 alignment: center;
@@ -463,6 +465,32 @@ export component ZonesPage inherits Rectangle {
                                     toggled(on) => {
                                         FancyZones.win-arrows = on;
                                         FancyZones.win-arrows-changed(on);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Skin.pick(#ecedf00f, #16171a0f); }
+                        HorizontalLayout {
+                            height: 64px;
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 14px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: "Win + Ctrl + Page Down switches between the windows in a zone"; color: Skin.text-main; font-size: 15px; }
+                                Text { text: "The next window in the same zone as the one you use comes to the front"; color: Skin.text-muted; font-size: 13px; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Switch {
+                                    checked: FancyZones.cycle;
+                                    label: "Win + Ctrl + Page Down switches between the windows in a zone";
+                                    off-track: Skin.pick(#2c2e33, #e3e3e0);
+                                    off-knob: Skin.pick(#7c7f88, #7a7c84);
+                                    toggled(on) => {
+                                        FancyZones.cycle = on;
+                                        FancyZones.cycle-changed(on);
                                     }
                                 }
                             }
@@ -589,7 +617,7 @@ export component ZoneEditorWindow inherits Window {
     in property <string> screen-text;
     // the space between zones in this window's pixels
     in property <length> space;
-    // the space between zones in this window's pixels
+    // true: side by side, false: top and bottom
     callback split(int, bool);
     callback move-line(int, float);
     callback merge(int, int);
@@ -831,16 +859,13 @@ export component ZoneEditorWindow inherits Window {
 // Over a screen while a window is dragged: its zones, the one it would go
 // to lit (mockup 06), and the Snap Assistant's layouts at the top (07).
 export component ZoneOverlayWindow inherits Window {
-    // KDE Plasma (v1.1.0): the zone the window would go to, lit on the screen
-    // in a window of its own that the drag script makes see-through
+    // KDE Plasma: the lit target zone, in a window of its own the drag script makes see-through
     in property <bool> target;
     title: root.target ? "Archtoys Zone Target" : "Archtoys Zones";
     no-frame: true;
     always-on-top: true;
-    // KDE Plasma (Wayland): a small window KWin places at the top, the tab or
-    // the strip (not used yet: the Snap Assistant comes to KDE in v1.0.2). Drawn on
-    // the CPU, a Wayland window can't be see-through: a full-screen one was
-    // black (v1.0.1)
+    // KDE Plasma (Wayland): a small window KWin places at the top, the bar or the strip. A CPU-drawn
+    // Wayland window can't be see-through (a full-screen one was black), so the strip is plain there.
     in property <bool> compact;
     background: root.compact ? #121315 : #00000000;
     default-font-family: Skin.sans;
@@ -886,54 +911,57 @@ export component ZoneOverlayWindow inherits Window {
         }
     }
 
-    // the tab hanging from the top while a window is dragged: dragging onto it opens the strip
-    if root.compact && !root.snap : Rectangle {
-        border-width: 1px;
-        border-color: #ecedf01a;
-        Rectangle {
-            width: 40px;
-            height: 4px;
-            border-radius: 2px;
-            background: #ecedf059;
-        }
-    }
-
-    if root.snap : Rectangle {
+    // The Snap Assistant (mockups 06, 07): a thin accent bar at the top edge grows into the shelf
+    // of layouts. In the X11 overlay it grows by itself. On KDE it's its own window that Rust grows
+    // (zones/mod.rs show_compact), and `g` follows the window.
+    property <length> strip-w: root.layouts.length * 166px - 16px + 50px;
+    if root.snap || root.compact : Rectangle {
+        property <float> grown: 0;
+        init => { self.grown = 1; }
+        animate grown { duration: 300ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        property <float> g: root.compact ? Math.clamp((root.width - 160px) / (root.strip-w - 160px), 0, 1) : self.grown;
         x: root.compact ? 0px : root.work-x + (root.work-w - self.width) / 2;
-        y: root.compact ? 0px : root.work-y + 16px;
-        width: strip.preferred-width;
-        height: 100px;
-        border-radius: root.compact ? 0px : 16px;
-        background: #121315e0;
-        border-width: 1px;
-        border-color: #ecedf01a;
-        drop-shadow-blur: 40px;
-        drop-shadow-offset-y: 16px;
-        drop-shadow-color: Skin.real-shadows && !root.compact ? #00000073 : transparent;
-        strip := HorizontalLayout {
-            padding: 12px;
-            spacing: 12px;
-            for l[i] in root.layouts : Rectangle {
-                property <bool> on: i == root.snap-layout;
-                width: 132px;
-                height: 76px;
-                border-radius: 10px;
-                background: self.on ? #26282c : #1e1f23;
-                border-width: self.on ? 1px : 0px;
-                border-color: #ecedf029;
-                for z[j] in l.zones : Rectangle {
-                    x: 6px + z.x * (parent.width - 12px) + z.gx * 4px;
-                    y: 6px + z.y * (parent.height - 12px) + z.gy * 4px;
-                    width: z.w * (parent.width - 12px) + z.gw * 4px;
-                    height: z.h * (parent.height - 12px) + z.gh * 4px;
-                    border-radius: 4px;
-                    background: on && j == root.snap-zone ? Skin.aurora-accent : on ? #3e4047 : #34363c;
-                }
+        y: root.compact ? 0px : root.work-y;
+        width: root.compact ? root.width : 160px + (root.strip-w - 160px) * self.g;
+        height: root.compact ? root.height : 6px + 119px * self.g;
+        background: #1b1c20.mix(Skin.aurora-accent, self.g);
+        // closed an accent glow, open a shadow (a window of its own on KDE: none)
+        drop-shadow-blur: 14px + 36px * self.g;
+        drop-shadow-offset-y: 18px * self.g;
+        drop-shadow-color: Skin.real-shadows && !root.compact ? #00000073.mix(Skin.aurora-accent, self.g) : transparent;
+        clip: true;
+        // its sides (none at the top edge) and its accent edge at the bottom
+        Rectangle { x: 0; y: 0; width: 1px; height: parent.height - 3px; background: #ecedf01a; opacity: parent.g; }
+        Rectangle { x: parent.width - 1px; y: 0; width: 1px; height: parent.height - 3px; background: #ecedf01a; opacity: parent.g; }
+        Rectangle { x: 0; y: parent.height - 3px; width: parent.width; height: 3px; background: Skin.aurora-accent; }
+        // a card per layout, its zones 5px inside its ring with 3px around each
+        for l[i] in root.layouts : Rectangle {
+            property <bool> on: i == root.snap-layout;
+            x: 25px + i * 166px;
+            y: 18px;
+            width: 150px;
+            height: 90px;
+            opacity: parent.g;
+            border-radius: 10px;
+            background: self.on ? #2a2c31 : #232428;
+            border-width: 2px;
+            border-color: self.on ? Skin.aurora-accent : #ecedf01a;
+            for z[j] in l.zones : Rectangle {
+                property <bool> lit: on && j == root.snap-zone;
+                x: 10px + z.x * 136px;
+                y: 10px + z.y * 76px;
+                width: z.w * 136px - 6px;
+                height: z.h * 76px - 6px;
+                border-radius: 4px;
+                background: self.lit ? Skin.aurora-accent : #ecedf00f;
+                border-width: 1.5px;
+                border-color: self.lit ? Skin.aurora-accent : #ecedf038;
             }
         }
     }
 
-    if !root.compact : ZoneHint {
+    // never in KDE's lit target window (it showed inside the green zone)
+    if !root.compact && !root.target : ZoneHint {
         x: root.work-x + 24px;
         y: root.work-y + root.work-h - self.height - 28px;
         key: root.snap ? "" : root.key;

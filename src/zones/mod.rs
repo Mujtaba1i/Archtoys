@@ -36,11 +36,21 @@ pub struct Settings {
     pub win_arrows: bool,
     /// the Snap Assistant: a window dragged to the top shows layouts to drop it on (v1.0.1: can be off)
     pub snap: bool,
+    /// Win + Ctrl + Page Down brings up the next window in the active one's zone (v1.2.0, off by default)
+    pub cycle: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { on: false, layouts: layout::presets(), screens: BTreeMap::new(), key: "Shift".into(), win_arrows: false, snap: true }
+        Settings {
+            on: false,
+            layouts: layout::presets(),
+            screens: BTreeMap::new(),
+            key: "Shift".into(),
+            win_arrows: false,
+            snap: true,
+            cycle: false,
+        }
     }
 }
 
@@ -71,6 +81,11 @@ pub fn settings() -> Settings {
 pub fn set_settings(mut s: Settings) {
     if s.layouts.is_empty() {
         s.layouts = layout::presets();
+    }
+    // a hand-edited or damaged config can hold any tree and space (the editor keeps 0 to 200)
+    for l in &mut s.layouts {
+        l.root = layout::tidy(std::mem::replace(&mut l.root, layout::Node::Zone));
+        l.space = l.space.clamp(0, 200);
     }
     if !KEYS.contains(&s.key.as_str()) {
         s.key = "Shift".into();
@@ -244,6 +259,18 @@ fn delete_layout(s: &mut Settings, i: usize) {
     }
 }
 
+/// The layout the open editor saves to after layout `gone` was deleted
+/// from the main window (on another screen): it moved up one, or it's gone
+/// and Save keeps the edit as a new layout. Saving to the old place
+/// overwrote another layout.
+fn slot_after_delete(slot: Option<usize>, gone: usize) -> Option<usize> {
+    match slot {
+        Some(i) if i == gone => None,
+        Some(i) if i > gone => Some(i - 1),
+        other => other,
+    }
+}
+
 /// Each zone's share of the box and its gaps (previews, the editor).
 fn zone_rects(l: &Layout) -> Vec<ZoneRect> {
     l.coefficients().into_iter().map(|(a, b)| ZoneRect { x: a.x, y: a.y, w: a.w, h: a.h, gx: b.x, gy: b.y, gw: b.w, gh: b.h }).collect()
@@ -285,7 +312,7 @@ fn note() -> String {
     if let kde::Kwin::TooOld(version) = kwin {
         format!("Zones need Plasma 5.27 or newer. This is KWin {version}, so its tiles can't be set")
     } else if let Some(why) = ARROWS_ERROR.with(|e| e.borrow().clone()) {
-        format!("Win + arrow keys couldn't be set up: {why}")
+        format!("FancyZones' keys couldn't be set up: {why}")
     } else if kwin == kde::Kwin::Ready {
         match TILES.with(|t| t.borrow().clone()) {
             Tiles::Failed(why) => format!("KWin didn't take the zones: {why}"),
@@ -332,11 +359,12 @@ pub fn refresh(ui: &AppWindow) {
     g.set_key_fixed(kde);
     g.set_win_arrows(s.win_arrows);
     g.set_snap_assist(s.snap);
+    g.set_cycle(s.cycle);
     // KDE Plasma on Wayland has no Snap Assistant yet (sync_desktop_with)
     // KDE Plasma (Wayland): once KWin is found to tell Shift (Plasma 6)
     g.set_snap_available(x11::session() || !kde || kde_keys::known());
     if kde && !x11::session() {
-        g.set_snap_text("Snap Assistant: hold Shift while dragging a window, then drag onto the tab at the top".into());
+        g.set_snap_text("Snap Assistant: hold Shift while dragging a window, then drag onto the bar at the top".into());
     }
     g.set_on(s.on);
     g.set_note(note().into());
@@ -380,11 +408,21 @@ pub(crate) fn sync_desktop_with(arrows_changed: bool) {
         if let Err(err) = crate::gnome::set_zones(s.on, s.on && s.win_arrows, mask, names) {
             arrows_failed(err);
         }
+        // v1.2.0: a helper from before has no such call (it's replaced at the next log in)
+        if let Err(err) = crate::gnome::set_zone_keys(s.on && s.win_arrows, s.on && s.cycle) {
+            eprintln!("zones: Win + Ctrl keys: {err}");
+        }
     }
     let arrows = s.on && s.win_arrows;
     let kwin = KWIN.with(|k| *k.borrow() == kde::Kwin::Ready);
     if kwin && (arrows_changed || arrows) {
         if let Err(err) = kde::arrows(arrows) {
+            arrows_failed(err);
+        }
+    }
+    let cycle = s.on && s.cycle;
+    if kwin && (arrows_changed || cycle) {
+        if let Err(err) = kde::cycle(cycle) {
             arrows_failed(err);
         }
     }
@@ -506,6 +544,11 @@ pub(crate) fn install(ui: &AppWindow, save: impl Fn() + 'static) {
             return;
         }
         change(|s| delete_layout(s, i));
+        EDITOR.with(|e| {
+            if let Some(edit) = e.borrow_mut().as_mut() {
+                edit.slot = slot_after_delete(edit.slot, i);
+            }
+        });
         persist();
         apply(&ui);
         refresh(&ui);
@@ -546,6 +589,12 @@ pub(crate) fn install(ui: &AppWindow, save: impl Fn() + 'static) {
     });
     g.on_win_arrows_changed(move |on| {
         change(|s| s.win_arrows = on);
+        persist();
+        sync_desktop_with(true);
+        refresh_page();
+    });
+    g.on_cycle_changed(move |on| {
+        change(|s| s.cycle = on);
         persist();
         sync_desktop_with(true);
         refresh_page();
@@ -756,15 +805,39 @@ struct Shown {
     key: String,
 }
 
-/// The Snap Assistant's strip (in the overlay, logical pixels from the work area's top left).
-const STRIP_TOP: f32 = 16.0;
-const STRIP_H: f32 = 100.0;
-const THUMB: (f32, f32) = (132.0, 76.0);
-const STRIP_GAP: f32 = 12.0;
-/// KDE Plasma (Wayland): the tab hanging from the top while a window is
-/// dragged (logical), and how far around it a drag still reaches it.
-const TAB: (f32, f32) = (220.0, 24.0);
+/// The Snap Assistant's strip (mockup 07, v1.2.0): a shelf hanging from the
+/// work area's top edge (logical pixels from its top left), a card per layout
+/// with padding around them, a 1px side edge each side and a 3px accent edge
+/// at the bottom (ZoneOverlayWindow draws it the same way).
+const STRIP_TOP: f32 = 0.0;
+const STRIP_H: f32 = 125.0;
+const CARD: (f32, f32) = (150.0, 90.0);
+const CARD_GAP: f32 = 16.0;
+/// left and right, and top
+const STRIP_PAD: (f32, f32) = (24.0, 18.0);
+/// a card's zones from its edge: its 2px ring and 5px inside
+const CARD_INSET: f32 = 7.0;
+/// The closed strip (mockup 06): a thin accent bar hanging from the top while
+/// a window is dragged (logical, KDE Plasma), and how far around it a drag still reaches it.
+const TAB: (f32, f32) = (160.0, 6.0);
 const TAB_REACH: f32 = 24.0;
+/// How long the bar takes to grow into the strip.
+const GROW: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The mockups' cubic-bezier(.2, .8, .2, 1) at `t` (0 to 1), as Slint's own easing.
+fn ease(t: f32) -> f32 {
+    let at = |a: f32, b: f32, s: f32| 3.0 * (1.0 - s) * (1.0 - s) * s * a + 3.0 * (1.0 - s) * s * s * b + s * s * s;
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0;
+        if at(0.2, 0.2, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at(0.8, 1.0, (lo + hi) / 2.0)
+}
 
 /// Whether the Snap Assistant's strip shows: switched on, and the pointer at
 /// the screen's top edge, on KDE's tab, or still over the strip it opened.
@@ -777,9 +850,14 @@ fn on_tab(work_w: f32, x: f32, y: f32) -> bool {
     y <= TAB.1 + TAB_REACH && (x - work_w / 2.0).abs() <= TAB.0 / 2.0 + TAB_REACH
 }
 
-/// The strip's size (logical): every layout's thumb, and the gaps.
+/// The strip's width for `n` layouts (logical): the cards, the gaps, the padding and the side edges.
+fn strip_w(n: f32) -> f32 {
+    n * CARD.0 + (n - 1.0).max(0.0) * CARD_GAP + 2.0 * STRIP_PAD.0 + 2.0
+}
+
+/// The strip's size (logical).
 fn strip_size() -> (f32, f32) {
-    (layout::snap_layouts().len() as f32 * (THUMB.0 + STRIP_GAP) + STRIP_GAP, STRIP_H)
+    (strip_w(layout::snap_layouts().len() as f32), STRIP_H)
 }
 
 /// The zones drawn this far apart (logical), as in the mockup.
@@ -788,15 +866,15 @@ const DRAWN_GAP: f32 = 12.0;
 /// The thumb and zone of the strip under (x, y), logical pixels from the work area's top left.
 fn snap_target(snaps: &[Layout], work_w: f32, x: f32, y: f32) -> Option<(usize, usize)> {
     let n = snaps.len() as f32;
-    let strip_w = n * (THUMB.0 + STRIP_GAP) + STRIP_GAP;
-    let x0 = (work_w - strip_w) / 2.0 + STRIP_GAP;
-    let y0 = STRIP_TOP + STRIP_GAP;
-    let i = ((x - x0) / (THUMB.0 + STRIP_GAP)).floor();
+    let x0 = (work_w - strip_w(n)) / 2.0 + 1.0 + STRIP_PAD.0;
+    let y0 = STRIP_TOP + STRIP_PAD.1;
+    let i = ((x - x0) / (CARD.0 + CARD_GAP)).floor();
     if i < 0.0 || i >= n {
         return None;
     }
-    let tx = x0 + i * (THUMB.0 + STRIP_GAP);
-    let (fx, fy) = ((x - tx - 6.0) / (THUMB.0 - 12.0), (y - y0 - 6.0) / (THUMB.1 - 12.0));
+    let tx = x0 + i * (CARD.0 + CARD_GAP);
+    let (zw, zh) = (CARD.0 - 2.0 * CARD_INSET, CARD.1 - 2.0 * CARD_INSET);
+    let (fx, fy) = ((x - tx - CARD_INSET) / zw, (y - y0 - CARD_INSET) / zh);
     let i = i as usize;
     layout::zone_at(&snaps[i].rects(), fx, fy).map(|z| (i, z))
 }
@@ -871,6 +949,7 @@ fn drop_target() -> Option<(i32, i32, i32, i32)> {
 }
 
 fn hide_overlay() {
+    stop_growing();
     for cell in [&OVERLAY, &KDE_TAB, &KDE_STRIP, &KDE_TARGET] {
         hide_in(cell);
     }
@@ -907,14 +986,90 @@ fn ensure_overlay(ui: &AppWindow, cell: &mut Option<Overlay>, layer: bool) {
     }
 }
 
-/// KDE Plasma (Wayland): the tab, or the strip with `shown`'s layout and zone
-/// under the pointer, in a small window of `size` (logical pixels) that the
-/// drag script puts at the top of the screen (not loaded until v1.0.2). The strip shows where
-/// the window goes.
-fn show_compact(ui: &AppWindow, shown: Option<&Shown>, size: (f32, f32)) {
-    let (this, other) = if shown.is_some() { (&KDE_STRIP, &KDE_TAB) } else { (&KDE_TAB, &KDE_STRIP) };
-    hide_in(other);
-    this.with(|cell| {
+/// KDE Plasma (Wayland): the closed bar (mockup 06), or the strip with
+/// `shown`'s layout and zone under the pointer (07), in a small window the
+/// drag script puts at the top of the screen. KWin moves a window at once,
+/// but a resize KWin asks for waits for the app's next frame (a headless KWin
+/// never got one), so the strip is a window of its own made at its full size.
+/// The grow from 06 to 07 (v1.2.0): the bar's window resizes itself step by
+/// step for 300 ms (the app's own resize, KWin only keeps it centred), then
+/// the strip's window shows over it at the same place and size and the bar's
+/// goes. If the grow stalls, the strip still shows when the time is up.
+fn show_compact(ui: &AppWindow, shown: Option<&Shown>) {
+    let snap = shown.map(|s| (s.snap_layout, s.snap_zone));
+    let strip_up = KDE_STRIP.with(|c| c.borrow().as_ref().is_some_and(|o| o.shown));
+    if snap.is_none() {
+        stop_growing();
+        hide_in(&KDE_STRIP);
+        show_small(ui, &KDE_TAB, None, TAB);
+    } else if strip_up {
+        show_small(ui, &KDE_STRIP, snap, strip_size());
+    } else {
+        show_small(ui, &KDE_TAB, snap, TAB);
+        if !KDE_GROWING.with(|g| g.replace(true)) {
+            let n = KDE_GROW.with(|g| {
+                g.set(g.get().wrapping_add(1));
+                g.get()
+            });
+            grow_step(n, std::time::Instant::now());
+        }
+    }
+}
+
+thread_local! {
+    /// KDE: counts the grows (a stopped one's next step does nothing), one is
+    /// on or done for the open strip, the bar's window isn't at its own size
+    static KDE_GROW: Cell<u32> = const { Cell::new(0) };
+    static KDE_GROWING: Cell<bool> = const { Cell::new(false) };
+    static KDE_TAB_GROWN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The strip closed: no more grow steps, and a grown bar's window goes (it's
+/// made again at the bar's size, never resized back).
+fn stop_growing() {
+    KDE_GROW.with(|g| g.set(g.get().wrapping_add(1)));
+    KDE_GROWING.with(|g| g.set(false));
+    if KDE_TAB_GROWN.with(|g| g.replace(false)) {
+        if let Some(o) = KDE_TAB.with(|c| c.borrow_mut().take()) {
+            let _ = o.window.hide();
+        }
+    }
+}
+
+/// A step of the bar growing into the strip (grow `n`, started at `start`).
+fn grow_step(n: u32, start: std::time::Instant) {
+    if KDE_GROW.with(|g| g.get()) != n {
+        return;
+    }
+    let (to_w, to_h) = strip_size();
+    let t = (start.elapsed().as_secs_f32() / GROW.as_secs_f32()).min(1.0);
+    if t < 1.0 {
+        let e = ease(t);
+        let size = slint::LogicalSize::new(TAB.0 + (to_w - TAB.0) * e, TAB.1 + (to_h - TAB.1) * e);
+        KDE_TAB.with(|c| {
+            if let Some(o) = c.borrow().as_ref().filter(|o| o.shown) {
+                KDE_TAB_GROWN.with(|g| g.set(true));
+                o.window.window().set_size(size);
+            }
+        });
+        slint::Timer::single_shot(std::time::Duration::from_millis(16), move || grow_step(n, start));
+        return;
+    }
+    // grown: the strip's own window over it (what the bar shows now), the bar's goes after KWin's open animation
+    let snap = KDE_TAB.with(|c| c.borrow().as_ref().map(|o| (o.window.get_snap_layout(), o.window.get_snap_zone())));
+    let Some(ui) = main_window() else { return };
+    show_small(&ui, &KDE_STRIP, Some(snap.unwrap_or((-1, -1))), (to_w, to_h));
+    slint::Timer::single_shot(std::time::Duration::from_millis(250), move || {
+        if KDE_GROW.with(|g| g.get()) == n {
+            hide_in(&KDE_TAB);
+        }
+    });
+}
+
+/// One of KDE's small windows (`cell`): the bar, or the strip with `snap`'s
+/// layout and zone lit, made at `size` (logical) when it shows.
+fn show_small(ui: &AppWindow, cell: &'static std::thread::LocalKey<RefCell<Option<Overlay>>>, snap: Option<(i32, i32)>, size: (f32, f32)) {
+    cell.with(|cell| {
         let mut cell = cell.borrow_mut();
         ensure_overlay(ui, &mut cell, false);
         let Some(o) = cell.as_mut() else { return };
@@ -922,12 +1077,12 @@ fn show_compact(ui: &AppWindow, shown: Option<&Shown>, size: (f32, f32)) {
         w.set_compact(true);
         set_rows(w.get_zones(), Vec::new(), |z| w.set_zones(z));
         w.set_lit(-1);
-        w.set_snap(shown.is_some());
-        w.set_snap_layout(shown.map_or(-1, |s| s.snap_layout));
-        w.set_snap_zone(shown.map_or(-1, |s| s.snap_zone));
+        w.set_snap(snap.is_some());
+        w.set_snap_layout(snap.map_or(-1, |s| s.0));
+        w.set_snap_zone(snap.map_or(-1, |s| s.1));
         if !o.shown {
             o.shown = true;
-            // its size before it exists: it's made at that size, never resized
+            // its size before it exists: it's made at that size (only the bar grows itself)
             w.window().set_size(slint::LogicalSize::new(size.0, size.1));
             let _ = w.show();
             // once winit has made it: the drag's pointer goes through it
@@ -1049,16 +1204,21 @@ fn zones_on(name: &str, work: (i32, i32, i32, i32)) -> Vec<(i32, i32, i32, i32)>
     l.placed(work, l.space)
 }
 
-/// X11: Win + an arrow key on `window` (its frame at `frame`, physical pixels).
-pub(crate) fn arrow(window: u32, frame: (i32, i32, i32, i32), dir: layout::Dir, work: Option<(i32, i32, i32, i32)>) {
-    let Some(ui) = main_window() else { return };
+/// X11: the zones of the screen under the middle of `frame` (physical pixels), in its work area.
+fn zones_under(frame: (i32, i32, i32, i32), work: Option<(i32, i32, i32, i32)>) -> Vec<(i32, i32, i32, i32)> {
+    let Some(ui) = main_window() else { return Vec::new() };
     let (cx, cy) = (frame.0 + frame.2 / 2, frame.1 + frame.3 / 2);
     let list = screens(&ui);
-    let Some(m) = list.iter().find(|m| m.contains(cx, cy)).or(list.first()) else { return };
+    let Some(m) = list.iter().find(|m| m.contains(cx, cy)).or(list.first()) else { return Vec::new() };
     let area = work
         .map(|(ax, ay, aw, ah)| (ax.max(m.x), ay.max(m.y), (ax + aw).min(m.x + m.w) - ax.max(m.x), (ay + ah).min(m.y + m.h) - ay.max(m.y)));
     let area = area.filter(|a| a.2 > 100 && a.3 > 100).unwrap_or((m.x, m.y, m.w, m.h));
-    let zones = zones_on(&m.name, area);
+    zones_on(&m.name, area)
+}
+
+/// X11: Win + an arrow key on `window` (its frame at `frame`, physical pixels).
+pub(crate) fn arrow(window: u32, frame: (i32, i32, i32, i32), dir: layout::Dir, work: Option<(i32, i32, i32, i32)>) {
+    let zones = zones_under(frame, work);
     if let Some(i) = layout::next_zone(&zones, frame, dir) {
         if let Err(err) = x11::move_window(window, zones[i]) {
             eprintln!("zones: couldn't move the window: {err}");
@@ -1066,10 +1226,27 @@ pub(crate) fn arrow(window: u32, frame: (i32, i32, i32, i32), dir: layout::Dir, 
     }
 }
 
+/// X11: Win + Ctrl + a number (v1.2.0): `window` to zone `n` (1, 2, 3 as the
+/// zones are numbered) of its screen's layout.
+pub(crate) fn to_zone(window: u32, frame: (i32, i32, i32, i32), n: usize, work: Option<(i32, i32, i32, i32)>) {
+    let zones = zones_under(frame, work);
+    let Some(&to) = n.checked_sub(1).and_then(|i| zones.get(i)) else { return };
+    if let Err(err) = x11::move_window(window, to) {
+        eprintln!("zones: couldn't move the window: {err}");
+    }
+}
+
 // --- GNOME (Wayland): the helper extension follows the drags and draws the zones ---
 
 /// The helper: a window is dragged on monitor `connector` (its geometry and
 /// work area in GNOME's logical pixels), the pointer at (x, y), the key held or not.
+/// A screen or work area that can be real (KWin's and the GNOME helper's
+/// steps): a garbage one, 2^31 px wide, made a target window that size.
+pub(crate) fn on_screen(x: i32, y: i32, w: i32, h: i32) -> bool {
+    const MOST: i32 = 1 << 16;
+    (1..=MOST).contains(&w) && (1..=MOST).contains(&h) && (-MOST..=MOST).contains(&x) && (-MOST..=MOST).contains(&y)
+}
+
 pub(crate) fn gnome_dragged(connector: &str, monitor: (i32, i32, i32, i32), work: (i32, i32, i32, i32), x: i32, y: i32, held: bool) {
     let m = Screen { name: connector.to_string(), x: monitor.0, y: monitor.1, w: monitor.2, h: monitor.3, scale: 1.0, monitor: None };
     let shown = follow(&m, Some(work), x, y, held, false);
@@ -1101,10 +1278,13 @@ pub(crate) fn gnome_dropped() {
     if !GNOME_SHOWN.with(|g| g.take()).is_empty() {
         crate::gnome::show_zones("");
     }
-    if let Some(to) = drop_target() {
-        if let Err(err) = crate::gnome::move_window(to, false) {
-            eprintln!("zones: GNOME didn't move the window: {err}");
-        }
+    let moved = match drop_target() {
+        Some(to) => crate::gnome::move_window(to, false),
+        // dragged out of a zone: its size back (v1.2.0)
+        None => crate::gnome::unzone_window(),
+    };
+    if let Err(err) = moved {
+        eprintln!("zones: GNOME didn't move the window: {err}");
     }
 }
 
@@ -1115,6 +1295,16 @@ pub(crate) fn gnome_arrow(connector: &str, dir: layout::Dir, frame: (i32, i32, i
         if let Err(err) = crate::gnome::move_window(zones[i], true) {
             eprintln!("zones: GNOME didn't move the window: {err}");
         }
+    }
+}
+
+/// The helper: Win + Ctrl + a number on the focused window (v1.2.0), on
+/// monitor `connector` with that work area (logical pixels).
+pub(crate) fn gnome_zone(connector: &str, n: usize, work: (i32, i32, i32, i32)) {
+    let zones = zones_on(connector, work);
+    let Some(&to) = n.checked_sub(1).and_then(|i| zones.get(i)) else { return };
+    if let Err(err) = crate::gnome::move_window(to, true) {
+        eprintln!("zones: GNOME didn't move the window: {err}");
     }
 }
 
@@ -1139,21 +1329,24 @@ pub(crate) fn kde_dragged(drag: kde::Drag) -> String {
     let found = list.iter().find(|s| s.name == name).or_else(|| list.iter().find(at)).or(list.first());
     let (name, monitor) = found.map_or((name, None), |s| (s.name.clone(), s.monitor.clone()));
     let m = Screen { name, x, y, w, h, scale: 1.0, monitor };
-    // only while Shift is held (v1.0.2): a plain drag is KWin's own, as without Archtoys
-    let shown = if kde_keys::shift() { follow(&m, Some(work), px, py, false, true) } else { None };
+    // only while Shift is held (v1.0.2): a plain drag is KWin's own, as without
+    // Archtoys. Once the strip is open Shift may go (v1.2.0): KWin then leaves
+    // its tile mode and its own outline under the pointer goes, and the strip
+    // stays while the pointer is on it (follow's over_strip)
+    let open = kde_keys::shift() || FOLLOWING.with(|f| f.borrow().snap);
+    let shown = if open { follow(&m, Some(work), px, py, false, true) } else { None };
     // the strip where the overlay draws it (snap_target's maths), or the tab;
     // always said, so the window is put right when Shift shows it
     let (pw, ph) = if shown.is_some() { strip_size() } else { TAB };
-    let top = if shown.is_some() { STRIP_TOP as i32 } else { 0 };
-    let panel = (work.0 + (work.2 - pw as i32) / 2, work.1 + top, pw as i32, ph as i32);
-    if kde_keys::shift() {
-        show_compact(&ui, shown.as_ref(), (pw, ph));
+    let panel = (work.0 + (work.2 - pw as i32) / 2, work.1 + STRIP_TOP as i32, pw as i32, ph as i32);
+    if shown.is_some() || kde_keys::shift() {
+        show_compact(&ui, shown.as_ref());
     } else {
         FOLLOWING.with(|f| *f.borrow_mut() = Following::default());
         hide_overlay();
     }
     let target = FOLLOWING.with(|f| f.borrow().target);
-    show_target(&ui, target.filter(|_| shown.is_some() && kde_keys::shift()));
+    show_target(&ui, target.filter(|_| shown.is_some()));
     kde_reply(target, panel, shown.is_some())
 }
 
@@ -1170,7 +1363,8 @@ thread_local! {
     static KDE_DRAG: RefCell<Option<kde::Drag>> = const { RefCell::new(None) };
 }
 
-/// Shift went down or up (kde_keys.rs): the tab shows or goes now, not at the next move.
+/// Shift went down or up (kde_keys.rs): the tab shows or goes now, not at the
+/// next move (the open strip stays while the pointer is on it).
 fn kde_shift_changed() {
     if let Some(drag) = KDE_DRAG.with(|d| d.borrow().clone()) {
         kde_dragged(drag);
@@ -1190,6 +1384,16 @@ pub(crate) fn kde_dropped(drag: Option<kde::Drag>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_layout_while_editing_another_no_longer_overwrites_a_third() {
+        // editing layout 2, layout 0 deleted on the main window: Save goes to the same layout, now 1
+        assert_eq!(slot_after_delete(Some(2), 0), Some(1));
+        // the one being edited was deleted: Save keeps the edit as a new layout
+        assert_eq!(slot_after_delete(Some(2), 2), None);
+        assert_eq!(slot_after_delete(Some(1), 3), Some(1));
+        assert_eq!(slot_after_delete(None, 0), None);
+    }
 
     #[test]
     fn deleting_a_layout_keeps_the_other_screens_layouts() {
@@ -1240,22 +1444,32 @@ mod tests {
 
     #[test]
     fn kde_tab_is_reached_around_the_top_middle() {
-        // a 1600 wide work area: the tab 220 wide in the middle, 24 tall
-        assert!(on_tab(1600.0, 800.0, 0.0) && on_tab(1600.0, 800.0 - 110.0 - 20.0, 40.0));
-        assert!(!on_tab(1600.0, 800.0, 60.0) && !on_tab(1600.0, 500.0, 0.0));
-        assert_eq!(kde_reply(Some((0, 30, 800, 970)), (506, 46, 588, 100), true), "0,30,800,970;506,46,588,100;1");
-        assert_eq!(kde_reply(None, (690, 30, 220, 24), false), ";690,30,220,24;0");
+        // a 1600 wide work area: the bar 160 wide in the middle, 6 tall
+        assert!(on_tab(1600.0, 800.0, 0.0) && on_tab(1600.0, 800.0 - 80.0 - 20.0, 25.0));
+        assert!(!on_tab(1600.0, 800.0, 40.0) && !on_tab(1600.0, 500.0, 0.0));
+        assert_eq!(kde_reply(Some((0, 30, 800, 970)), (451, 30, 698, 125), true), "0,30,800,970;451,30,698,125;1");
+        assert_eq!(kde_reply(None, (720, 30, 160, 6), false), ";720,30,160,6;0");
+    }
+
+    #[test]
+    fn the_strip_is_the_mockups_size_and_grows_as_they_do() {
+        assert_eq!(strip_size(), (698.0, 125.0));
+        assert!(ease(0.0).abs() < 1e-3 && (ease(1.0) - 1.0).abs() < 1e-3);
+        // cubic-bezier(.2, .8, .2, 1): most of the way in the first half
+        assert!((ease(0.5) - 0.946).abs() < 0.01 && ease(0.1) < ease(0.25));
     }
 
     #[test]
     fn the_strip_finds_the_layout_and_zone_under_the_pointer() {
         let snaps = layout::snap_layouts();
-        // 4 layouts: strip 4 * 144 + 12 = 588 wide, centred in 1280: thumbs from 358
-        let first = 346.0 + 12.0;
+        // 4 layouts: strip 698 wide, centred in 1280 from 291: cards from 291 + 1 + 24
+        let first = 316.0;
         // two columns, the right one
-        assert_eq!(snap_target(&snaps, 1280.0, first + 120.0, 28.0 + 40.0), Some((0, 1)));
+        assert_eq!(snap_target(&snaps, 1280.0, first + 120.0, 18.0 + 40.0), Some((0, 1)));
         // Main + side (third), its big zone
-        assert_eq!(snap_target(&snaps, 1280.0, first + 2.0 * 144.0 + 20.0, 28.0 + 40.0), Some((2, 0)));
+        assert_eq!(snap_target(&snaps, 1280.0, first + 2.0 * 166.0 + 20.0, 18.0 + 40.0), Some((2, 0)));
+        // the gap between two cards, and beside the strip
+        assert_eq!(snap_target(&snaps, 1280.0, first + 158.0, 18.0 + 40.0), None);
         assert_eq!(snap_target(&snaps, 1280.0, 100.0, 60.0), None);
     }
 
