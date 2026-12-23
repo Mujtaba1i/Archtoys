@@ -1,9 +1,6 @@
-//! Awake (v0.9.0, inspired by Vorssaint): keeps the computer awake for as
-//! long as you choose. The desktop is asked through its portal (Inhibit:
-//! "suspend", plus "idle" when the screen stays on), with logind as the
-//! fallback. No password. Times follow the system's clock (12 or 24 hours).
-//! When the time is up: a notification. The easter egg: while it's on, the
-//! cup in the sidebar sometimes puffs steam for a moment.
+//! Awake: keeps the computer awake for a chosen time. Asks the desktop portal to
+//! inhibit suspend (and idle when the screen stays on), with logind as the fallback.
+//! Easter egg: while it's on, the sidebar cup sometimes puffs steam.
 
 pub mod clock;
 
@@ -11,6 +8,7 @@ use crate::{AppWindow, Awake, AwakePanel};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, Value};
 
@@ -21,7 +19,7 @@ pub const UNTIL: i32 = 7;
 
 /// Holding one of these keeps the computer awake. Dropping it lets it sleep.
 enum Inhibitor {
-    // the request's handle, closed to let go (and released with the connection anyway)
+    // closing the handle lets go (so does the connection closing)
     Portal(zbus::blocking::Connection, OwnedObjectPath),
     // logind lets go when the descriptor closes
     Logind(#[allow(dead_code)] OwnedFd),
@@ -182,11 +180,55 @@ fn render() {
     crate::tray::set_awake(state.as_ref().map(|(_, _, short, _, _, _)| short.clone()));
 }
 
+/// Whether the note that the tile is hidden next to Caffeine was given (config: awake_caffeine_told).
+static CAFFEINE_TOLD: AtomicBool = AtomicBool::new(false);
+
+pub fn caffeine_told() -> bool {
+    CAFFEINE_TOLD.load(Ordering::Relaxed)
+}
+
+pub fn set_caffeine_told(told: bool) {
+    CAFFEINE_TOLD.store(told, Ordering::Relaxed);
+}
+
+fn persist() {
+    PERSIST.with(|p| {
+        if let Some(p) = p.borrow().as_ref() {
+            p()
+        }
+    });
+}
+
+/// Caffeine has its own Quick Settings tile, so Awake's is hidden next to it:
+/// said once, and Settings gets the switch that shows it.
+pub(crate) fn caffeine_seen(installed: bool) {
+    if let Some(ui) = main_ui() {
+        ui.global::<Awake>().set_caffeine(installed);
+    }
+    if installed && !CAFFEINE_TOLD.swap(true, Ordering::Relaxed) {
+        persist();
+        std::thread::spawn(|| {
+            crate::portal::notify(
+                "Awake's tile is hidden",
+                "You have Caffeine, which has its own tile in Quick Settings. To show Awake's too, turn it on in Archtoys, Settings, Awake.",
+            )
+        });
+    }
+    send_tile();
+}
+
+/// Tells the GNOME helper whether to show Awake's tile next to Caffeine (the setting).
+pub(crate) fn send_tile() {
+    if let Some(ui) = main_ui() {
+        crate::gnome::set_awake_tile(ui.global::<Awake>().get_tile_with_caffeine());
+    }
+}
+
 fn screen_on() -> bool {
     main_ui().map(|ui| ui.global::<Awake>().get_screen_on()).unwrap_or(true)
 }
 
-/// Starts (or restarts with a new length). `minutes` None: until turned off.
+/// Starts (or restarts with a new length). `end_wall` None: until turned off.
 fn begin(choice: i32, end_wall: Option<SystemTime>) {
     let inhibitor = match inhibit(screen_on()) {
         Ok(i) => i,
@@ -212,8 +254,20 @@ fn stop() {
     render();
 }
 
+/// The app's clock stops while the computer sleeps, so the end is taken from the
+/// wall clock (else "until 18:30" ran late by as long as it slept).
+fn end_from_wall(wall: SystemTime, wall_now: SystemTime, now: Instant) -> Instant {
+    now + wall.duration_since(wall_now).unwrap_or_default()
+}
+
 fn tick() {
-    let done = SESSION.with(|s| s.borrow().as_ref().and_then(|s| s.end).is_some_and(|end| Instant::now() >= end));
+    let done = SESSION.with(|s| {
+        let mut s = s.borrow_mut();
+        let Some(s) = s.as_mut() else { return false };
+        let now = Instant::now();
+        s.end = s.end_wall.map(|wall| end_from_wall(wall, SystemTime::now(), now));
+        s.end.is_some_and(|end| now >= end)
+    });
     if done {
         stop();
         std::thread::spawn(notify_time_up);
@@ -222,8 +276,7 @@ fn tick() {
     }
 }
 
-/// The easter egg: now and then (every 3 to 15 minutes, at random), the
-/// sidebar's cup puffs for under a second. Nothing announces it.
+/// Easter egg: every 3 to 15 minutes at random, the sidebar cup puffs for under a second.
 fn schedule_puff() {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) as u64;
     let wait = Duration::from_secs(180 + nanos % 720);
@@ -337,11 +390,7 @@ fn screen_changed(on: bool) {
     // both windows and the tray show the same switch
     each_global(|g| g.set_screen_on(on));
     crate::tray::set_awake_screen(on);
-    PERSIST.with(|p| {
-        if let Some(p) = p.borrow().as_ref() {
-            p()
-        }
-    });
+    persist();
     // asked again with the new flags, keeping the time
     let current = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.choice, s.end_wall)));
     if let Some((choice, wall)) = current {
@@ -365,6 +414,7 @@ fn wire(g: &Awake, panel: bool) {
     g.on_stop(stop);
     g.on_add(add);
     g.on_until_changed(until_changed);
+    g.on_tile_changed(send_tile);
     g.on_start_until(start_until);
     // the window whose switch moved already holds the new value
     g.on_screen_changed(move || {
@@ -410,11 +460,8 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
     });
 }
 
-/// Wayland doesn't let an app place its window, so Awake's small window (a
-/// click on the tray icon) opened in the middle of the screen. This KWin
-/// script puts it by the mouse, which just clicked the tray icon: on the
-/// panel when it's at the bottom, under it when it's at the top, inside the
-/// screen's work area. Loaded once, at startup (KDE Plasma on Wayland).
+/// Wayland doesn't let an app place its window. On KDE Wayland this KWin script puts
+/// Awake's tray window by the mouse, inside the work area. Loaded once at startup.
 fn place_panel() -> Result<(), String> {
     crate::kwin::run("archtoys-awake-panel", "awake-panel", PANEL_JS)
 }
@@ -486,9 +533,8 @@ pub(crate) fn toggle_panel(x: i32, y: i32) {
             pg.set_twelve_hour(g.get_twelve_hour());
         }
         let _ = panel.show();
-        // over the tray icon: the desktop's panel is usually at the bottom
-        // (X11 only: on KDE Wayland the KWin script of place_panel does it,
-        // other Wayland desktops place it themselves)
+        // over the tray icon, usually at the bottom (X11 only: on KDE Wayland the KWin
+        // script does it, other Wayland desktops place it themselves)
         if x > 0 || y > 0 {
             let size = panel.window().size();
             let px = (x - size.width as i32 / 2).max(0);
@@ -521,9 +567,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn awake_until_a_time_ends_on_time_after_the_computer_slept() {
+        let now = Instant::now();
+        let wall_now = SystemTime::now();
+        // an hour asleep: the wall clock is past 18:30, the app's clock isn't
+        let until = wall_now - Duration::from_secs(60);
+        assert!(end_from_wall(until, wall_now, now) <= now, "it ends at the next tick");
+        let later = wall_now + Duration::from_secs(600);
+        assert_eq!(end_from_wall(later, wall_now, now), now + Duration::from_secs(600));
+    }
+
+    #[test]
     fn the_panel_script_reads_the_mouse_once() {
-        // the mouse only when the window opens, as numbers: a re-fit that reads
-        // it again follows the clicks inside the window upward (v1.0.1)
+        // the mouse only when the window opens, as numbers: a re-fit that reads it
+        // again follows the clicks inside the window upward
         assert_eq!(PANEL_JS.matches("cursorPos").count(), 1);
         let handler = PANEL_JS.split("changed.connect").nth(1).unwrap();
         assert!(!handler.contains("cursorPos") && !handler.contains("mouse"));

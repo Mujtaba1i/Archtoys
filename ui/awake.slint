@@ -1,7 +1,5 @@
-// Awake (v0.9.0): keeps the computer awake for as long as you choose. Rust
-// (src/awake/) asks the desktop to stay awake and fills `Awake`. The page,
-// its "Until..." dialog and the tray panel all read it. Each window has its
-// own copy of a global, so Rust fills the panel's too.
+// Awake: keeps the computer awake for as long as you choose. Rust (src/awake/) fills `Awake`.
+// Each window has its own copy of a global, so Rust fills the tray panel's too.
 import { ScrollView } from "std-widgets.slint";
 import { Skin, PillButton, Switch, CardButton, SectionLabel } from "common.slint";
 
@@ -33,6 +31,9 @@ export global Awake {
     in property <string> until-preview;
     // why it couldn't keep the computer awake
     in property <string> error;
+    // GNOME: Caffeine (its own Quick Settings tile) is installed, Awake's tile shows anyway (Settings)
+    in property <bool> caffeine;
+    in-out property <bool> tile-with-caffeine;
     callback start(int);
     callback stop();
     // minutes to add (negative: take)
@@ -40,6 +41,7 @@ export global Awake {
     callback until-changed();
     callback start-until();
     callback screen-changed();
+    callback tile-changed();
     // the tray panel's "Open Archtoys"
     callback open-app();
 }
@@ -70,8 +72,7 @@ export component AwakeCup inherits Rectangle {
         stroke-width: root.stroke;
         commands: "M 5 10 L 17 10 L 17 15 A 5 5 0 0 1 12 20 L 10 20 A 5 5 0 0 1 5 15 Z M 17 11 L 18.5 11 A 2.5 2.5 0 0 1 18.5 16 L 17 16";
     }
-    // the three wisps of steam (the middle one higher), rising and fading one
-    // a little after the other while it steams
+    // three wisps (the middle one higher) rise and fade one after the other while it steams
     for i in [0, 1, 2] : Rectangle {
         // 2 s each, the next one 0.6 s later (mockup 14)
         property <float> phase: root.moving ? Math.mod(animation-tick() / 2000ms + 1 - i * 0.3, 1) : 0.5;
@@ -571,9 +572,8 @@ export component AwakePanel inherits Window {
     background: Skin.surface;
     default-font-family: Skin.sans;
     callback closed();
-    // KDE Wayland: when the window grows (a timer started), the new strip at
-    // the bottom stayed black, only what changed was drawn again. A few
-    // whole-window repaints after each size change fill it in.
+    // KDE Wayland: a grown window's new strip stayed black (only changes were redrawn).
+    // A few whole-window repaints after each size change fill it in.
     property <length> shown-height: body.preferred-height;
     property <int> repaints;
     property <bool> repaint-flip;

@@ -4,8 +4,7 @@
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Does the system show times with AM and PM? Asks `locale` for the time
-/// format (it follows LC_TIME, which the desktop's region setting sets).
+/// Asks `locale` for the time format, which follows LC_TIME (the desktop region setting).
 pub fn system_uses_12_hours() -> bool {
     Command::new("locale").arg("t_fmt").output().ok().map(|o| uses_12_hours(&String::from_utf8_lossy(&o.stdout))).unwrap_or(false)
 }
@@ -86,7 +85,6 @@ pub fn next_time(hour: u32, minute: u32) -> Option<SystemTime> {
     Some(target)
 }
 
-/// The answer of `system_uses_12_hours`, asked once.
 pub fn system_12h_cached() -> bool {
     static TWELVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *TWELVE.get_or_init(system_uses_12_hours)
@@ -133,5 +131,30 @@ mod tests {
         let next = next_time(h, m).unwrap();
         let ahead = next.duration_since(now).unwrap();
         assert!(ahead > Duration::ZERO && ahead <= Duration::from_secs(24 * 3600), "{ahead:?}");
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+
+    #[test]
+    fn clock_helpers_survive_every_edge() {
+        for n in [0, 1, 11, 12, 13, 23, 24, 59, 60, 1000, u32::MAX] {
+            for twelve in [false, true] {
+                let (shown, pm) = to_shown_hour(n, twelve);
+                let _ = (format_time(n, n, twelve), from_shown_hour(shown, twelve, pm), from_shown_hour(n, twelve, !pm));
+            }
+            let _ = next_time(n, n);
+        }
+        for t in crate::hunt::texts() {
+            let _ = uses_12_hours(&t);
+        }
+        let _ = (
+            crate::awake::clock_text(Duration::MAX),
+            crate::awake::short_text(Duration::MAX),
+            hour_minute(UNIX_EPOCH),
+            hour_minute(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+        );
     }
 }

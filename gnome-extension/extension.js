@@ -1,4 +1,4 @@
-// The Archtoys helper for GNOME Shell (v0.9.4).
+// The Archtoys helper for GNOME Shell.
 //
 // On KDE, Archtoys loads small KWin scripts into the desktop. GNOME only runs
 // JavaScript extensions, so this is the same thing for GNOME: the hands.
@@ -11,10 +11,14 @@
 //   Screenshot   a picture of every screen, without the mouse pointer: a PNG
 //                in the user's runtime folder, its path given back
 //   SetTray      the tray icon, shown only while no AppIndicator host runs
-//   SetZones     FancyZones (v1.0.0): follow window drags (ZoneDrag, ZoneDropAt / ZoneDrop
+//   SetZones     FancyZones: follow window drags (ZoneDrag, ZoneDropAt / ZoneDrop
 //                back to Archtoys) and take Super + arrow keys (ZoneArrow)
+//   SetZoneKeys  FancyZones: take Super + Ctrl + 1 to 9 (ZoneNumber) and
+//                Super + Ctrl + Page Down (the next window in the focused one's zone)
 //   ShowZones    draws the zones Archtoys worked out over the screen
 //   MoveWindow   puts the dropped (or focused) window in its zone
+//   SetAwakeTile Awake's Quick Settings tile next to the Caffeine
+//                extension: shown or not (without Caffeine it always is)
 //
 // Only Archtoys may call them (checked below), so the screenshot is not open
 // to every app on the session bus.
@@ -32,6 +36,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot', 'screenshot_finish');
 
@@ -39,6 +44,7 @@ const APP = 'io.github.Mujtaba1i.Archtoys';
 const APP_PATH = '/io/github/Mujtaba1i/Archtoys';
 const PATH = '/io/github/Mujtaba1i/Archtoys/Shell';
 const WATCHER = 'org.kde.StatusNotifierWatcher';
+const CAFFEINE = 'caffeine@patapon.info';
 
 const IFACE = `<node>
   <interface name="io.github.Mujtaba1i.Archtoys.Shell">
@@ -61,7 +67,12 @@ const IFACE = `<node>
       <arg type="u" name="mask" direction="in"/>
       <arg type="as" name="connectors" direction="in"/>
     </method>
+    <method name="SetZoneKeys">
+      <arg type="b" name="numbers" direction="in"/>
+      <arg type="b" name="cycle" direction="in"/>
+    </method>
     <method name="ShowZones"><arg type="s" name="json" direction="in"/></method>
+    <method name="SetAwakeTile"><arg type="b" name="shown" direction="in"/></method>
     <method name="MoveWindow">
       <arg type="ai" name="frame" direction="in"/>
       <arg type="b" name="focused" direction="in"/>
@@ -110,7 +121,8 @@ async function fromArchtoys(sender) {
         const pid = await ask('GetConnectionUnixProcessID', sender);
         if (await ask('GetConnectionUnixProcessID', owner) !== pid)
             return false;
-        return GLib.path_get_basename(GLib.file_read_link(`/proc/${pid}/exe`)) === 'archtoys';
+        // updated by the package manager while it runs: "/usr/bin/archtoys (deleted)"
+        return GLib.path_get_basename(GLib.file_read_link(`/proc/${pid}/exe`)).replace(/ \(deleted\)$/, '') === 'archtoys';
     } catch (e) {
         return false;
     }
@@ -219,8 +231,105 @@ class Tray {
     }
 }
 
-// --- FancyZones (v1.0.0): Archtoys works out the zones, this follows the
-// drags, draws what it's told (mockups 06 and 07) and moves the windows ---
+// --- Awake in Quick Settings: a tile that turns Awake on (until turned off) or off while
+// Archtoys runs. Next to Caffeine's own tile it's hidden unless Archtoys says it's wanted
+// (a setting there). Archtoys is told whether Caffeine is installed, at start and on change. ---
+
+class AwakeTile {
+    constructor(iconPath) {
+        this._icon = Gio.FileIcon.new(Gio.File.new_for_path(iconPath));
+        this._indicator = null;
+        this._toggle = null;
+        this._appRunning = false;
+        this._awake = '';
+        this._wanted = false;
+        this._caffeine = this._hasCaffeine();
+        this._idle = 0;
+        this._watch = Gio.bus_watch_name(Gio.BusType.SESSION, APP, Gio.BusNameWatcherFlags.NONE,
+            () => this._running(true), () => this._running(false));
+        // installed or removed while the session runs: looked at once the change is done
+        // (a removed extension is still listed while the signal is sent)
+        this._changed = Main.extensionManager.connect('extension-state-changed', (manager, extension) => {
+            if (extension.uuid !== CAFFEINE || this._idle)
+                return;
+            this._idle = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._idle = 0;
+                const has = this._hasCaffeine();
+                if (has !== this._caffeine) {
+                    this._caffeine = has;
+                    this._tell();
+                    this._sync();
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
+    _hasCaffeine() {
+        return Main.extensionManager.lookup(CAFFEINE) !== undefined;
+    }
+
+    _tell() {
+        if (this._appRunning)
+            callApp('TrayAction', new GLib.Variant('(si)', ['caffeine', this._caffeine ? 1 : 0]));
+    }
+
+    _running(on) {
+        this._appRunning = on;
+        if (on)
+            this._tell();
+        else
+            this._awake = '';
+        this._sync();
+    }
+
+    // Awake's time left ("1:25 left", "On"), '' when it's off (what SetTray gets)
+    setAwake(awake) {
+        this._awake = awake;
+        this._sync();
+    }
+
+    setWanted(wanted) {
+        this._wanted = wanted;
+        this._sync();
+    }
+
+    _sync() {
+        if (!this._appRunning || (this._caffeine && !this._wanted)) {
+            this._remove();
+            return;
+        }
+        if (!this._indicator) {
+            this._toggle = new QuickSettings.QuickToggle({title: 'Awake', gicon: this._icon, toggleMode: false});
+            // on: until turned off (the last length), as Caffeine does
+            this._toggle.connect('clicked', () => callApp('TrayAction', new GLib.Variant('(si)',
+                this._awake !== '' ? ['awake-stop', 0] : ['awake-start', LENGTHS.length - 1])));
+            this._indicator = new QuickSettings.SystemIndicator();
+            this._indicator.quickSettingsItems.push(this._toggle);
+            Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+        }
+        this._toggle.checked = this._awake !== '';
+        this._toggle.subtitle = this._awake !== '' && this._awake !== 'On' ? this._awake : null;
+    }
+
+    _remove() {
+        this._indicator?.quickSettingsItems.forEach(item => item.destroy());
+        this._indicator?.destroy();
+        this._indicator = null;
+        this._toggle = null;
+    }
+
+    destroy() {
+        Gio.bus_unwatch_name(this._watch);
+        Main.extensionManager.disconnect(this._changed);
+        if (this._idle)
+            GLib.source_remove(this._idle);
+        this._remove();
+    }
+}
+
+// --- FancyZones: Archtoys works out the zones, this follows the drags, draws what it's
+// told (mockups 06 and 07) and moves the windows ---
 
 // Super + arrows in GNOME, taken while Win + arrow keys is on in Archtoys
 const ARROW_KEYS = {'toggle-tiled-left': 'left', 'toggle-tiled-right': 'right', 'maximize': 'up', 'unmaximize': 'down'};
@@ -249,6 +358,35 @@ function box(x, y, w, h, style) {
     return actor;
 }
 
+// The mockups' cubic-bezier(.2, .8, .2, 1) at `t` (0 to 1), as zones/mod.rs ease()
+function ease(t) {
+    const at = (a, b, s) => 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (at(0.2, 0.2, mid) < t)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return at(0.8, 1, (lo + hi) / 2);
+}
+
+// `hex` ('#rrggbb') moved `t` of the way to `to`, at alpha `alpha`
+function mix(hex, to, t, alpha = 1) {
+    const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const [a, b] = [rgb(hex), rgb(to)];
+    return `rgba(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(', ')}, ${alpha})`;
+}
+
+// How long the closed bar takes to grow into the strip (mockups 06 and 07)
+const GROW_MS = 300;
+
+// an app's own window: the desktop's icons, a dock or a panel never go in a zone
+function normal(win) {
+    return win?.get_window_type() === Meta.WindowType.NORMAL;
+}
+
 class Zones {
     constructor() {
         this._follow = false;
@@ -258,18 +396,40 @@ class Zones {
         this._timer = 0;
         this._win = null;
         this._actor = null;
+        this._before = new WeakMap();
+        // what Archtoys sent, when the strip opened, and the grow's timer
+        this._text = '';
+        this._openedAt = 0;
+        this._growing = 0;
         this._begin = global.display.connect('grab-op-begin', (d, win, op) => {
             if (this._follow && win && isMove(op))
                 this._start(win);
         });
         this._end = global.display.connect('grab-op-end', () => this._stop());
+        // Super + Ctrl keys: each grabbed accelerator's action and what it does
+        this._grabs = new Map();
+        this._accel = global.display.connect('accelerator-activated', (d, action) => this._grabs.get(action)?.());
+        // Archtoys quit or crashed: Super + arrows and the keys go back to GNOME
+        // (they did nothing until it ran again). Its "hello" sends them again.
+        this._watch = Gio.bus_watch_name(Gio.BusType.SESSION, APP, Gio.BusNameWatcherFlags.NONE, null, () => {
+            this.set(false, false, 0, []);
+            this.setKeys(false, false);
+            this._stopTimer();
+            this.show('');
+        });
     }
 
     destroy() {
+        Gio.bus_unwatch_name(this._watch);
         global.display.disconnect(this._begin);
         global.display.disconnect(this._end);
+        global.display.disconnect(this._accel);
+        this._ungrab();
         this._stopTimer();
         this.show('');
+        if (this._growing)
+            GLib.source_remove(this._growing);
+        this._growing = 0;
         this._setArrows(false);
     }
 
@@ -278,6 +438,61 @@ class Zones {
         this._mask = mask || Clutter.ModifierType.SHIFT_MASK;
         this._connectors = connectors;
         this._setArrows(arrows);
+    }
+
+    // Super + Ctrl + 1 to 9 (`numbers`, with Super + arrows in Archtoys) and
+    // Super + Ctrl + Page Down (`cycle`, its own switch), taken while they're on
+    setKeys(numbers, cycle) {
+        this._ungrab();
+        const want = [];
+        if (numbers) {
+            for (let n = 1; n <= 9; n++)
+                want.push([`<Super><Control>${n}`, () => this._toZone(n)]);
+        }
+        if (cycle)
+            want.push(['<Super><Control>Page_Down', () => this._cycle()]);
+        for (const [accel, act] of want) {
+            const action = global.display.grab_accelerator(accel, Meta.KeyBindingFlags.NONE);
+            if (action === Meta.KeyBindingAction.NONE) {
+                console.warn(`Archtoys helper: ${accel} is taken`);
+                continue;
+            }
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+            this._grabs.set(action, act);
+        }
+    }
+
+    _ungrab() {
+        for (const action of this._grabs.keys()) {
+            global.display.ungrab_accelerator(action);
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+        }
+        this._grabs.clear();
+    }
+
+    // Archtoys knows the zones: it answers with MoveWindow on the focused window
+    _toZone(n) {
+        const win = global.display.focus_window;
+        if (!normal(win))
+            return;
+        const index = win.get_monitor();
+        const [, work] = this._area(index);
+        callApp('ZoneNumber', new GLib.Variant('(siai)', [this._connector(index), n, work]));
+    }
+
+    // the lowest other window in the focused one's place (its zone) on this
+    // workspace comes up, so pressing again goes through them all
+    _cycle() {
+        const win = global.display.focus_window;
+        if (!win)
+            return;
+        const f = win.get_frame_rect();
+        const same = r => Math.abs(r.x - f.x) <= 4 && Math.abs(r.y - f.y) <= 4 && Math.abs(r.width - f.width) <= 4 && Math.abs(r.height - f.height) <= 4;
+        const windows = global.workspace_manager.get_active_workspace().list_windows();
+        const next = global.display.sort_windows_by_stacking(windows)
+            .find(w => w !== win && !w.minimized && w.get_window_type() === Meta.WindowType.NORMAL && same(w.get_frame_rect()));
+        if (next)
+            Main.activateWindow(next);
     }
 
     _connector(index) {
@@ -321,9 +536,9 @@ class Zones {
         }
     }
 
-    // v1.1.0: the drop says where the pointer ended (the last 40 ms step may
-    // not have been sent: the window went to the zone it had left), as KDE's
-    // drag script does. Archtoys before 1.1.0 has only ZoneDrop.
+    // the drop says where the pointer ended (the last 40 ms step may not have been sent, so the
+    // window went to the zone it had left), as KDE's drag script does. Archtoys before 1.1.0 has
+    // only ZoneDrop.
     _stop() {
         if (!this._timer)
             return;
@@ -339,7 +554,7 @@ class Zones {
             if (on) {
                 Main.wm.setCustomKeybindingHandler(name, Shell.ActionMode.NORMAL, (display, window) => {
                     const win = window ?? global.display.focus_window;
-                    if (!win)
+                    if (!normal(win))
                         return;
                     const f = win.get_frame_rect();
                     const index = win.get_monitor();
@@ -353,19 +568,73 @@ class Zones {
         }
     }
 
+    // `frame` empty: the window was dropped on no zone
     move(frame, focused) {
         const win = focused ? global.display.focus_window : this._win;
-        if (!win || frame.length !== 4)
+        if (!win)
             return;
+        if (frame.length === 0) {
+            this._restore(win);
+            return;
+        }
+        if (frame.length !== 4)
+            return;
+        // its size before the first zone, and the zone's
+        const f = win.get_frame_rect();
+        const was = this._before.get(win);
+        this._before.set(win, [was ? was[0] : f.width, was ? was[1] : f.height, frame[2], frame[3]]);
         if (win.get_maximized && win.get_maximized())
             win.unmaximize(Meta.MaximizeFlags.BOTH);
         win.move_resize_frame(true, frame[0], frame[1], frame[2], frame[3]);
     }
 
-    // `text`: what Archtoys sends (zones.rs gnome_dragged), '' hides it
+    // Dragged out of a zone Archtoys put it in: its size back (as KWin does for
+    // its tiles), the pointer as far into it as before. Not when it was resized since.
+    _restore(win) {
+        const was = this._before.get(win);
+        this._before.delete(win);
+        if (!was || (win.get_maximized && win.get_maximized()))
+            return;
+        const f = win.get_frame_rect();
+        if (Math.abs(f.width - was[2]) > 2 || Math.abs(f.height - was[3]) > 2)
+            return;
+        const [px] = global.get_pointer();
+        const x = Math.round(px - (px - f.x) * was[0] / Math.max(1, f.width));
+        win.move_resize_frame(true, x, f.y, was[0], was[1]);
+    }
+
+    // `text`: what Archtoys sends (zones.rs gnome_dragged), '' hides it. The strip grows from
+    // the closed bar for 300 ms when it opens.
     show(text) {
+        this._text = text;
+        const snap = text !== '' && JSON.parse(text).shown.snap;
+        if (!snap)
+            this._openedAt = 0;
+        else if (!this._openedAt)
+            this._openedAt = GLib.get_monotonic_time() / 1000;
+        this._draw();
+        if (snap && !this._growing) {
+            this._growing = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+                this._draw();
+                if (this._grown() < 1)
+                    return GLib.SOURCE_CONTINUE;
+                this._growing = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+    // how far the strip has grown (0 to 1, eased)
+    _grown() {
+        if (!this._openedAt)
+            return 1;
+        return ease(Math.min(1, (GLib.get_monotonic_time() / 1000 - this._openedAt) / GROW_MS));
+    }
+
+    _draw() {
         this._actor?.destroy();
         this._actor = null;
+        const text = this._text;
         if (!text)
             return;
         const all = JSON.parse(text);
@@ -391,22 +660,35 @@ class Zones {
         });
         const [wx, wy, ww, wh] = s.work;
         if (s.snap) {
+            // a shelf hanging from the top edge (mockup 07) that grows from a thin
+            // accent bar (06): 150 x 90 cards 16 apart, padding 18 24 14, a 1px side
+            // edge each side and a 3px accent edge at the bottom
             const n = all.thumbs.length;
-            const sw = n * 144 + 12;
-            const strip = box(wx + (ww - sw) / 2, wy + 16, sw, 100,
-                'border-radius: 16px; background-color: rgba(18, 19, 21, 0.88); border: 1px solid rgba(236, 237, 240, 0.1);');
+            const g = this._grown();
+            const sw = 160 + (n * 166 + 34 - 160) * g, sh = 6 + 119 * g;
+            const shadow = `0 ${Math.round(18 * g)}px ${Math.round(14 + 36 * g)}px ${mix(accent, '#000000', g, 1 - 0.55 * g)}`;
+            const strip = box(wx + (ww - sw) / 2, wy, sw, sh, `background-color: ${mix(accent, '#1b1c20', g)}; box-shadow: ${shadow};`);
+            // the cards cut at the strip's edge while it grows (the shadow is the strip's own, outside it)
+            const inside = box(0, 0, sw, sh, '');
+            inside.clip_to_allocation = true;
+            const side = `background-color: rgba(236, 237, 240, ${0.1 * g});`;
+            inside.add_child(box(0, 0, 1, sh - 3, side));
+            inside.add_child(box(sw - 1, 0, 1, sh - 3, side));
+            inside.add_child(box(0, sh - 3, sw, 3, `background-color: ${accent};`));
             all.thumbs.forEach((zones, i) => {
                 const on = i === s.snap_layout;
-                const thumb = box(12 + i * 144, 12, 132, 76, on
-                    ? 'border-radius: 10px; background-color: #26282c; border: 1px solid rgba(236, 237, 240, 0.16);'
-                    : 'border-radius: 10px; background-color: #1e1f23;');
+                const card = box(25 + i * 166, 18, 150, 90, `border-radius: 10px; background-color: ${on ? '#2a2c31' : '#232428'}; ` +
+                    `border: 2px solid ${on ? accent : 'rgba(236, 237, 240, 0.1)'};`);
+                card.opacity = Math.round(255 * g);
                 zones.forEach((c, j) => {
-                    const color = on && j === s.snap_zone ? accent : on ? '#3e4047' : '#34363c';
-                    thumb.add_child(box(6 + c[0] * 120 + c[4] * 4, 6 + c[1] * 64 + c[5] * 4, c[2] * 120 + c[6] * 4, c[3] * 64 + c[7] * 4,
-                        `border-radius: 4px; background-color: ${color};`));
+                    const lit = on && j === s.snap_zone;
+                    card.add_child(box(10 + c[0] * 136, 10 + c[1] * 76, c[2] * 136 - 6, c[3] * 76 - 6,
+                        `border-radius: 4px; background-color: ${lit ? accent : 'rgba(236, 237, 240, 0.06)'}; ` +
+                        `border: 1.5px solid ${lit ? accent : 'rgba(236, 237, 240, 0.22)'};`));
                 });
-                strip.add_child(thumb);
+                inside.add_child(card);
             });
+            strip.add_child(inside);
             root.add_child(strip);
         }
         // the hint at the bottom left, its line in the accent color
@@ -432,11 +714,12 @@ class Zones {
 }
 
 class Helper {
-    constructor(version, uuid) {
+    constructor(version, uuid, path) {
         this._version = version;
         this._saved = null;
         this._hooked = new Map();
         this._tray = new Tray(uuid);
+        this._tile = new AwakeTile(GLib.build_filenamev([path, 'awake-symbolic.svg']));
         this._zones = new Zones();
         this._allowed = new Set();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
@@ -466,6 +749,7 @@ class Helper {
             win.disconnect(id);
         this._hooked.clear();
         this._tray.destroy();
+        this._tile.destroy();
         this._zones.destroy();
     }
 
@@ -557,9 +841,13 @@ class Helper {
             const stream = Gio.File.new_for_path(path).replace(null, false, Gio.FileCreateFlags.PRIVATE, null);
             try {
                 await new Shell.Screenshot().screenshot(cursor, stream);
-            } finally {
+            } catch (e) {
+                // Archtoys never gets the path of a failed one to delete it
                 stream.close(null);
+                Gio.File.new_for_path(path).delete(null);
+                throw e;
             }
+            stream.close(null);
             return new GLib.Variant('(s)', [path]);
         });
     }
@@ -567,6 +855,7 @@ class Helper {
     SetTrayAsync(params, invocation) {
         this._guard(params, invocation, ([icon, awake, screen]) => {
             this._tray.set(icon, awake, screen);
+            this._tile.setAwake(awake);
             return null;
         });
     }
@@ -578,9 +867,23 @@ class Helper {
         });
     }
 
+    SetZoneKeysAsync(params, invocation) {
+        this._guard(params, invocation, ([numbers, cycle]) => {
+            this._zones.setKeys(numbers, cycle);
+            return null;
+        });
+    }
+
     ShowZonesAsync(params, invocation) {
         this._guard(params, invocation, ([json]) => {
             this._zones.show(json);
+            return null;
+        });
+    }
+
+    SetAwakeTileAsync(params, invocation) {
+        this._guard(params, invocation, ([shown]) => {
+            this._tile.setWanted(shown);
             return null;
         });
     }
@@ -595,7 +898,7 @@ class Helper {
 
 export default class ArchtoysHelper extends Extension {
     enable() {
-        this._helper = new Helper(this.metadata['version-name'] ?? '', this.uuid);
+        this._helper = new Helper(this.metadata['version-name'] ?? '', this.uuid, this.path);
     }
 
     disable() {
