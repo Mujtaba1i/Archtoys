@@ -36,8 +36,8 @@ The small jobs that need a separate app each on Linux, done by one native app wi
 | [**Screen Ruler**](https://github.com/Mujtaba1i/Archtoys/wiki/Screen-Ruler) | Measure a box, a gap, a width or a height in pixels, centimeters or inches | `Ctrl+Super+M` | All |
 | [**FancyZones**](https://github.com/Mujtaba1i/Archtoys/wiki/FancyZones) | Cut each screen into zones and drop windows into them | `Shift` while dragging | KDE Plasma, GNOME with the helper, X11 |
 | [**Awake**](https://github.com/Mujtaba1i/Archtoys/wiki/Awake) | Keep the computer from sleeping for as long as you choose | tray | All |
-| [**PowerRename**](https://github.com/Mujtaba1i/Archtoys/wiki/Micro-toys) | Rename many files at once, with a live preview and Undo | right-click | Dolphin, Nautilus, Nemo, Thunar |
-| [**Image Resizer**](https://github.com/Mujtaba1i/Archtoys/wiki/Micro-toys) | Resize, convert, rotate or shrink many pictures at once | right-click | Dolphin, Nautilus, Nemo, Thunar |
+| [**PowerRename**](https://github.com/Mujtaba1i/Archtoys/wiki/PowerRename) | Rename many files at once, with a live preview and Undo | right-click | Dolphin, Nautilus, Nemo, Thunar |
+| [**Image Resizer**](https://github.com/Mujtaba1i/Archtoys/wiki/Image-Resizer) | Resize, convert, rotate or shrink many pictures at once | right-click | Dolphin, Nautilus, Nemo, Thunar |
 | [**Screenshot to clipboard**](https://github.com/Mujtaba1i/Archtoys/wiki/Micro-toys) | Drag over an area and it's copied as a picture, never saved | `Ctrl+Super+S` | All |
 
 <div align="center">
@@ -72,25 +72,25 @@ Freeze the screen and measure a button, the gap between two boxes, or a line of 
 
 Give each screen its own layout: halves, columns, or your own from the editor. Hold `Shift` while dragging a window and drop it on a zone, or drag it to the top of the screen and pick a zone from the Snap Assistant. `Win` + arrows move a window between zones, and `Win` + `Ctrl` + a number puts it in that zone.
 
-<img src="docs/screenshots/FancyZones.png" width="1200">
+<img src="docs/screenshots/FancyZones.png" width="1200" alt="FancyZones: a window dragged to the top of the screen opens the Snap Assistant, a strip of layouts, and the zone under the pointer is lit">
 
 ### PowerRename
 
 Select files in your file manager and right-click **PowerRename**. Type what to find and what to put instead, and every new name shows in a preview as you type. **S.P.R** (Smart Pattern Recognition) suggests what the names share. Number files, change case, add the date a photo was taken. Names that would clash are never renamed over, and **Undo** puts everything back.
 
-<img src="docs/screenshots/PowerRename.png">
+<img src="docs/screenshots/PowerRename.png" alt="PowerRename: what to look for and what to put instead, with a preview of every new name">
 
 ### Image Resizer
 
 Right-click pictures to resize them, fit them in 1920 px, turn them into PNG, JPG or WebP, or make them smaller to send. **Custom...** adds centimeters and inches, fit, fill or stretch, rotate and flip with a preview, a size estimate, removing location data, and saved presets. Originals stay as they were unless you choose to replace them.
 
-<img src="docs/screenshots/ImageResizer.png">
+<img src="docs/screenshots/ImageResizer.png" alt="Image Resizer: size and fit, Rotate or flip with a preview of each picture, format and where to save">
 
 ### Awake
 
 Downloading something big, or reading without touching the mouse? Keep the computer awake for 15 minutes, a few hours, until a time, or until you turn it off, with the screen on or off. On GNOME it has its own Quick Settings tile.
 
-<img src="docs/screenshots/Awake.png">
+<img src="docs/screenshots/Awake.png" alt="Awake on for 30 minutes: the time left in a ring, Stop, how long, and Add or take time">
 
 ## Install
 
