@@ -1,20 +1,12 @@
-//! Color names.
-//!
-//! First the 148 standard CSS color names (so `#FF69B4` is "Hot Pink"), then
-//! the closest of ~32,000 names from meodai/color-names (MIT, see
-//! data/colornames-LICENSE.txt). "Closest" is measured in OKLab, where the
-//! distance matches how different two colors look to people.
-//!
-//! The list is built into the app, prebuilt and sorted (`name_index.rs`, no
-//! internet needed); a lookup takes well under a millisecond.
+//! Color names: the 148 CSS names first, then the closest of ~32,000 from meodai/color-names
+//! (MIT, data/colornames-LICENSE.txt). Closest is measured in OKLab, where distance matches how different colors look.
 
 use crate::color::{rgb_to_oklab, Rgb};
 use crate::name_index::{lightness, name, name_count, Name};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// The standard CSS color names (one per color; "Gray"/"Cyan"/"Magenta"
-/// for the colors that have two spellings).
+/// One name per color: "Gray", "Cyan" and "Magenta" where CSS has two spellings.
 pub(crate) const CSS_NAMES: &[(&str, Rgb)] = &[
     ("Alice Blue", (240, 248, 255)),
     ("Antique White", (250, 235, 215)),
@@ -161,10 +153,8 @@ fn distance(a: &[f32; 3], b: &[f32; 3]) -> f32 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
 }
 
-/// The nearest name. The names are sorted by lightness: this walks outwards
-/// from the ones with the same lightness and stops once the lightness
-/// difference alone is already bigger than the best distance found, so the
-/// answer is exact but most of the list is never looked at.
+/// Names are sorted by lightness: walk outwards and stop once the lightness gap alone beats the best distance.
+/// Exact, but most of the list is never looked at.
 fn nearest(lab: &[f32; 3]) -> Option<(Name, f32)> {
     let len = name_count();
     let (mut lo, mut hi) = (0, len); // first name at least as light as `lab`
@@ -207,13 +197,12 @@ fn nearest(lab: &[f32; 3]) -> Option<(Name, f32)> {
     best
 }
 
-/// The color's name: exact if one exists, otherwise the closest one.
-/// Returns (name, exact).
+/// Exact if one exists, else the closest. Returns (name, exact).
 pub fn name_of(rgb: Rgb) -> (&'static str, bool) {
     if let Some((name, _)) = CSS_NAMES.iter().find(|(_, c)| *c == rgb) {
         return (name, true);
     }
-    // Hovering often stays on the same few colors: remember recent answers.
+    // hovering often stays on the same few colors
     static CACHE: Mutex<Option<HashMap<Rgb, (&'static str, bool)>>> = Mutex::new(None);
     if let Some(hit) = CACHE.lock().unwrap().as_ref().and_then(|c| c.get(&rgb).copied()) {
         return hit;
@@ -258,7 +247,6 @@ mod tests {
         assert_eq!(name_of((0xa5, 0x93, 0x44)), ("18th Century Green", true));
     }
 
-    /// The fast search must give exactly what checking every name gives.
     #[test]
     fn fast_search_matches_checking_every_name() {
         let mut seed: u32 = 12345;

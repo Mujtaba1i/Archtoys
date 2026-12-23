@@ -1,35 +1,88 @@
-//! The color names and the search index, prebuilt into the app.
-//!
-//! `data/names-index.bin` holds fixed-size records (numbers, little-endian) and
-//! `data/names-index.txt` every name and its search form. Both are read where
-//! they are, inside the binary: nothing is parsed or copied at startup, and
-//! they cost no memory until used.
-//!
-//! They are made from `data/colornames.csv` and the CSS names by `build` (only
-//! in tests). `the_index_is_up_to_date` fails when they no longer match; then:
-//!     cargo test --locked write_name_index -- --ignored
-//!
-//! Layout of the .bin: "ATNI", then the counts (u32): names, extra names,
-//! items, words. Then the records:
-//!   name  (20 bytes): OKLab L a b (f32 ×3), r g b, text offset (u32), length (u8)
-//!         the first `names` are the CSV's, by lightness (for the nearest name);
-//!         the extra ones are the CSS names the search uses
-//!   item  (22 bytes): name index (u16), search-form offset (u32), length (u8),
-//!         quality (u8), alphabetical rank (u16), OKLCH L C h (f32 ×3)
-//!   word   (7 bytes): offset (u32), length (u8), how many names use it (u16); alphabetical
+//! The color names and search index, prebuilt and gzipped into the app (2.2 MB -> 1.5 MB).
+//! Unpacked on first use into ~/.cache/archtoys and reused until the index changes. Nothing is parsed at startup.
+//! Rebuild from `data/colornames.csv` and the CSS names: cargo test --locked write_name_index -- --ignored
 
 use crate::color::Rgb;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-static BIN: &[u8] = include_bytes!("../data/names-index.bin");
-static TEXT: &str = include_str!("../data/names-index.txt");
+static BIN_GZ: &[u8] = include_bytes!("../data/names-index.bin.gz");
+static TEXT_GZ: &[u8] = include_bytes!("../data/names-index.txt.gz");
+static INDEX: OnceLock<(&'static [u8], &'static str)> = OnceLock::new();
 
+/// Unpacked once and kept for the app's life.
+fn index() -> &'static (&'static [u8], &'static str) {
+    INDEX.get_or_init(|| {
+        let dir = cache_dir();
+        let bin = unpacked(dir.as_deref(), "bin", BIN_GZ);
+        // a cached .txt that isn't UTF-8 can only be tampered with: use our own
+        let text = String::from_utf8(unpacked(dir.as_deref(), "txt", TEXT_GZ))
+            .or_else(|_| String::from_utf8(inflate(TEXT_GZ)))
+            .expect("names-index.txt.gz is UTF-8");
+        (Box::leak(bin.into_boxed_slice()), Box::leak(text.into_boxed_str()))
+    })
+}
+fn bin() -> &'static [u8] {
+    index().0
+}
+fn text() -> &'static str {
+    index().1
+}
+
+/// None in tests, so they never touch the real cache, and when there's no usable home.
+fn cache_dir() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".cache")))?;
+    (!cfg!(test) && dir.is_absolute()).then(|| dir.join("archtoys"))
+}
+
+fn inflate(gz: &[u8]) -> Vec<u8> {
+    let mut data = Vec::new();
+    flate2::read::GzDecoder::new(gz).read_to_end(&mut data).expect("the built-in names index unpacks");
+    data
+}
+
+/// Reuses the cache file named after the gzip trailer's CRC-32 and length while it still matches, else unpacks
+/// and caches it (memory only when `dir` can't be written). Cache files of an older index are removed.
+fn unpacked(dir: Option<&Path>, ext: &str, gz: &[u8]) -> Vec<u8> {
+    let le = |at: usize| u32::from_le_bytes(gz[at..at + 4].try_into().expect("4 bytes"));
+    let (crc, len) = (le(gz.len() - 8), le(gz.len() - 4));
+    let name = format!("names-index-{crc:08x}{len:08x}.{ext}");
+    if let Some(data) = dir.and_then(|d| std::fs::read(d.join(&name)).ok()) {
+        let mut sum = flate2::Crc::new();
+        sum.update(&data);
+        if data.len() == len as usize && sum.sum() == crc {
+            return data;
+        }
+    }
+    let data = inflate(gz);
+    if let Some(dir) = dir {
+        if std::fs::create_dir_all(dir).is_ok() && crate::config::write_atomic(&dir.join(&name), &data).is_ok() {
+            for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let n = old.file_name().to_string_lossy().into_owned();
+                if n != name && n.starts_with("names-index-") && n.ends_with(&format!(".{ext}")) {
+                    let _ = std::fs::remove_file(old.path());
+                }
+            }
+        }
+    }
+    data
+}
+
+// .bin, little-endian: "ATNI", u32 counts (names, CSS names, items, words), then the records:
+//   name (20 B): OKLab f32 x3, r g b, text offset u32, len u8. CSV names by lightness, then the CSS names
+//   item (22 B): name index u16, search-form offset u32, len u8, quality u8, alphabetical rank u16, OKLCH f32 x3
+//   word  (7 B): offset u32, len u8, how many names use it u16. Sorted alphabetically
 const HEADER: usize = 20;
 const NAME: usize = 20;
 const ITEM: usize = 22;
 const WORD: usize = 7;
 
 fn u32_at(o: usize) -> u32 {
-    u32::from_le_bytes([BIN[o], BIN[o + 1], BIN[o + 2], BIN[o + 3]])
+    u32::from_le_bytes(*record::<4>(o))
 }
 fn f32_at(o: usize) -> f32 {
     f32::from_bits(u32_at(o))
@@ -39,14 +92,14 @@ fn f32x3_at(o: usize) -> [f32; 3] {
 }
 /// One record, bounds-checked once (searching reads every record per keystroke).
 fn record<const N: usize>(o: usize) -> &'static [u8; N] {
-    BIN[o..o + N].try_into().expect("names-index.bin is cut short")
+    bin()[o..o + N].try_into().expect("names-index.bin is cut short")
 }
 fn le_f32(r: &[u8], i: usize) -> f32 {
     f32::from_le_bytes([r[i], r[i + 1], r[i + 2], r[i + 3]])
 }
 fn le_text(r: &[u8], i: usize) -> &'static str {
     let start = u32::from_le_bytes([r[i], r[i + 1], r[i + 2], r[i + 3]]) as usize;
-    &TEXT[start..start + usize::from(r[i + 4])]
+    &text()[start..start + usize::from(r[i + 4])]
 }
 fn count(n: usize) -> usize {
     u32_at(4 + 4 * n) as usize
@@ -81,8 +134,7 @@ pub(crate) fn name(i: usize) -> Name {
     Name { lab: [le_f32(r, 0), le_f32(r, 4), le_f32(r, 8)], rgb: (r[12], r[13], r[14]), name: le_text(r, 15) }
 }
 
-/// One search entry. Matching reads only the fields; the name, color and
-/// OKLab come from the names table when asked for.
+/// Matching reads only these fields. The name, color and OKLab come from the names table on demand.
 #[derive(Clone, Copy)]
 pub(crate) struct Item {
     name_index: u16,
@@ -170,8 +222,7 @@ pub(crate) fn is_word(w: &str) -> bool {
     false
 }
 
-/// Makes the two files from the CSV and the CSS names (what the app did at
-/// every start before v0.6.2).
+/// Makes the two files from the CSV and the CSS names.
 #[cfg(test)]
 fn build() -> (Vec<u8>, String) {
     use crate::color::rgb_to_oklab;
@@ -198,10 +249,8 @@ fn build() -> (Vec<u8>, String) {
     }
     csv.sort_by(|a, b| a.lab[0].total_cmp(&b.lab[0]));
 
-    // The search pool: the CSV names plus the CSS names. A CSS name keeps its CSS
-    // color (Crimson is #DC143C, as the color card says), the same name with the
-    // same color is kept once, and the same name with different colors keeps
-    // every color.
+    // A CSS name keeps its CSS color (Crimson is #DC143C, as the color card says).
+    // Same name and color is kept once, the same name with other colors keeps each.
     let good: HashSet<String> = csv.iter().filter(|e| e.good).map(|e| normalize(e.name)).collect();
     let css: HashSet<String> = CSS_NAMES.iter().map(|(n, _)| normalize(n)).collect();
     struct Pooled {
@@ -298,20 +347,67 @@ mod tests {
     fn the_index_is_up_to_date() {
         let (bin, text) = build();
         assert!(
-            bin == BIN && text == TEXT,
-            "data/names-index.bin/.txt don't match data/colornames.csv and the CSS names (or how they're \
+            bin == inflate(BIN_GZ) && text.as_bytes() == inflate(TEXT_GZ),
+            "data/names-index.bin.gz/.txt.gz don't match data/colornames.csv and the CSS names (or how they're \
              made changed): cargo test --locked write_name_index -- --ignored"
         );
     }
 
-    /// Writes data/names-index.bin and .txt.
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gz.write_all(data).unwrap();
+        gz.finish().unwrap()
+    }
+
+    /// Writes data/names-index.bin.gz and .txt.gz.
     #[test]
     #[ignore]
     fn write_name_index() {
         let (bin, text) = build();
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        std::fs::write(dir.join("names-index.bin"), bin).unwrap();
-        std::fs::write(dir.join("names-index.txt"), text).unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        std::fs::write(dir.join("names-index.bin.gz"), gzip(&bin)).unwrap();
+        std::fs::write(dir.join("names-index.txt.gz"), gzip(text.as_bytes())).unwrap();
+    }
+
+    #[test]
+    fn the_cache_is_made_once_reused_and_replaced_when_wrong() {
+        let dir = std::env::temp_dir().join(format!("archtoys-names-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = b"Red Green Blue ".repeat(1000);
+        let gz = gzip(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("names-index-00000000deadbeef.bin"), "an older index").unwrap();
+        std::fs::write(dir.join("names-index-00000000deadbeef.txt"), "the other file").unwrap();
+
+        // first use: unpacked, cached, the older index's .bin removed
+        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
+        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(files.len(), 2, "{files:?}");
+        let cached = files.iter().find(|p| p.extension().unwrap() == "bin").unwrap().clone();
+        assert_eq!(std::fs::read(&cached).unwrap(), data);
+
+        // later starts read the cache: the file is used as is, not written again
+        use std::os::unix::fs::MetadataExt;
+        let inode = std::fs::metadata(&cached).unwrap().ino();
+        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
+        assert_eq!(std::fs::metadata(&cached).unwrap().ino(), inode);
+
+        // a damaged or cut cache file is unpacked again and replaced
+        let mut bad = data.clone();
+        bad[7] ^= 1;
+        std::fs::write(&cached, &bad).unwrap();
+        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
+        assert_eq!(std::fs::read(&cached).unwrap(), data);
+        std::fs::write(&cached, &data[..100]).unwrap();
+        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
+        assert_eq!(std::fs::read(&cached).unwrap(), data);
+
+        // no cache folder that can be written: unpacked in memory every time
+        assert_eq!(unpacked(None, "bin", &gz), data);
+        std::fs::write(dir.join("a file"), "").unwrap();
+        assert_eq!(unpacked(Some(&dir.join("a file").join("x")), "bin", &gz), data);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -322,6 +418,6 @@ mod tests {
         assert!(is_word("barbie") && !is_word("barbi"));
         assert!(words().all(|(w, n)| !w.is_empty() && !w.contains(' ') && n > 0));
         // the whole index lies inside the file
-        assert_eq!(words_start() + count(3) * WORD, BIN.len());
+        assert_eq!(words_start() + count(3) * WORD, bin().len());
     }
 }
