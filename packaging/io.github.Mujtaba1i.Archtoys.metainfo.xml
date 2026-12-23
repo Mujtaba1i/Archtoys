@@ -80,6 +80,21 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.1" date="2026-12-23">
+      <description>
+        <ul>
+          <li>CI: a draft made public by hand still gets the AUR, APT, Flathub and the checks</li>
+          <li>CI: copr-cli installed pinned by hash, and the package check's image pull gets 3 tries</li>
+          <li>Color Picker: the color names are read inside the app again, not unpacked and copied at every start</li>
+          <li>FancyZones: on GNOME, a window dropped while letting go of Shift lands in its zone</li>
+          <li>CI: the release benchmark compares 4 releases, warns about slow drift, and gives each build its own cache folder</li>
+          <li>CI: GNOME's portal pick in the benchmark gets numbers again</li>
+          <li>CI: openSUSE gets the window checks and the update from the release before</li>
+          <li>CI: a startup budget fails a change that makes starting read or keep much more than the latest release</li>
+          <li>README images described, PowerRename and Image Resizer link to their own wiki pages</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-23">
       <description>
         <ul>

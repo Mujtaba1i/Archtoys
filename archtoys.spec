@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -186,6 +186,17 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Wed Dec 23 2026 Mujtaba1i <mujtaba1i@github> - 1.2.1-1
+- CI: a draft made public by hand still gets the AUR, APT, Flathub and the checks
+- CI: copr-cli installed pinned by hash, and the package check's image pull gets 3 tries
+- Color Picker: the color names are read inside the app again, not unpacked and copied at every start
+- FancyZones: on GNOME, a window dropped while letting go of Shift lands in its zone
+- CI: the release benchmark compares 4 releases, warns about slow drift, and gives each build its own cache folder
+- CI: GNOME's portal pick in the benchmark gets numbers again
+- CI: openSUSE gets the window checks and the update from the release before
+- CI: a startup budget fails a change that makes starting read or keep much more than the latest release
+- README images described, PowerRename and Image Resizer link to their own wiki pages
+
 * Wed Dec 23 2026 Mujtaba1i <mujtaba1i@github> - 1.2.0-1
 - PowerRename: S.P.R fills in Search for with what the names share, pictures change format with ImageMagick, and the All tab lists everything
 - Image Resizer: rotate and flip in Custom, each picture its own turn or the same turn for all
