@@ -415,7 +415,7 @@ jobs:
 
       - name: Install copr-cli
         continue-on-error: true
-        run: pip install --break-system-packages --quiet copr-cli
+        run: pip install --break-system-packages --quiet --require-hashes -r .github/scripts/requirements.txt
 
       - name: Check COPR's queue, then send the binary (or the webhook)
         id: copr

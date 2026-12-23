@@ -40,3 +40,14 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "Bump"
+
+  # copr-cli for the COPR workflows, pinned by hash (.github/scripts/requirements.txt)
+  - package-ecosystem: pip
+    directory: /.github/scripts
+    schedule:
+      interval: monthly
+    groups:
+      copr-cli:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Bump"

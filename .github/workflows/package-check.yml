@@ -61,6 +61,13 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: |
+          # Docker Hub's download once dropped mid-pull (exit 125): 3 tries for the network only
+          for n in 1 2 3; do
+            docker pull -q "$IMAGE" && break
+            [ "$n" = 3 ] && exit 1
+            echo "::warning::docker pull $IMAGE failed ($n of 3). Trying again in $((n * 20)) s"
+            sleep $((n * 20))
+          done
           docker run -d --name clean -e VERSION="${TAG#v}" -e REPO="$GITHUB_REPOSITORY" \
             -v "$PWD/.github/scripts:/scripts:ro" "$IMAGE" sleep 7200
 
@@ -124,6 +131,13 @@ jobs:
           LATEST: ${{ steps.prev.outputs.latest }}
           IMAGE: ${{ matrix.image }}
         run: |
+          # Docker Hub's download once dropped mid-pull (exit 125): 3 tries for the network only
+          for n in 1 2 3; do
+            docker pull -q "$IMAGE" && break
+            [ "$n" = 3 ] && exit 1
+            echo "::warning::docker pull $IMAGE failed ($n of 3). Trying again in $((n * 20)) s"
+            sleep $((n * 20))
+          done
           docker run -d --name clean -e VERSION="${TAG#v}" -e PREV="$PREV" -e LATEST="$LATEST" -e REPO="$GITHUB_REPOSITORY" \
             -e ARCHTOYS_UPDATE_API=file:///release.json -v "$RUNNER_TEMP/release.json:/release.json:ro" \
             -v "$PWD/.github/scripts:/scripts:ro" "$IMAGE" sleep 7200

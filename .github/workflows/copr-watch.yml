@@ -50,7 +50,7 @@ jobs:
           sparse-checkout: .github/scripts
 
       - name: Install copr-cli
-        run: pip install --break-system-packages --quiet copr-cli
+        run: pip install --break-system-packages --quiet --require-hashes -r .github/scripts/requirements.txt
 
       - name: Follow COPR
         run: python3 .github/scripts/copr_watch.py watch

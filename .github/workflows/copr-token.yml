@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Install copr-cli
-        run: pip install --break-system-packages --quiet copr-cli
+        run: pip install --break-system-packages --quiet --require-hashes -r .github/scripts/requirements.txt
 
       - name: Check it
         env:
