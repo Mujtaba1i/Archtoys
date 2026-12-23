@@ -90,7 +90,7 @@ class Report(unittest.TestCase):
         self.assertIn("Actions → COPR watcher → Run workflow", body)
 
     def test_every_release_job_is_reported(self):
-        # a job missing here fails without an issue (v1.0.0: the Flatpak sources job)
+        # a job missing here fails without an issue
         seen = set()
         for name in ("release.yml", "publish.yml"):
             with open(os.path.join(os.path.dirname(__file__), "..", "workflows", name)) as f:
@@ -124,6 +124,20 @@ class Report(unittest.TestCase):
         self.assertEqual(report.next_version("v0.3.9"), "v0.3.10")
         self.assertEqual(report.next_version("weird"), "weird")
 
+
+
+class CoprNote(unittest.TestCase):
+    """v1.2.0: the report says when COPR compiled from source (the token)."""
+
+    def test_from_source_is_said(self):
+        note = report.copr_note({"trigger-copr": {"result": "success",
+                                                  "outputs": {"from_source": "The COPR token expired on 2027-01-01"}}})
+        self.assertIn("from source", note)
+        self.assertIn("expired on 2027-01-01", note)
+
+    def test_nothing_when_the_binary_went(self):
+        self.assertEqual(report.copr_note({"trigger-copr": {"result": "success", "outputs": {}}}), "")
+        self.assertEqual(report.copr_note({}), "")
 
 if __name__ == "__main__":
     unittest.main()

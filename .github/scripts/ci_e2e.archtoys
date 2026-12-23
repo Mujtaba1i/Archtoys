@@ -1,4 +1,4 @@
-### The following should be add when the developer want to do an END to END test
+# Add this job to a workflow to run the end-to-end test
 
 
   e2e:

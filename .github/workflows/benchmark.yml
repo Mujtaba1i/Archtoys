@@ -1,12 +1,5 @@
-# Measures the published binary against the releases before it: size, time
-# until the window shows, CPU and memory, on X11 and on Wayland desktops. A
-# report, not a gate: the table and any warnings go to the summary page (and by
-# email with the MAIL_ secrets). It never fails a release.
-#
-# v1.1.0: its own workflow (it was part of the package check), started by the
-# Publish release workflow at the same time as the package check, so neither
-# waits for the other. You can also run it by hand: Actions, Benchmark, Run
-# workflow, enter the tag.
+# The published binary against the releases before it, on X11 and Wayland. A report, never a gate.
+# Its own workflow so it and the package check don't wait for each other.
 
 name: Benchmark
 
@@ -29,46 +22,32 @@ env:
   TAG: ${{ inputs.tag }}
 
 jobs:
-  # The published binary (the release tarball, also used by archtoys-bin)
-  # against the previous release's: size, time until the window shows, CPU and
-  # memory. A report, not a gate: the table and any warnings go to the
-  # summary page; it never fails the run and isn't part of the issue.
-  # v0.9.4: measured on two machines, one after the other (max-parallel 1,
-  # each a fresh runner), 10 times each with the builds taking turns; each
-  # hands its numbers on (like Build hands its binary to the tests), and
-  # "Benchmark: both machines" puts them together, leaves out the runs far
-  # from the others (listed) and writes the table. A busy machine in one run
-  # is evened out by the other. With MAIL_USERNAME and MAIL_PASSWORD set as
-  # secrets (an email account and an app password), a warning is also emailed.
+  # two machines, builds taking turns, so one busy runner is evened out by the other
   benchmark:
     name: "Benchmark, machine ${{ matrix.machine }} of 2"
     runs-on: ubuntu-latest
-    # v1.0.2: the machines at the same time (one after the other before)
     strategy:
       matrix:
         machine: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
-      # The app's runtime libraries: the .deb's `depends` (Cargo.toml), which
-      # winit loads at startup (without libxkbcommon-x11 / libxcursor / libxi the
-      # app quits before its window shows), plus a font, the GL driver, a
-      # virtual display and xdotool.
+      # the .deb's `depends`: without libxkbcommon-x11 / libxcursor / libxi winit quits before the window shows
       - name: Install the app's libraries, a virtual display and xdotool
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 \
             libgl1 libegl1 libwayland-client0 libwayland-egl1 libfontconfig1 fonts-dejavu-core libgl1-mesa-dri \
-            xvfb xdotool tesseract-ocr time python3-xlib >/dev/null   # Tesseract and GNU time: the text extraction rows; python3-xlib: closing the window (leak test)
+            xvfb xdotool tesseract-ocr time python3-xlib imagemagick >/dev/null   # tesseract, time: text extraction rows, imagemagick: Image Resizer rows, python3-xlib: leak test
 
       - name: Download this release and the one before
         id: get
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # v1.0.2: the two releases before this one (prev, and older: a third column)
           read -r prev older < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
             --json tagName -q '.[].tagName' | { cat; echo "$TAG"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
             | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { o = p; p = $0 } END { print p, o }')
@@ -92,16 +71,15 @@ jobs:
           COLD: 10
           RUNS: 10
           PICKS: 10
-          # v1.0.0: 50 picks, text captures and measures in a row (memory growth),
-          # and the Screen Ruler on a 3840 x 2160 screen
+          # LEAK: 50 in a row to show memory growth, FOURK: the Screen Ruler at 3840 x 2160
           LEAK: 50
           FOURK: 1
         run: |
           mkdir -p bench
           printf 'NEW_LABEL=%q\nOLD_LABEL=%q\nOLDER_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" "$OLDER_LABEL" > bench/labels.env
-          # this machine's table in its log; the summary gets the one for both machines
+          # this machine's table goes to its log, the summary gets both machines' table
           env -u GITHUB_STEP_SUMMARY SAVE="$PWD/bench" xvfb-run -a -s "-screen 0 1280x1024x24" \
-            bash .github/scripts/bench.sh "$RUNNER_TEMP/$TAG/archtoys" "$RUNNER_TEMP/${{ steps.get.outputs.prev }}/archtoys" \
+            bash .github/scripts/bench.sh "$RUNNER_TEMP/$TAG/archtoys" "$RUNNER_TEMP/$OLD_LABEL/archtoys" \
               ${OLDER_LABEL:+"$RUNNER_TEMP/$OLDER_LABEL/archtoys"}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -111,11 +89,7 @@ jobs:
           path: bench
           retention-days: 3
 
-  # v1.0.2: the same measurements on Wayland desktops, two machines each, at the
-  # same time as the X11 ones: a headless GNOME Shell (Ubuntu 24.04) and KDE
-  # Plasma 6 (KWin in Fedora), set up the way the end-to-end checks do. Only
-  # what Wayland changes is measured there (idle CPU and wakeups, memory,
-  # threads: bench_desktop.py); the table at the end has them all.
+  # only what Wayland changes (idle CPU, wakeups, memory, threads) on headless GNOME and KDE
   benchmark-wayland:
     name: "Benchmark, ${{ matrix.desktop }} (Wayland), machine ${{ matrix.machine }} of 2"
     runs-on: ubuntu-24.04
@@ -126,6 +100,8 @@ jobs:
         machine: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download this release and the two before
         id: get
@@ -182,15 +158,14 @@ jobs:
           path: bench
           retention-days: 3
 
-  # The pick on GNOME (Wayland), where the screenshot is the slow part (v1.0.0):
-  # a headless GNOME Shell 46 in a container, the published binaries, the
-  # screenshot by the desktop's portal and then by the Archtoys helper
-  # (bench_gnome.py). A report like the others: it never fails the run.
+  # the GNOME pick on its own: there the screenshot is the slow part, portal vs the Archtoys helper
   benchmark-gnome:
     name: "Benchmark: the pick on GNOME (Wayland)"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download this release and the one before
         id: get
@@ -231,6 +206,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -245,7 +221,6 @@ jobs:
           [ -f bench-1/labels.env ] || { echo "Nothing measured (no earlier release)."; exit 0; }
           source bench-1/labels.env
           export NEW_LABEL OLD_LABEL OLDER_LABEL
-          # every machine that measured (v1.0.2: the X11 ones, and the Wayland desktops' too)
           FROM="$(ls -d "$PWD"/bench-*/ | sed 's:/$::' | paste -sd: -)"
           FROM="$FROM" WARN_FILE="$RUNNER_TEMP/warnings.txt" bash .github/scripts/bench.sh x y | tee "$RUNNER_TEMP/table.txt"
           [ -s "$RUNNER_TEMP/warnings.txt" ] && echo "warned=1" >> "$GITHUB_OUTPUT" || true

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Regenerate packaging/flatpak/cargo-sources.json from the Cargo.lock produced
-# by prepare-release.sh, commit it to main, and move the release tag to the same
-# commit. The main-branch push uses MAIN_PUSH_KEY to pass the Require CI rule;
-# the tag update uses GITHUB_TOKEN so it does not start another workflow run.
+# Regenerates packaging/flatpak/cargo-sources.json after prepare-release.sh, commits it to main
+# and moves the release tag there.
 
 : "${MAIN_PUSH_KEY:?MAIN_PUSH_KEY secret is required}"
 : "${GITHUB_TOKEN:?GITHUB_TOKEN is required}"
@@ -24,7 +22,6 @@ fi
 TAG_REF="refs/tags/${RELEASE_TAG}"
 MAIN_REF="refs/remotes/origin/main"
 
-# Fetch the exact refs this job is going to update/verify.
 git fetch --no-tags origin "+refs/heads/main:${MAIN_REF}"
 git fetch --no-tags origin "+${TAG_REF}:${TAG_REF}"
 
@@ -32,8 +29,7 @@ REMOTE_MAIN_SHA="$(git rev-parse "$MAIN_REF")"
 REMOTE_TAG_OBJECT_SHA="$(git rev-parse "$TAG_REF")"
 REMOTE_TAG_COMMIT_SHA="$(git rev-parse "${TAG_REF}^{commit}")"
 
-# A complete previous attempt may have pushed both refs but failed before the
-# job recorded its output. Recognize that exact state and finish successfully.
+# a previous attempt may have pushed both refs but failed before writing its output
 if [[ "$REMOTE_MAIN_SHA" != "$PREPARE_SHA"       && "$REMOTE_TAG_COMMIT_SHA" == "$REMOTE_MAIN_SHA" ]]; then
   COMMITS_AHEAD="$(git rev-list --count "${PREPARE_SHA}..${REMOTE_MAIN_SHA}")"
   LAST_SUBJECT="$(git show -s --format=%s "$REMOTE_MAIN_SHA")"
@@ -54,8 +50,6 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-# If main already contains exactly the generated-file commit, this is a retry
-# after a partial push. Reuse that commit instead of creating a duplicate.
 if [[ "$REMOTE_MAIN_SHA" == "$PREPARE_SHA" ]]; then
   git clone --depth 1 https://github.com/flatpak/flatpak-builder-tools "$TMP_DIR/flatpak-builder-tools"
 
@@ -85,13 +79,10 @@ if [[ "$REMOTE_MAIN_SHA" == "$PREPARE_SHA" ]]; then
   git commit -m "chore: update Flatpak Cargo sources [skip ci]"
   NEW_SHA="$(git rev-parse HEAD)"
 
-  # The branch is expected to still be at the commit produced by prepare.
-  # A normal (non-force) push refuses to overwrite any intervening main commit.
-  # MAIN_PUSH_KEY is an SSH deploy key (not a token), so it goes through push-main.sh like prepare's push
+  # non-force push: never overwrites a main commit made in between. push-main.sh passes Require CI
   bash "$ROOT/.github/scripts/push-main.sh" "${NEW_SHA}:refs/heads/main"
 else
-  # A retry may arrive after main was pushed but before the release tag moved.
-  # Only accept the exact one-commit update made by this script.
+  # a retry after main was pushed but before the tag moved: accept only this script's own commit
   COMMITS_AHEAD="$(git rev-list --count "${PREPARE_SHA}..${REMOTE_MAIN_SHA}")"
   LAST_SUBJECT="$(git show -s --format=%s "$REMOTE_MAIN_SHA")"
   CHANGED_FILES="$(git diff --name-only "$PREPARE_SHA" "$REMOTE_MAIN_SHA")"
@@ -107,14 +98,11 @@ else
   echo "Found the generated Flatpak sources commit from an earlier attempt: $NEW_SHA"
 fi
 
-# Move the release tag to the commit that includes the generated JSON. This
-# push intentionally uses GITHUB_TOKEN, not MAIN_PUSH_KEY: GitHub does not
-# trigger another workflow run for events caused by this token.
+# GITHUB_TOKEN, not MAIN_PUSH_KEY: its pushes don't start another workflow run
 GH_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
 git -c "http.extraheader=AUTHORIZATION: basic ${GH_AUTH}" push \
   --force-with-lease="${TAG_REF}:${REMOTE_TAG_OBJECT_SHA}" \
   origin "${NEW_SHA}:${TAG_REF}"
 
-# Downstream build and deployment jobs must use the commit containing the JSON.
 echo "sha=$NEW_SHA" >> "$GITHUB_OUTPUT"
 echo "Flatpak cargo sources committed and release tag $RELEASE_TAG updated to $NEW_SHA."

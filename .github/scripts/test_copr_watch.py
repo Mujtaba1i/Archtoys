@@ -18,6 +18,7 @@ ENV = {"TAG": "v0.3.1", "VERSION": "0.3.1", "COPR_API": "http://copr.test"}
 CFG = cw.Cfg(ENV)
 F43, F44, F45, RAW = "fedora-43-x86_64", "fedora-44-x86_64", "fedora-45-x86_64", "fedora-rawhide-x86_64"
 ALL = [F43, F44, F45, RAW]
+TW, LEAP = "opensuse-tumbleweed-x86_64", "opensuse-leap-16.0-x86_64"
 
 
 def build(bid, state="succeeded", version="0.3.1-1", sub=SINCE + 60, ended=None, chroots=None):
@@ -139,6 +140,19 @@ class Situations(unittest.TestCase):
                                              ch(F45, "succeeded"), ch(RAW, "running")])])
         self.assertFalse(p["complete"])
 
+    def test_08d_opensuse_failing_is_optional_like_rawhide(self):
+        """v1.2.0: an openSUSE chroot that fails doesn't hold the release back, it is reported."""
+        six = ALL + [TW, LEAP]
+        p = plan_for([(build(9, "failed", chroots=six), [ch(c, "succeeded") for c in ALL]
+                       + [ch(TW, "failed", NOW - 30), ch(LEAP, "succeeded")])])
+        self.assertEqual(sorted(c for c, _ in p["attach"]), sorted(ALL + [LEAP]))
+        self.assertEqual(keys(p), ["failed:opensuse-tumbleweed-x86_64:9"])
+        self.assertIn("optional", p["events"][0]["headline"])
+        self.assertTrue(p["complete"])
+        self.assertFalse(p["all_attached"])
+        done = plan_for([(build(9, chroots=six), [ch(c, "succeeded") for c in six])], attached=six)
+        self.assertTrue(done["complete"] and done["all_attached"])
+
     def test_09_several_builds_for_one_version_any_success_counts(self):
         p = plan_for([(build(1, "failed"), [ch(F44, "failed", NOW - 5000)]),
                       (build(2, "succeeded"), [ch(F44, "succeeded")])])
@@ -213,6 +227,103 @@ class Trigger(unittest.TestCase):
              mock.patch.object(cw, "post_webhook", return_value=(200, "")) as hook:
             self.assertEqual(quiet(cw.trigger, cw.Cfg(os.environ)), 0)
         self.assertTrue(hook.called)
+
+
+CONFIG = ("[copr-cli]\nlogin = abc\nusername = mujtaba1i\ntoken = xyz\n"
+          "copr_url = https://copr.fedorainfracloud.org\n# expiration date: 2027-06-19\n")
+DAY = cw.datetime.date
+
+
+class Token(unittest.TestCase):
+    """v1.2.0: the COPR token, and its expiry date."""
+
+    def test_the_expiry_comes_from_the_config_or_the_variable(self):
+        self.assertEqual(cw.token_expiry(CONFIG, {}), DAY(2027, 6, 19))
+        self.assertEqual(cw.token_expiry("[copr-cli]\ntoken = x\n", {"COPR_TOKEN_EXPIRES": "2027-01-02"}), DAY(2027, 1, 2))
+        self.assertIsNone(cw.token_expiry("[copr-cli]\ntoken = x\n", {}))
+
+    def test_problems(self):
+        today = DAY(2027, 1, 1)
+        self.assertIn("missing", cw.token_problem("", today, {}))
+        self.assertIn("not a COPR config", cw.token_problem("hello", today, {}))
+        self.assertIn("expired on 2027-06-19", cw.token_problem(CONFIG, DAY(2027, 6, 20), {}))
+        self.assertIsNone(cw.token_problem(CONFIG, today, {}))
+
+    def test_a_warning_two_weeks_before_it_expires(self):
+        self.assertIsNone(cw.token_warning(CONFIG, DAY(2027, 5, 1), {}))
+        self.assertIn("in 9 days", cw.token_warning(CONFIG, DAY(2027, 6, 10), {}))
+
+
+class Binary(unittest.TestCase):
+    """v1.2.0: the release's binary goes to COPR; without a usable token the
+    webhook makes COPR compile it, and the release carries on."""
+
+    def run_trigger(self, cli_result=(True, "Created builds: 42"), token=CONFIG, srpms=1, **extra):
+        import tempfile
+        with tempfile.TemporaryDirectory() as srpm_dir:
+            for i in range(srpms):
+                open(os.path.join(srpm_dir, f"archtoys-0.3.1-{i}.src.rpm"), "w").close()
+            out = os.path.join(srpm_dir, "output")
+            env = dict(ENV, COPR_WEBHOOK_URL="http://hook.test/x", SHA="abc", HTTP_RETRY_SLEEP="0",
+                       COPR_API_TOKEN=token, SRPM_DIR=srpm_dir, COPR_TOKEN_EXPIRES="", GITHUB_OUTPUT=out, **extra)
+            with mock.patch.dict(os.environ, env), \
+                 mock.patch.object(cw, "commit_epoch", return_value=SINCE + 60), \
+                 mock.patch.object(cw, "list_builds", return_value=[]), \
+                 mock.patch.object(cw, "copr_cli", return_value=cli_result) as cli, \
+                 mock.patch.object(cw.datetime, "date", wraps=DAY) as date, \
+                 mock.patch.object(cw, "post_webhook", return_value=(200, "")) as hook:
+                date.today.return_value = DAY(2027, 1, 1)
+                code = quiet(cw.trigger, cw.Cfg(os.environ))
+            self.output = open(out).read() if os.path.exists(out) else ""
+        return code, cli.called, hook.called
+
+    def test_the_binary_is_sent_and_no_webhook(self):
+        self.assertEqual(self.run_trigger(), (0, True, False))
+
+    def test_a_refused_token_falls_back_to_the_webhook(self):
+        self.assertEqual(self.run_trigger(cli_result=(False, "Login invalid/expired")), (0, True, True))
+        # the release's report says so
+        self.assertEqual(self.output, "from_source=COPR refused the source RPM (Login invalid/expired)\n")
+
+    def test_the_binary_leaves_no_from_source_note(self):
+        self.run_trigger()
+        self.assertEqual(self.output, "")
+
+    def test_no_token_falls_back_without_asking_copr(self):
+        self.assertEqual(self.run_trigger(token=""), (0, False, True))
+
+    def test_no_source_rpm_falls_back(self):
+        self.assertEqual(self.run_trigger(srpms=0), (0, False, True))
+
+    def test_from_source_asks_for_the_webhook_only(self):
+        self.assertEqual(self.run_trigger(FROM_SOURCE="1"), (0, False, True))
+
+
+class Finish(unittest.TestCase):
+    """v1.2.0: a draft is published (publish.yml writes SHA256SUMS); a public
+    release only gets SHA256SUMS for RPMs attached later, never published again."""
+
+    def run_finish(self, public):
+        with mock.patch.object(cw, "is_public", return_value=public), \
+             mock.patch.object(cw, "refresh_sums", return_value=True) as sums, \
+             mock.patch.object(cw, "start_publish") as publish:
+            quiet(cw.finish, CFG)
+        return sums.called, publish.called
+
+    def test_a_draft_is_published(self):
+        self.assertEqual(self.run_finish(public=False), (False, True))
+
+    def test_a_public_release_only_gets_its_checksums(self):
+        self.assertEqual(self.run_finish(public=True), (True, False))
+
+
+class Attached(unittest.TestCase):
+    def test_each_chroot_is_found_by_its_own_rpm_name(self):
+        """<chroot>-archtoys-<ver>-<rel>.<arch>.rpm, for Fedora and openSUSE (v1.2.0)."""
+        assets = "\n".join(["SHA256SUMS", "fedora-43-x86_64-archtoys-0.3.1-1.fc43.x86_64.rpm",
+                            "opensuse-leap-16.0-x86_64-archtoys-0.3.1-1.suse.lp160.x86_64.rpm"])
+        with mock.patch.object(cw, "gh", return_value=assets):
+            self.assertEqual(cw.attached_chroots(CFG, ALL + [TW, LEAP]), {F43, LEAP})
 
 
 if __name__ == "__main__":

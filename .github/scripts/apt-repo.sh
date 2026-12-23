@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# The APT repository (v0.9.0): adds a release's .deb to a checkout of the
-# archtoys-apt repo (GitHub Pages serves it at https://mujtaba1i.github.io/archtoys-apt),
-# keeps the newest few versions, rebuilds the package index and signs it.
-#
+# Adds a release's .deb to the archtoys-apt checkout (served by GitHub Pages), keeps the newest few, signs the index.
 #   apt-repo.sh DEB REPO_DIR
-#
-# The signing key must already be in gpg's keyring (release.yml imports the
-# APT_GPG_PRIVATE_KEY secret). APT_GPG_PASSPHRASE is used when the key has one.
-# Needs apt-ftparchive (apt-utils) and gpg.
+# The signing key must already be in gpg's keyring (release.yml imports it). Needs apt-ftparchive and gpg.
 set -euo pipefail
 
 deb=$1
@@ -20,7 +14,6 @@ url=${APT_URL:-https://mujtaba1i.github.io/archtoys-apt}
   exit 1
 }
 
-# Resolve package path before changing directories.
 deb=$(realpath "$deb")
 key=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
 [ -n "$key" ] || { echo "no signing key in gpg's keyring (the APT_GPG_PRIVATE_KEY secret)" >&2; exit 1; }
@@ -33,13 +26,12 @@ pool=pool/main/a/archtoys
 mkdir -p "$repo/$pool" "$repo/dists/stable/main/binary-amd64"
 cp "$deb" "$repo/$pool/"
 cd "$repo"
-# the newest $keep versions stay, so `apt install archtoys=OLD` works for a while
+# keep a few old versions so `apt install archtoys=OLD` works for a while
 ls "$pool"/archtoys_*_amd64.deb | sort -V | head -n -"$keep" | xargs -r rm -f
 
 apt-ftparchive --arch amd64 packages "$pool" > dists/stable/main/binary-amd64/Packages
 gzip -9nkf dists/stable/main/binary-amd64/Packages
-# The index of dists/stable must not list the previous run's Release files
-# (it did: every run since the first listed the old Release in the new one)
+# else the new Release lists the previous run's Release files
 rm -f dists/stable/Release dists/stable/InRelease dists/stable/Release.gpg
 release_tmp=$(mktemp)
 apt-ftparchive \
@@ -56,10 +48,10 @@ chmod 644 dists/stable/Release
 "${sign[@]}" --clearsign -o dists/stable/InRelease dists/stable/Release
 "${sign[@]}" --armor --detach-sign -o dists/stable/Release.gpg dists/stable/Release
 
-# the public key: binary for apt's signed-by, armored to read
+# binary for apt's signed-by, armored to read
 gpg --batch --yes --export "$key" > archtoys.gpg
 gpg --batch --yes --armor --export "$key" > archtoys.asc
-# Pages serves the files as they are (no Jekyll)
+# no Jekyll, so Pages serves the files as they are
 touch .nojekyll
 
 version=$(dpkg-deb -f "$deb" Version)

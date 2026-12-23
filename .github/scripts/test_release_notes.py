@@ -31,7 +31,6 @@ class ReleaseNotes(unittest.TestCase):
         self.assertFalse(any("supporter" in c for c in changes + technical))
 
 
-    # v1.0.2: sections from how a subject starts
     def test_each_subject_goes_to_its_section_without_its_word(self):
         self.assertEqual(release_notes.section("FEATURE (Color Picker): Compare with any color"), ("Features", "Color Picker: Compare with any color"))
         self.assertEqual(release_notes.section("FIX: the window keeps its size"), ("Fixes", "the window keeps its size"))

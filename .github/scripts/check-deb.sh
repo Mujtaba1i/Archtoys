@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# Checks a built .deb before it is tested and published: the dependencies the
-# app needs at run time, and the files it must install. Used by the optional
-# "Build + test the .deb" job of release.yml.
-#
-# The libraries below are the ones the app loads while it runs (X11, keyboard,
-# cursor, input, graphics). cargo-deb finds the ones the binary links to by
-# itself ($auto), but not these, so they are listed under depends in
-# [package.metadata.deb] in Cargo.toml. Keep both lists in step.
+# Checks a built .deb's run-time dependencies and installed files.
+# The libraries are loaded at run time, so cargo-deb's $auto misses them: keep in step with
+# depends in [package.metadata.deb] in Cargo.toml.
 set -euo pipefail
 
 DEB="${1:?Usage: check-deb.sh file.deb}"

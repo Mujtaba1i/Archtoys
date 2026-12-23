@@ -1,18 +1,11 @@
 #!/usr/bin/env bash
-# Text Extractor's "Turn on", without the password dialog: runs the exact
-# install script the app runs (.github/scripts/tesseract-install/<distro>.sh,
-# kept equal to the app's by a unit test) as root in a clean container, then
-# checks Tesseract works for Archtoys: version 4.1 or newer, English and the
-# script detector (osd) installed.
-#
+# Text Extractor's "Turn on" as root in a clean container: the app's own install script
+# (tesseract-install/<distro>.sh, kept equal by a unit test), then Tesseract 4.1+ with eng and osd.
 #   bash .github/scripts/tesseract-install-test.sh archlinux:latest arch
 #   bash .github/scripts/tesseract-install-test.sh fedora:latest fedora
 #   bash .github/scripts/tesseract-install-test.sh ubuntu:22.04 debian
 #   bash .github/scripts/tesseract-install-test.sh opensuse/tumbleweed suse
-#
-# With "preinstalled" as a third argument, an older Tesseract from the same
-# distro is installed first: Turn on must still work (it reinstalls/updates).
-# (Tumbleweed only keeps its newest Tesseract: there it's that one.)
+# "preinstalled" as a third argument installs the distro's Tesseract first (Tumbleweed: only the newest).
 set -euo pipefail
 image=$1
 distro=$2
@@ -36,12 +29,21 @@ if [ "$mode" = preinstalled ]; then
   esac
 fi
 
-# mirror_try: a slow Ubuntu server switches to Azure's mirror (mirror-try.sh)
+# downloads get 3 tries: openSUSE's CDN once timed out on `zypper refresh` (curl error 28)
 docker run --rm -v "$here/tesseract-install:/scripts:ro" -v "$here/mirror-try.sh:/mirror-try.sh:ro" "$image" sh -c "
   set -e
   . /mirror-try.sh
-  mirror_try sh -c '$prepare && $preinstall && sh /scripts/$distro.sh > /tmp/install.log 2>&1' \
-    || { tail -n 30 /tmp/install.log 2>/dev/null; exit 1; }
+  try=1
+  until mirror_try sh -c '{ $prepare && $preinstall && sh /scripts/$distro.sh; } > /tmp/install.log 2>&1'; do
+    if [ \$try -ge 3 ]; then
+      echo 'The install failed 3 times. Its log, last try:'
+      tail -n 30 /tmp/install.log 2>/dev/null
+      exit 1
+    fi
+    echo \"::warning::Try \$try of 3 to install Tesseract on $image failed (the download, most likely). Trying again in \$((try * 20)) s\"
+    sleep \$((try * 20))
+    try=\$((try + 1))
+  done
   version=\$(tesseract --version 2>&1 | head -n 1)
   echo \"installed: \$version\"
   v=\$(echo \"\$version\" | grep -oE '[0-9]+\.[0-9]+' | head -n 1)

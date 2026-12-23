@@ -1,0 +1,85 @@
+# COPR from source (v1.2.0): a release normally sends COPR the binary it built
+# (release.yml). This has COPR compile a release from source instead, the way
+# every release did before v1.2.0: it sends the COPR webhook (archtoys.spec),
+# then starts the COPR watcher for the tag, which attaches the RPMs and makes
+# the release public like after a normal release.
+#
+# Run it by hand: Actions, COPR from source, Run workflow, enter the tag. For
+# example when COPR failed to pack the binary and you'd rather not wait for
+# the next release. It only works on a release that is still a draft, never
+# on one that is public, and the watcher attaches RPMs only for the Fedora
+# and openSUSE versions (COPR's chroots) that have none yet: RPMs already on
+# the release are never replaced.
+# One run at a time per tag (a second one waits).
+#
+# COPR builds what its package settings say (the webhook carries no tag):
+# the newest main, so this refuses a tag whose version main has moved past.
+
+name: COPR from source
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (a draft), for example v1.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copr-from-source-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  from-source:
+    name: Have COPR compile ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write    # start the COPR watcher
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the release is still a draft
+        id: release
+        run: |
+          if ! draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)"; then
+            echo "::error::There is no release $TAG."
+            exit 1
+          fi
+          if [ "$draft" != true ]; then
+            echo "::error::$TAG is public already. COPR from source never changes a public release."
+            exit 1
+          fi
+          rpms="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '[.assets[].name | select(endswith(".rpm"))] | length')"
+          echo "$TAG is a draft with $rpms RPM(s) on it. Those stay as they are: the watcher only attaches the missing ones." | tee -a "$GITHUB_STEP_SUMMARY"
+          # the webhook carries no tag: COPR builds main, whose archtoys.spec must be this version
+          main="$(gh api "repos/$GITHUB_REPOSITORY/contents/archtoys.spec?ref=main" -H "Accept: application/vnd.github.raw" | sed -n 's/^Version:[[:space:]]*//p')"
+          if [ "$main" != "${TAG#v}" ]; then
+            echo "::error::COPR from source builds main, and main is version ${main:-unknown} now, not ${TAG#v}. It can only build the newest release."
+            exit 1
+          fi
+          echo "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Check COPR's queue, then send the webhook
+        env:
+          FROM_SOURCE: "1"
+          COPR_WEBHOOK_URL: ${{ secrets.COPR_WEBHOOK_URL }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: python3 .github/scripts/copr_watch.py trigger
+
+      - name: Start the COPR watcher for the tag
+        env:
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          gh workflow run copr-watch.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f tag="$TAG" -f sha="$SHA" -f started="$(date +%s)"
+          echo "The COPR watcher follows the build for $TAG: it attaches the RPMs and makes $TAG public." >> "$GITHUB_STEP_SUMMARY"

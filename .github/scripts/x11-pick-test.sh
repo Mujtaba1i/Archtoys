@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# Picks colors on a virtual X11 screen split into two monitors, the way a
-# user would: arrow keys, Enter, keypad Enter, a click and Esc, at the edge
-# between the monitors and in the far corner. Checks the color the app saved.
-#
+# Picks colors on a virtual X11 screen split into two monitors, at their edge and the far corner.
 #   bash .github/scripts/x11-pick-test.sh [path/to/archtoys]
-#
-# Needs Xvfb, xrandr, xdotool, feh, picom and dbus-run-session. picom is there
-# because the picker's see-through input shield is black without a compositor.
+# Needs Xvfb, xrandr, xdotool, feh, picom (the see-through shield is black without a compositor).
 set -euo pipefail
 
 BIN=$(realpath "${1:-target/debug/archtoys}")
@@ -24,8 +19,7 @@ pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 
-# Two 1280x1080 monitors side by side; red left, blue right; marked pixels at
-# the edge between them (green | yellow) and in the bottom-right corner (cyan).
+# red left, blue right, green|yellow at the edge, cyan in the bottom-right corner
 python3 - "$WORK/bg.png" <<'PY'
 import struct, sys, zlib
 W, H = 2560, 1080
@@ -44,7 +38,7 @@ PY
 
 Xvfb :97 -noreset -screen 0 2560x1080x24 >"$WORK/xvfb.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.1; done
-# the two monitors (Xvfb runs with -noreset: it forgets them when its last client leaves)
+# -noreset matters: Xvfb forgets the monitors when its last client leaves
 xrandr --setmonitor LEFT 1280/340x1080/190+0+0 none
 xrandr --setmonitor RIGHT 1280/340x1080/190+1280+0 none
 xrandr --listmonitors
@@ -52,11 +46,10 @@ xrandr --listmonitors
 picom --backend xrender >"$WORK/picom.log" 2>&1 & pids+=($!)
 feh --no-fehbg --bg-center "$WORK/bg.png"
 
-# "Minimize on Pick" keeps the app's own window out of the way.
+# "Minimize on Pick" keeps the app's own window out of the way
 echo '{"setting_minimize":true,"last_color":[1,2,3]}' >"$CONFIG"
 "$BIN" >"$WORK/app.log" 2>&1 & pids+=($!)
-# running once it owns its name on the session bus: a --pick before that
-# starts a second copy instead of reaching this one
+# a --pick before the app owns its bus name starts a second copy
 for _ in $(seq 100); do
   dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
     org.freedesktop.DBus.NameHasOwner string:io.github.Mujtaba1i.Archtoys 2>/dev/null | grep -q "boolean true" && break
@@ -65,12 +58,11 @@ done
 
 last_color() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("last_color"))' "$CONFIG"; }
 failed=0
-# pick NAME EXPECTED X Y KEYS... : starts a pick, puts the mouse at (X, Y), presses KEYS
+# pick NAME EXPECTED X Y KEYS...
 pick() {
   local name=$1 want=$2 x=$3 y=$4; shift 4
   "$BIN" --pick
-  # the picker is up once its see-through shield is shown over the screen:
-  # keys and clicks before that land on the desktop
+  # keys before the shield shows land on the desktop
   local shield=""
   for _ in $(seq 100); do
     shield=$(xdotool search --onlyvisible --name '^Archtoys Picker Shield$' 2>/dev/null || true)
@@ -97,7 +89,7 @@ pick() {
     got=$(last_color)
     [ "$got" = "$want" ] && break
   done
-  # the pick must be over (Esc especially: the color stays the same either way)
+  # the pick must be over (Esc keeps the color, so the color alone can't tell)
   local open=""
   for _ in $(seq 100); do
     open=$(xdotool search --onlyvisible --name '^Archtoys Picker Shield$' 2>/dev/null || true)

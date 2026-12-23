@@ -1,17 +1,5 @@
-# The GNOME check (v0.9.4): every 3 months, Archtoys and its GNOME helper on
-# the newest GNOME (Fedora's latest release), because GNOME changes what
-# extensions may do about every 6 months. It runs on the 3rd of March, June,
-# September and December at 17:12 UTC (v1.0.1), away from the 1st and the top
-# of the hour, when GitHub delays or drops scheduled runs. Only the GNOME checks run there
-# (e2e_test.py --gnome-only): the first-start card, Turn on, and the helper
-# running, fading the window, putting it back, capturing without the pointer
-# and showing the tray icon.
-#
-# A failure opens one issue ("GNOME check failed", the same one opened again
-# after it was closed); a later failure while it's open comments "Still
-# failing on DATE" on it, and a run that passes closes it. A new GNOME version missing from
-# gnome-extension/metadata.json ("shell-version") shows up here first.
-# Run it by hand: Actions, GNOME check, Run workflow.
+# Every 3 months on the newest GNOME (Fedora), since GNOME changes what extensions may do about every 6 months.
+# Off the 1st and the top of the hour, when GitHub delays or drops scheduled runs.
 
 name: GNOME check
 
@@ -32,6 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -81,6 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Open, update or close the GNOME issue

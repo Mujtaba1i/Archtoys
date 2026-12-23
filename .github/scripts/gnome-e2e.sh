@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# GNOME end to end in a container (CI, v0.9.4): a headless GNOME Shell and
-# e2e_test.py, in a container so the session is the same everywhere (it has
-# no real logind: e2e_test.py starts a stand-in).
-#
+# GNOME end to end: headless GNOME Shell + e2e_test.py in a container, so the session is the same
+# everywhere (no real logind there: e2e_test.py starts a stand-in).
 #   bash .github/scripts/gnome-e2e.sh install          # GNOME Shell and what the checks need (Ubuntu or Fedora)
 #   bash .github/scripts/gnome-e2e.sh BIN --gnome      # the end-to-end checks on GNOME
 #   bash .github/scripts/gnome-e2e.sh BIN --gnome --helper
 #   bash .github/scripts/gnome-e2e.sh BIN --gnome-x11       # GNOME Shell as the window manager on X11
 #   E2E_SCRIPT=bench_gnome.py bash .github/scripts/gnome-e2e.sh NEW OLD [--helper]   # the pick, timed
-#
-# Each run gets its own home and runtime folder, made before the session bus
-# starts: GNOME's settings (dconf) live in the home the bus was started with.
+# Each run gets its own home, made before the session bus: dconf lives in the bus's home.
 set -euo pipefail
 
 if [ "${1:-}" = install ]; then
@@ -32,10 +28,10 @@ fi
 
 bin=$1
 shift
-# XWayland's sockets: GNOME wants the folder open to all, as on a real system
+# GNOME wants XWayland's socket folder open to all, as on a real system
 mkdir -p /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
-# the system bus (a container restarted keeps a dead socket: ask it, don't just look)
+# a restarted container keeps a dead bus socket: ask the bus, don't just look
 if ! dbus-send --system --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null 2>&1; then
   mkdir -p /run/dbus
   rm -f /run/dbus/pid /run/dbus/system_bus_socket
@@ -46,5 +42,4 @@ XDG_RUNTIME_DIR=$(mktemp -d)
 chmod 700 "$XDG_RUNTIME_DIR"
 export HOME XDG_RUNTIME_DIR
 unset XDG_CONFIG_HOME XDG_DATA_HOME
-# E2E_SCRIPT: another script of the same kind (bench_gnome.py, the release benchmark)
 exec dbus-run-session -- python3 "$(dirname "$0")/${E2E_SCRIPT:-e2e_test.py}" "$bin" "$@"

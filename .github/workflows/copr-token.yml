@@ -1,0 +1,35 @@
+# COPR tokens expire about every 180 days: an issue opens two weeks before, or once COPR refuses it.
+# Until renewed, releases still get RPMs because COPR builds from source (the webhook).
+
+name: COPR token
+
+on:
+  schedule:
+    - cron: "41 7 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the COPR token
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write     # open / close the issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Install copr-cli
+        run: pip install --break-system-packages --quiet copr-cli
+
+      - name: Check it
+        env:
+          COPR_API_TOKEN: ${{ secrets.COPR_API_TOKEN }}
+          COPR_TOKEN_EXPIRES: ${{ vars.COPR_TOKEN_EXPIRES }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/copr_watch.py token

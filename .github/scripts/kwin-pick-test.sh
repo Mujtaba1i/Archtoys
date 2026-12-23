@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# KDE Plasma (Wayland): the color picker's frozen screen gets ready on every
-# monitor (issue #12: with two monitors KWin 6 put both picker windows on the
-# first one, so the screens stayed black and clicks did nothing). Runs
-# `archtoys --pick` on a headless KWin with 1 and 2 monitors. A headless KWin
-# can't take screenshots, so the picker is handed a test image
-# (ARCHTOYS_TEST_SCREENSHOT) the size of the monitors. Plasma 5 and 6 (CI runs
-# both). (Not tested: two monitors with scaling; headless KWin lays scaled
-# outputs on top of each other.)
-#
+# KDE Wayland: the picker's frozen screen gets ready on every monitor (issue #12: KWin 6 put both
+# windows on one monitor). Headless KWin can't screenshot, so it gets ARCHTOYS_TEST_SCREENSHOT.
+# Not tested: two scaled monitors (headless KWin stacks scaled outputs).
 #   bash .github/scripts/kwin-pick-test.sh path/to/archtoys
 set -euo pipefail
 BIN="$(readlink -f "${1:?the archtoys binary}")"
@@ -16,7 +10,6 @@ export BIN
 desktop="KDE Plasma (Wayland)"
 rows=()
 failed=0
-# a plain PNG of W x H (python's standard library only)
 png() {
   python3 - "$1" "$2" "$3" <<'PY'
 import struct, sys, zlib
@@ -29,7 +22,7 @@ open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBB
 PY
 }
 
-one() {  # one N: the picker on a headless KWin with N monitors
+one() {
   local n=$1 runtime log
   runtime="$(mktemp -d)"; chmod 700 "$runtime"; log="$(mktemp)"
   png $((1920 * n)) 1080 /tmp/pick-test.png
@@ -63,7 +56,6 @@ one 1
 one 2
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  # passed: one line, the checks folded under it (a failure stays in the open)
   {
     if [ "$failed" = 0 ]; then
       echo "<details><summary>✅ Color picker: $desktop passed (${#rows[@]} checks, click to see them)</summary>"

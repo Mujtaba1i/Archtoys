@@ -43,8 +43,7 @@ HAND_OVER = re.search(r"^hand_over\(\) \{.*?\}$", open(os.path.join(HERE, "bench
 
 class HandOver(unittest.TestCase):
     def test_a_start_that_never_ends_is_ended(self):
-        # v1.0.2: with no copy running, a second start became the running copy
-        # and the benchmark waited on it for hours
+        # v1.0.2: a second start with no copy running became the copy, and the benchmark hung for hours
         t0 = time.time()
         code = subprocess.run(["bash", "-c", f"{HAND_OVER}\nhand_over sleep 60"]).returncode
         self.assertEqual(code, 124)

@@ -51,18 +51,19 @@ import time
 
 try:  # X11 only (the Wayland run doesn't need it)
     from Xlib import X, display
+    from Xlib.ext import xtest
 except ImportError:
-    X = display = None
+    X = display = xtest = None
 
 BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "target/release/archtoys")
 SHOTS = "--shot" in sys.argv
+# --only <Area>: only the checks of areas with that in their name (and the setup they need), to try one fast
+ONLY = sys.argv[sys.argv.index("--only") + 1].lower() if "--only" in sys.argv[:-1] else None
 GNOME = "--gnome" in sys.argv
 HELPER = GNOME and "--helper" in sys.argv
-# the GNOME checks alone (the GNOME check every 3 months, on the newest GNOME,
-# where fonts and so the click positions differ)
+# the GNOME checks alone (run every 3 months on the newest GNOME, where fonts and click spots differ)
 GNOME_ONLY = GNOME and "--gnome-only" in sys.argv
-# GNOME on X11 (Ubuntu 24.04 still has the session, v1.0.0): GNOME Shell is
-# the window manager on the virtual X screen, instead of openbox
+# GNOME on X11 (Ubuntu 24.04 still has the session): GNOME Shell, not openbox, manages the X screen
 GNOME_X11 = "--gnome-x11" in sys.argv
 WAYLAND = "--wayland" in sys.argv or GNOME
 DESKTOP = ("GNOME (Wayland, with the Archtoys helper)" if HELPER else "GNOME (Wayland)") if GNOME \
@@ -84,8 +85,7 @@ def xdo(*args):
         return wl.xdo(*[str(a) for a in args])
     out = run("xdotool", *[str(a) for a in args]).stdout.strip()
     if GNOME_X11 and args and args[0] == "search":
-        # GNOME 46 draws X11 title bars in frame windows of its own, titled like
-        # the app's (and owned by its frames process): only Archtoys' own windows
+        # GNOME 46 draws X11 title bars in its own frame windows, titled like the app's: only Archtoys' own windows
         out = "\n".join(w for w in out.split() if own_window(w))
     return out
 
@@ -129,8 +129,7 @@ class KDE:
         env = dict(os.environ, KWIN_WAYLAND_NO_PERMISSION_CHECKS="1", QT_FORCE_STDERR_LOGGING="1",
                    QT_LOGGING_RULES="*.debug=true")
         env.pop("DISPLAY", None)
-        # no XWayland: it crashes in a headless KWin without a GPU (Archtoys
-        # copies through Wayland's own clipboard, so it isn't needed)
+        # no XWayland: it crashes in a headless KWin without a GPU (the app copies through Wayland's clipboard)
         self.kwin = subprocess.Popen(["kwin_wayland", "--virtual", "--no-lockscreen", "--socket", "wayland-e2e",
                                       "--width", str(SCREEN[0]), "--height", str(SCREEN[1])],
                                      stdout=open(self.log_path, "w"), stderr=subprocess.STDOUT, env=env)
@@ -144,17 +143,14 @@ class KDE:
         os.environ.pop("DISPLAY", None)
         if self.xdisplay:
             os.environ["DISPLAY"] = self.xdisplay
-        # the services D-Bus starts (the desktop portal and its KDE half, for
-        # the hotkeys) must know they're in a KDE Wayland session
+        # services D-Bus starts (the portal and its KDE half, for hotkeys) must know it's a KDE Wayland session
         run("dbus-update-activation-environment", f"WAYLAND_DISPLAY={os.environ['WAYLAND_DISPLAY']}",
             "XDG_CURRENT_DESKTOP=KDE", "XDG_SESSION_TYPE=wayland", f"XDG_RUNTIME_DIR={self.runtime}")
-        # one helper for the whole run: each start adds a pointer and keyboard,
-        # and the app's own pointer is made again (a click right then is lost)
+        # one helper for the whole run: each start adds devices and remakes the app's pointer (a click then is lost)
         self.input = subprocess.Popen(["wayland-input"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.pos = (0, 0)
         self.scripts = 0
-        # where each window is, asked of KWin at most every few seconds: a
-        # click would otherwise ask every time (the run took 12 minutes)
+        # window places asked of KWin at most every few seconds: asking on every click made the run 12 minutes
         self.places = {}
         self.overlays = []
         self.draw()
@@ -176,9 +172,7 @@ class KDE:
         tag = f"E2E{os.getpid()}x{self.scripts}"
         path = os.path.join(self.runtime, f"{tag}.js")
         with open(path, "w") as f:
-            # "tag:" then the answer: an empty answer still leaves a line to find
-            # (a trailing space didn't survive into the log, so an empty answer
-            # was never seen and cost the whole 5 s wait, v1.0.1)
+            # "tag:" then the answer: an empty answer still leaves a line (a trailing space was lost in the log)
             f.write(f"function OUT(s) {{ print('{tag}:' + s); }}\n" + js)
         # dbus-send: qdbus starts Qt for each call
         bus = ["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting"]
@@ -289,8 +283,7 @@ class KDE:
         elif cmd == "windowfocus":
             self.activate(args[0])
         elif cmd == "windowmove":
-            # not needed here (every position is asked of KWin), and on KWin 6
-            # setting the geometry also holds the window at that size
+            # not needed (positions are asked of KWin), and on KWin 6 setting the geometry pins the size
             pass
         elif cmd == "getwindowgeometry":
             g = self.geometry(args[0]) or (0, 0, 0, 0)
@@ -392,8 +385,7 @@ class GnomeShell(KDE):
         version = run("gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method",
                       "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "ShellVersion").stdout
         self.major = int(re.search(r"'(\d+)", version).group(1))
-        # it opens the Overview when its startup is done, and that would take the
-        # clicks: wait for that (a slow machine was still starting up, v1.0.2)
+        # it opens the Overview once started, which would take the clicks: wait for that (slow machines)
         wait_for(lambda: self.eval("Main.layoutManager._startingUp") is False, 30, step=0.5)
         self.no_overview()
         self.xdisplay = self.eval("imports.gi.GLib.getenv('DISPLAY')")
@@ -405,8 +397,7 @@ class GnomeShell(KDE):
         os.environ.pop("DISPLAY", None)
         run("dbus-update-activation-environment", f"WAYLAND_DISPLAY={os.environ['WAYLAND_DISPLAY']}",
             "XDG_CURRENT_DESKTOP=GNOME", "XDG_SESSION_TYPE=wayland", f"XDG_RUNTIME_DIR={self.runtime}")
-        # the portal started with GNOME Shell, before the session said it's GNOME, and
-        # took a fallback without screenshots: the next call starts it again, GNOME's way
+        # the portal started before the session said GNOME and fell back without screenshots: restart it GNOME's way
         stop_processes("xdg-desktop-portal")
         self.input = subprocess.Popen([sys.executable, os.path.join(here, "gnome-input.py")],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -446,9 +437,7 @@ class GnomeShell(KDE):
             return out
 
     WINDOWS = "global.get_window_actors().map(a => a.meta_window)"
-    # GNOME draws no title bars for Wayland apps; since v1.0.0 Archtoys draws
-    # no frame there either (its own bar has the window buttons), so the app's
-    # contents start at the window's corner
+    # GNOME draws no title bars for Wayland apps and Archtoys draws no frame: contents start at the window's corner
     TITLE_BAR = 0
 
     def find(self, wid):
@@ -538,8 +527,7 @@ class GnomeX11(GnomeShell):
                                       stderr=subprocess.STDOUT, env=dict(os.environ, XDG_SESSION_TYPE="x11"))
         if not wait_for(lambda: self.eval("1") == 1, 30, step=0.5):
             raise SystemExit("GNOME Shell (X11) didn't start:\n" + open(self.log_path).read()[-3000:])
-        # GNOME opens the overview when its startup is done: wait for that
-        # first (a slow machine was still starting up, v1.0.2), then hide it
+        # GNOME opens the overview when its startup is done: wait for that (slow machines), then hide it
         wait_for(lambda: self.eval("Main.layoutManager._startingUp") is False, 30, step=0.5)
         self.no_overview()
         self.input = None
@@ -591,7 +579,8 @@ def install_helper(extensions):
     meta["version-name"] = version
     with open(os.path.join(folder, "metadata.json"), "w") as f:
         json.dump(meta, f)
-    shutil.copy(os.path.join(REPO, "gnome-extension", "extension.js"), folder)
+    for name in ("extension.js", "awake-symbolic.svg"):
+        shutil.copy(os.path.join(REPO, "gnome-extension", name), folder)
     return meta["uuid"]
 
 
@@ -601,6 +590,8 @@ wl = None  # the Wayland desktop: KDE() or GnomeShell()
 def test(area, name):
     """Decorator: runs the check now, records ok / failed / skipped, never stops."""
     def wrap(fn):
+        if not wanted(area):
+            return fn
         try:
             outcome = fn()
             if outcome is None:
@@ -618,8 +609,20 @@ def test(area, name):
     return wrap
 
 
+def wanted(*areas):
+    return not ONLY or any(ONLY in a.lower() for a in areas)
+
+
 class Skip(Exception):
     pass
+
+
+def skipped(area, name, why):
+    """A check that doesn't run on this desktop, listed as skipped with why."""
+    if not wanted(area):
+        return
+    results.append((area, name, None, why))
+    print(f"[SKIP] {area}: {name} ({why})", flush=True)
 
 
 def not_on_kwin6(why):
@@ -630,9 +633,8 @@ def not_on_kwin6(why):
         raise Skip(f"headless KWin 6: {why} (Plasma 5 and X11 pass it)")
 
 
-# A busy CI machine is slow, not broken (v1.0.2): every wait may take SLOW
-# times its limit. It ends the moment what it waits for is there, so a
-# passing check is no slower; only a failing one takes longer to say so.
+# a busy CI machine is slow, not broken: every wait may take SLOW times its limit,
+# but ends once met, so only a failing check takes longer
 SLOW = float(os.environ.get("E2E_SLOW", "4"))
 
 
@@ -662,7 +664,7 @@ def wait_for(predicate, timeout=5.0, step=0.1):
 class App:
     """One Archtoys run with its own profile (HOME)."""
 
-    def __init__(self, config=None, extra_env=None, args=(), real_screen=False):
+    def __init__(self, config=None, extra_env=None, args=(), real_screen=False, program=None):
         self.home = tempfile.mkdtemp(prefix="archtoys-e2e-")
         os.makedirs(self.config_dir, exist_ok=True)
         if (GNOME or GNOME_X11) and (config or {}).get("gnome_card_shown") is None:
@@ -677,8 +679,7 @@ class App:
         with open(os.path.join(self.bin_dir, "xdg-open"), "w") as f:
             f.write(f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{self.home}/opened.txt"\n')
         os.chmod(os.path.join(self.bin_dir, "xdg-open"), 0o755)
-        # its own runtime folder: on your own computer, the Archtoys you're running holds the
-        # one-copy lock in the real one, and this copy would just hand over to it and quit
+        # its own runtime folder: else a running Archtoys holds the one-copy lock and this copy hands over and quits
         runtime = tempfile.mkdtemp(prefix="archtoys-e2e-run-")
         os.chmod(runtime, 0o700)
         self.env = dict(os.environ, HOME=self.home, DISPLAY=DISPLAY_NUM, XDG_SESSION_TYPE="x11",
@@ -690,7 +691,7 @@ class App:
                         ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key")
         self.env.pop("WAYLAND_DISPLAY", None)
         if WAYLAND:
-            # KDE Plasma or GNOME: the app's own Wayland window and the desktop's shortcuts; the screen it sees is wl.shot
+            # KDE Plasma or GNOME: the app's own Wayland window and the desktop's shortcuts, and the screen it sees is wl.shot
             self.env.update(XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="GNOME" if GNOME else "KDE",
                             WAYLAND_DISPLAY=os.environ["WAYLAND_DISPLAY"], ARCHTOYS_TEST_SCREENSHOT=wl.shot)
             self.env.pop("ARCHTOYS_HOTKEY_BACKEND", None)
@@ -712,7 +713,8 @@ class App:
             f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.home}/logged-out.txt"\n')
         os.chmod(os.path.join(self.bin_dir, "gnome-session-quit"), 0o755)
         self.log = open(os.path.join(self.home, "app.log"), "w")
-        self.proc = subprocess.Popen([BIN, *args], env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
+        # `program`: the same binary from another place (a tarball's folder)
+        self.proc = subprocess.Popen([program or BIN, *args], env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
         self.win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys$").split("\n")[0], 10)
         if self.win:
             xdo("windowmove", self.win, 0, 0)
@@ -740,10 +742,7 @@ class App:
 
     def geometry(self):
         self.refind()
-        out = xdo("getwindowgeometry", self.win)
-        pos = out.split("Position: ")[1].split(" ")[0].split(",")
-        size = out.split("Geometry: ")[1].split("x")
-        return int(pos[0]), int(pos[1]), int(size[0]), int(size[1])
+        return window_box(self.win)
 
     def refind(self):
         """GNOME without the helper: a hidden window is gone, and Archtoys shows a new one."""
@@ -911,18 +910,19 @@ def screen_pixel(x, y):
     return raw[2], raw[1], raw[0]  # BGRX
 
 
-def picture(win):
-    """X11: the window's picture as the screen shows it (raw bytes)."""
+def picture(win, part=None):
+    """X11: the window's picture as the screen shows it (raw bytes), or of `part` (x, y, w, h in the window)."""
     screen_pixel(0, 0)  # opens the display
     w = _x.create_resource_object("window", int(win))
     at = w.translate_coords(_x.screen().root, 0, 0)
     g = w.get_geometry()
-    x, y = max(0, -at.x), max(0, -at.y)
-    width, height = min(g.width, SCREEN[0] - x), min(g.height, SCREEN[1] - y)
+    px, py, pw, ph = part or (0, 0, g.width, g.height)
+    x, y = max(0, px - at.x), max(0, py - at.y)
+    width, height = min(pw, g.width - px, SCREEN[0] - x), min(ph, g.height - py, SCREEN[1] - y)
     return _x.screen().root.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF).data
 
 
-def settled(win, before=None, limit=5.0):
+def settled(win, before=None, limit=5.0, part=None):
     """X11: waits until the window's picture has changed from `before` (when
     given) and then holds still, two looks 0.2 s apart the same, and isn't
     blank. A click on a page still fading in, or on a list still scrolling,
@@ -934,7 +934,7 @@ def settled(win, before=None, limit=5.0):
     last, end = None, time.time() + limit * SLOW
     while time.time() < end:
         try:
-            now = picture(win)
+            now = picture(win, part)
         except Exception:  # not mapped yet, or gone
             now = None
         if now and now == last and now != before and len({now[i:i + 3] for i in range(0, len(now), 4 * 997)}) > 1:
@@ -959,6 +959,79 @@ def clipboard():
         return ""
 
 
+def pointer_to(x, y):
+    """X11: the pointer moved the way a mouse moves it, with XInput 2's raw
+    motion (xdotool's mousemove warps it, which sends none)."""
+    screen_pixel(0, 0)  # opens the display
+    xtest.fake_input(_x, X.MotionNotify, x=x, y=y)
+    _x.sync()
+
+
+def client_box(win):
+    """X11: a window's own place and size on the screen (xdotool's
+    getwindowgeometry counts the window manager's frame twice)."""
+    screen_pixel(0, 0)
+    w = _x.create_resource_object("window", int(win))
+    g = w.get_geometry()
+    at = w.translate_coords(_x.screen().root, 0, 0)
+    return -at.x, -at.y, g.width, g.height
+
+
+def window_box(win):
+    """A window's place and size (x, y, w, h), as xdotool (or the Wayland desktop) gives them."""
+    out = xdo("getwindowgeometry", win)
+    pos = out.split("Position: ")[1].split(" ")[0].split(",")
+    size = out.split("Geometry: ")[1].split("x")
+    return int(pos[0]), int(pos[1]), int(size[0]), int(size[1])
+
+
+def shown_windows(title):
+    return xdo("search", "--onlyvisible", "--name", f"^{title}$").split()
+
+
+def close_all(title):
+    """Every shown window with that title closed (their close buttons). True once none is shown."""
+    for w in shown_windows(title):
+        close_window(w)
+    return wait_for(lambda: not shown_windows(title), 4)
+
+
+def active_window():
+    """X11: the window the window manager says is active (_NET_ACTIVE_WINDOW), as a string like xdotool's."""
+    screen_pixel(0, 0)  # opens the display
+    p = _x.screen().root.get_full_property(_x.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
+    return str(p.value[0]) if p is not None and len(p.value) else None
+
+
+class OtherWindow:
+    """X11: a plain window of another program, for windows sharing a zone."""
+
+    def __init__(self, title):
+        self.d = display.Display(DISPLAY_NUM)
+        s = self.d.screen()
+        self.w = s.root.create_window(200, 150, 600, 400, 0, s.root_depth, X.InputOutput, X.CopyFromParent,
+                                      background_pixel=s.white_pixel)
+        self.w.set_wm_name(title)
+        self.w.map()
+        self.d.sync()
+        self.id = str(self.w.id)
+        wait_for(lambda: self.id in shown_windows(title), 4)
+
+    def close(self):
+        self.w.destroy()
+        self.d.sync()
+        self.d.close()
+
+
+def text_width(text, size, font="IBMPlexSans-Regular.ttf"):
+    """How wide Slint lays out `text` in the app's own font (ui/fonts), in pixels."""
+    try:
+        from PIL import ImageFont
+        return ImageFont.truetype(os.path.join(REPO, "ui", "fonts", font), size).getlength(text)
+    except Exception:
+        return 0.56 * size * len(text)  # IBM Plex Sans' usual width
+
+
 def window_manager_up():
     """X11: a window manager runs (it sets _NET_SUPPORTING_WM_CHECK on the screen once it manages it)."""
     screen_pixel(0, 0)  # opens the display
@@ -975,22 +1048,17 @@ def close_window(win):
     proto, delete = d.intern_atom("WM_PROTOCOLS"), d.intern_atom("WM_DELETE_WINDOW")
     w.send_event(protocol.event.ClientMessage(window=w, client_type=proto, data=(32, [delete, X.CurrentTime, 0, 0, 0])),
                  event_mask=X.NoEventMask)
-    # sync, not flush: wait until the X server has handled the request. Closing
-    # right after a flush, a busy server can drop the connection first and the
-    # close never reaches Archtoys (the CI flake of v1.0.0, 3 in 20 under load)
+    # sync, not flush: right after a flush a busy server can drop the connection
+    # before the close reaches Archtoys (the v1.0.0 CI flake, 3 in 20 under load)
     d.sync()
     d.close()
 
 
-# Colored squares on the screen to pick from, painted into the screen's
-# background (the X server keeps it painted). Not windows of their own: a
-# window manager keeps those above a full-screen window, and the mouse over
-# a square would go to the square, not to the frozen screen. Away from the
-# Archtoys window.
+# colored squares painted into the screen's background (the X server keeps it), not windows:
+# a window manager keeps windows above a full-screen one and they'd take the mouse
 SWATCHES = {"blue": (0x33, 0x66, 0xCC), "red": (0xE0, 0x40, 0x30), "green": (0x20, 0xA0, 0x60), "yellow": (0xF0, 0xC0, 0x20)}
 SWATCH_AT = {name: (1000 + i * 140, 700) for i, name in enumerate(SWATCHES)}  # top left, 120 x 120
-# For the ruler's tolerance: a 200 x 60 strip of two grays 20 apart (each half
-# 100 wide), on the background (#404850, 64 and 84 away from them).
+# ruler tolerance: a 200 x 60 strip of two grays 20 apart (each 100 wide), 64 and 84 from the #404850 background
 # the ruler's toolbar with − and + buttons (frozen screen, centered at the top)
 RULER_MINUS, RULER_PLUS = (960, 46), (1030, 46)
 STRIP_AT, STRIP = (200, 880), ((0x80, 0x80, 0x80), (0x94, 0x94, 0x94))
@@ -1063,8 +1131,7 @@ def main():
     return report()
 
 
-# Where things are, in the default window (v1.0.0: 1000 x 700). Home shows
-# all of the sidebar, the other pages only its icons (the rail).
+# where things are in the default 1000 x 700 window. Home shows the whole sidebar, other pages its icons (the rail)
 AT = {
     "menu": (32, 34),  # the logo: opens or closes the sidebar
     "home_picker_card": (380, 155),  # the Color Picker row
@@ -1079,7 +1146,7 @@ AT = {
     "pen": (725, 366),  # on the middle tile (the color itself)
     "editor_square_light": (520, 120),
     "editor_use": (903, 652),
-    "compare_black": (515, 526),  # Compare: the second color it checks against (v1.0.1)
+    "compare_black": (515, 526),  # Compare: the second color it checks against
     "rail_home": (32, 90),
     "rail_picker": (32, 130),
     "rail_text": (32, 170),
@@ -1106,16 +1173,12 @@ AT = {
     "s_ruler_buttons": (877, 483),
     "s_ruler_cm": (879, 611),
 }
-# Settings starts with its Home section (v1.1.0, "Show what each toy does",
-# 117 px with the gap after it). GNOME: then the helper's row (off) or the
-# Captures section (with the helper), so everything in it is lower by that
-# much. The window is made taller by as much, so the end of Settings moves
-# down by the same.
+# Settings starts with its Home section (117 px with its gap). GNOME adds the helper's row or the Captures
+# section, so everything below is lower by that, and the window is taller by as much
 HOME_SECTION = 117
 SETTINGS_SHIFT = HOME_SECTION + ((121 if HELPER else 100) if GNOME else 100 if GNOME_X11 else 0)
-# The Screen Ruler's section: a wheel notch scrolls 120 px on X11, 60 on GNOME
-# (Wayland). As many notches as come closest to X11's 1200 px plus the rows
-# above, and RULER_DY for what's left.
+# the Screen Ruler's section: a notch scrolls 120 px on X11, 60 on GNOME (Wayland). The notches closest
+# to X11's 1200 px plus the rows above, RULER_DY for the rest
 NOTCH = 60 if GNOME else 120
 RULER_NOTCHES = round((1200 + SETTINGS_SHIFT) / NOTCH)
 RULER_DY = 1200 + SETTINGS_SHIFT - RULER_NOTCHES * NOTCH
@@ -1167,6 +1230,13 @@ def pick_from(app, swatch, how="click"):
 
 
 def checks():
+    if wanted("Version", "Start", "Home", "Pick", "History", "Shades", "Copy", "Type", "Search", "Editor", "Compare", "Formats",
+              "Sidebar", "Window", "Pages", "Settings", "Support", "Report", "Autostart"):
+        first_checks()
+    later_checks()
+
+
+def first_checks():
     # ---- the build ------------------------------------------------------
     @test("Version", "--version and -v print Cargo.toml's version")
     def _():
@@ -1311,10 +1381,9 @@ def checks():
     def _():
         app.click(*AT["rail_settings"], wait=1.2)
         spot = AT["formats_first_off"]
-        # a headless KWin has no pixels to read: there a fixed wait, as before
+        # a headless KWin has no pixels to read: there a fixed wait
         see = GNOME or not WAYLAND
-        # v1.1.0: on GNOME the Home section and the helper's rows push Customize
-        # below the 700 px window: scrolled up into it first, a wheel notch at a time
+        # on GNOME the Home section and helper rows push Customize below the 700 px window: scroll to it a notch at a time
         x, y = S("s_formats")
         wx, wy, _, h = app.geometry()
         notches = 0
@@ -1335,8 +1404,7 @@ def checks():
                 time.sleep(1.0)
         before = app.pixel(*spot) if see else None
         app.click(x, y, wait=0 if see else 1.0)
-        # the panel slides in: the switch is clicked once it's there and still
-        # (a click while it moved landed beside it on a slow GNOME runner)
+        # the panel slides in: click the switch once it's there and still (a click mid-slide missed on a slow runner)
         def still():
             a = app.pixel(*spot)
             time.sleep(0.3)
@@ -1352,7 +1420,7 @@ def checks():
         return hsv.get("enabled") is True, f"HSV {hsv}"
 
     # ---- the sidebar ------------------------------------------------------
-    # (v1.0.0) the window keeps its size: the open sidebar takes room from the page
+    # the window keeps its size: the open sidebar takes room from the page
     def sidebar_open():
         # the rail's color where the page starts when it's closed
         return app.pixel(150, 600) == app.pixel(32, 600)
@@ -1390,9 +1458,7 @@ def checks():
         copies = running_copies()
         return bool(win) and app.running() and copies == 1, f"window {bool(win)}, copies {copies}"
 
-    # v1.0.1: one close in a few was lost on busy CI runners (the test's close
-    # helper hung up before the X server took the request). One close can't
-    # catch that, five in a row mostly do.
+    # one close in a few was lost on busy CI runners (the close helper hung up first): five in a row catch it
     @test("Window", "closed and shown again five times, every close hides it")
     def _():
         not_on_kwin6("the window isn't shown again")
@@ -1409,7 +1475,7 @@ def checks():
 
     @test("Window", "shown again after a close, it keeps its smallest size (760 x 560)")
     def _():
-        # v1.0.1: on Wayland a hidden window is made again, and it lost its limits
+        # on Wayland a hidden window is made again, and it lost its limits
         not_on_kwin6("the window isn't shown again")
         if GNOME:
             raise Skip("GNOME Shell's scripts don't give a window's smallest size")
@@ -1483,10 +1549,13 @@ def checks():
     def _():
         entry = os.path.join(app.home, ".config", "autostart", "archtoys.desktop")
         app.click(*S("s_autostart"))
-        on = wait_for(lambda: os.path.exists(entry), 3)
+        on = wait_for(lambda: os.path.exists(entry) and "\nExec=" in open(entry).read(), 3)
+        # the program by its full path (an AppImage or a tarball isn't on PATH)
+        line = next((l for l in open(entry).read().splitlines() if l.startswith("Exec=")), "") if on else ""
+        full = line.startswith('Exec="/') and line.endswith('" --minimized')
         app.click(*S("s_autostart"))
         off = wait_for(lambda: not os.path.exists(entry), 3)
-        return bool(on and off), f"written {bool(on)}, removed {bool(off)}"
+        return bool(on and full and off), f"written {bool(on)} ({line}), removed {bool(off)}"
 
     @test("Settings", "Minimize to tray on close can be turned off")
     def _():
@@ -1517,15 +1586,48 @@ def checks():
         return not missing, ("missing " + ", ".join(missing)) if missing else f"{len(url)} characters"
     app.quit()
 
+    # ---- Start on login from an AppImage or a tarball ----------------------
+    # Neither is on PATH: the entry starts the program by its own path, as the
+    # right-click menus do (sandbox::launch_command: $APPIMAGE, else the binary's path)
+    def autostart_exec(program=None, env=None):
+        """The Exec line Archtoys writes when it starts with Start on login on."""
+        app = App({"setting_autostart": True}, extra_env=env, program=program)
+        try:
+            entry = os.path.join(app.home, ".config", "autostart", "archtoys.desktop")
+            wait_for(lambda: os.path.exists(entry) and "\nExec=" in open(entry).read(), 5)
+            text = open(entry).read() if os.path.exists(entry) else ""
+            return next((l for l in text.splitlines() if l.startswith("Exec=")), "")
+        finally:
+            app.quit()
+
+    @test("Autostart", "run as an AppImage, the login entry starts that AppImage, not a bare archtoys")
+    def _():
+        image = "/opt/My Apps/Archtoys-x86_64.AppImage"  # a space: the path is quoted
+        want = f'Exec="{image}" --minimized'
+        got = autostart_exec(env={"APPIMAGE": image})
+        return got == want, f"{got!r} (want {want!r})"
+
+    @test("Autostart", "run from a tarball's folder, the login entry starts the binary in that folder")
+    def _():
+        folder = os.path.join(tempfile.mkdtemp(prefix="archtoys-tarball-"), "Archtoys 1.1")
+        os.makedirs(folder)
+        copy = os.path.join(folder, os.path.basename(BIN))
+        shutil.copy2(BIN, copy)  # a copy, not a link: the running binary's own path is the real file's
+        want = f'Exec="{copy}" --minimized'
+        got = autostart_exec(program=copy)
+        return got == want, f"{got!r} (want {want!r})"
+
+
+
+def later_checks():
     # ---- Text Extractor -----------------------------------------------------
     have_tesseract = shutil.which("tesseract") is not None
-    # the capture goes full screen, which on X11 a window manager does: a small one
-    # (on KDE Plasma, KWin is the window manager)
+    # the capture goes full screen, which on X11 needs a window manager: a small one (KWin on KDE Plasma)
     wm = wl if WAYLAND or GNOME_X11 else subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("openbox") else None
     if wm and not (WAYLAND or GNOME_X11) and not wait_for(window_manager_up, 10):
         print("  (openbox didn't say it runs: no _NET_SUPPORTING_WM_CHECK on the screen)", flush=True)
-    app = App({"last_page": 2, "text_enabled": True}) if have_tesseract else None
+    app = App({"last_page": 2, "text_enabled": True}) if have_tesseract and wanted("Text Extractor") else None
     words = "Archtoys reads this text"
 
     @test("Text Extractor", "drag over text on screen, Enter copies it (and it goes to the history)")
@@ -1552,19 +1654,26 @@ def checks():
         xdo("key", "Return")
         got = wait_for(lambda: words.lower() in " ".join(clipboard().split()).lower(), 15)
         keep.close()
-        # the history is saved encrypted (v1.0.0): there, and the words not readable in it
+        # the history is saved encrypted: there, and the words not readable in it
         history = os.path.join(app.home, ".local", "share", "archtoys", "text-history.atv")
         sealed = wait_for(lambda: os.path.exists(history), 3) and words.lower().encode() not in open(history, "rb").read().lower()
         return bool(got) and bool(sealed), f"clipboard {clipboard()!r}, history saved encrypted {bool(sealed)}"
     if app:
         app.quit()
 
-    ruler_checks(wm)
-    micro_checks(wm)
-    desktop_checks()
-    if WAYLAND and not GNOME:
+    if wanted("Screen Ruler"):
+        ruler_checks(wm)
+    if wanted("Micro-toys", "Image Resizer", "Awake"):
+        micro_checks(wm)
+    if wanted("Awake", "Image Resizer", "PowerRename"):
+        desktop_checks()
+    if wanted("PowerRename"):
+        rename_checks()
+    if wanted("Image Resizer"):
+        resize_turn_checks()
+    if WAYLAND and not GNOME and wanted("FancyZones"):
         kde_snap_checks()
-    if wm and not WAYLAND and not GNOME_X11:
+    if wm and not WAYLAND and not GNOME_X11 and wanted("FancyZones"):
         x11_zones_checks()
     if wm and not WAYLAND and not GNOME_X11:
         wm.terminate()
@@ -1574,31 +1683,106 @@ def x11_zones_checks():
     """X11 with a window manager (openbox): FancyZones follows the drag (v1.0.2:
     by XInput 2's events, it asked for the pointer every 60 ms before)."""
     halves = {"name": "Halves", "root": {"Split": {"across": True, "parts": [[0.5, "Zone"], [0.5, "Zone"]]}}, "space": 0}
-    app = App(dict(PICKER, window_geometry=[300, 200, 1000, 700], zones={"on": True, "layouts": [halves]}))
+    # Win + arrow keys on, which brings Win + Ctrl + a number, and Win + Ctrl + Page Down off (the default)
+    app = App(dict(PICKER, window_geometry=[300, 200, 1000, 700], zones={"on": True, "win_arrows": True, "layouts": [halves]}))
     zones = lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Zones$")
+    half = SCREEN[0] // 2
+
+    def box(win=None):
+        return client_box(win or app.win)
+
+    def in_zone(n, win=None):
+        """The window's box when it fills zone n (1 left, 2 right: openbox's title bar and border allowed), else None."""
+        g = box(win)
+        fits = abs(g[0] - (n - 1) * half) <= 20 and abs(g[2] - half) <= 20 and g[1] <= 40 and abs(g[1] + g[3] - SCREEN[1]) <= 20
+        return g if fits else None
 
     @test("FancyZones", "X11: Shift while dragging a window shows the zones, the drop puts it in the one under the pointer")
     def _():
-        x, y, w, _ = app.geometry()
+        x, y, w, _ = box()
         grab = (x + w // 2, y - 8)  # the title bar openbox draws above the window
-        xdo("mousemove", *grab)
+        pointer_to(*grab)
         time.sleep(0.3)
         xdo("mousedown", 1)
         for i in range(1, 9):
-            xdo("mousemove", grab[0] - i * 40, grab[1] + i * 10)
+            pointer_to(grab[0] - i * 40, grab[1] + i * 10)
             time.sleep(0.05)
         xdo("keydown", "shift")
         time.sleep(0.3)
-        xdo("mousemove", SCREEN[0] // 4, SCREEN[1] // 2)  # the left half
+        pointer_to(SCREEN[0] // 4, SCREEN[1] // 2)  # the left half
         shown = bool(wait_for(zones, 3))
         app.shot("zones-x11")
         xdo("mouseup", 1)
         xdo("keyup", "shift")
         gone = wait_for(lambda: not zones(), 3)
         half = SCREEN[0] // 2
-        placed = wait_for(lambda: (lambda g: g if g[0] <= 5 and abs(g[2] - half) <= 20 else None)(app.geometry()), 4)
-        return shown and bool(gone) and bool(placed), f"zones shown {shown}, gone after the drop {bool(gone)}, window {app.geometry()} (want the left half, {half} wide)"
+        placed = wait_for(lambda: (lambda g: g if g[0] <= 5 and abs(g[2] - half) <= 20 else None)(box()), 4)
+        return shown and bool(gone) and bool(placed), f"zones shown {shown}, gone after the drop {bool(gone)}, window {box()} (want the left half, {half} wide)"
+
+    @test("FancyZones", "X11: dragged out of its zone (no Shift), the window gets its size from before the zone back")
+    def _():
+        x, y, w, _ = box()
+        if abs(w - half) > 20:
+            return False, f"not in a zone to start with: {box()}"
+        grab = (x + w // 2, y - 8)  # openbox's title bar
+        pointer_to(*grab)
+        time.sleep(0.3)
+        xdo("mousedown", 1)
+        for i in range(1, 9):
+            pointer_to(grab[0] + i * 30, grab[1] + i * 25)
+            time.sleep(0.05)
+        xdo("mouseup", 1)
+        back = wait_for(lambda: (lambda g: g if abs(g[2] - 1000) <= 2 and abs(g[3] - 700) <= 2 else None)(box()), 4)
+        return bool(back), f"window {box()} (want 1000 x 700, its size before the zone)"
+
+    @test("FancyZones", "X11: Win + Ctrl + 2 puts the active window in the second zone, Win + Ctrl + 1 in the first")
+    def _():
+        xdo("windowactivate", "--sync", app.win)
+        xdo("key", "super+ctrl+2")
+        second = wait_for(lambda: in_zone(2), 4)
+        xdo("key", "super+ctrl+1")
+        first = wait_for(lambda: in_zone(1), 4)
+        return bool(second and first), f"after 2 {second}, after 1 {first or box()} (zones {half} wide)"
+
+    @test("FancyZones", "X11: Win + Ctrl + 3 does nothing with two zones")
+    def _():
+        before = box()
+        xdo("key", "super+ctrl+3")
+        moved = wait_for(lambda: box() != before, 2)  # shortcut: nothing to wait for when nothing happens, a short look
+        return not moved, f"window {before}, then {box()}"
+
+    # another program's window in the same zone, for Win + Ctrl + Page Down
+    other = OtherWindow("Archtoys E2E other window")
+
+    @test("FancyZones", "X11: Win + Ctrl + Page Down does nothing while its switch is off (the default)")
+    def _():
+        xdo("windowactivate", "--sync", other.id)
+        xdo("key", "super+ctrl+1")
+        placed = wait_for(lambda: in_zone(1, other.id), 4)
+        if not placed:
+            return False, f"the other window didn't go in the first zone: {box(other.id)}"
+        xdo("key", "super+ctrl+Next")
+        switched = wait_for(lambda: active_window() == app.win, 2)  # shortcut: a short look, as above
+        return not switched, f"active {active_window()} (the other window {other.id}, Archtoys {app.win})"
     app.quit()
+
+    app = App(dict(PICKER, window_geometry=[300, 200, 1000, 700],
+                   zones={"on": True, "win_arrows": True, "cycle": True, "layouts": [halves]}))
+
+    @test("FancyZones", "X11: with its switch on, Win + Ctrl + Page Down brings up the other window in the active one's zone")
+    def _():
+        xdo("windowactivate", "--sync", app.win)
+        xdo("key", "super+ctrl+1")
+        if not wait_for(lambda: in_zone(1), 4):
+            return False, f"Archtoys didn't go in the first zone: {box()}"
+        xdo("windowactivate", "--sync", other.id)
+        if active_window() != other.id:
+            return False, f"the other window isn't active to start with ({active_window()})"
+        xdo("key", "super+ctrl+Next")
+        up = wait_for(lambda: active_window() == app.win, 4)
+        return bool(up), f"active {active_window()} (want Archtoys {app.win}, both at {box()} and {box(other.id)})"
+    app.quit()
+    other.close()
 
 
 def kde_snap_checks():
@@ -1644,7 +1828,7 @@ def kde_snap_checks():
         moved = wait_for(lambda: (lambda f: f if f and f[:2] != main[:2] else None)(frame("Archtoys")), 3)
         return shown is None and bool(moved), f"Archtoys window during the drag {shown}, the window before {main[:2]}, after {moved}"
 
-    @test("FancyZones", "KDE: with Shift held, a small tab shows at the top, dragging onto it opens the layouts, the drop puts the window in the zone")
+    @test("FancyZones", "KDE: with Shift held, a thin bar shows at the top, dragging onto it opens the layouts, Shift can go, the drop puts the window in the zone")
     def _():
         if wl.major < 6:
             raise Skip("Plasma 5's KWin doesn't tell apps when Shift is held (keystate 5 is Plasma 6)")
@@ -1661,27 +1845,37 @@ def kde_snap_checks():
         for i in range(1, 11):
             xdo("mousemove", grab[0] - 160 + (top[0] - grab[0] + 160) * i // 10, grab[1] + 160 - (grab[1] + 160 - top[1]) * i // 10)
             time.sleep(0.05)
-        strip = wait_for(lambda: (lambda z: z if z and z[3] > 50 else None)(frame("Archtoys Zones")), 3)
-        placed = None
+        # the bar grows into the strip (698 x 125), whose own window takes over
+        strip = wait_for(lambda: (lambda z: z if z and z[3] >= 120 else None)(frame("Archtoys Zones")), 3)
+        placed, kept = None, None
         if strip:
-            # the first layout's (two columns) left zone, as zones/mod.rs lays the strip out
-            xdo("mousemove", strip[0] + 12 + 25, strip[1] + 12 + 38)
+            time.sleep(0.4)
+            strip = frame("Archtoys Zones") or strip
+            # the first layout's (two columns) left zone, as zones/mod.rs lays the strip out:
+            # cards from 25, 18, zones 10 inside a card, the left one 62 x 70
+            xdo("mousemove", strip[0] + 25 + 10 + 31, strip[1] + 18 + 10 + 35)
             time.sleep(0.3)
+            # Shift can go once the strip is open, it stays while the pointer is on it
+            xdo("keyup", "shift")
+            time.sleep(0.4)
+            kept = frame("Archtoys Zones")
         xdo("mouseup", 1)
         xdo("keyup", "shift")
         if strip:
-            # the window in the left half; a headless KWin 6 never ends the resize
-            # (it waits for a frame the app can't draw there), so there the drag
-            # script saying it asked for exactly that zone counts
+            # the window in the left half. A headless KWin 6 never ends the resize (no frame drawn there),
+            # so there the drag script asking for exactly that zone counts
             zone = f"{area[0]},{area[1]},{area[2] // 2},{area[3]}"
             asked = lambda: f"Archtoys FancyZones: dropped in zone {zone}" in open(wl.log_path, errors="replace").read()
             placed = wait_for(lambda: (lambda f: f if f and abs(f[0] - area[0]) <= 2 and abs(f[2] - area[2] // 2) <= 40 else None)(frame("Archtoys"))
                               or (wl.major >= 6 and asked()), 3)
         gone = wait_for(lambda: frame("Archtoys Zones") is None, 3)
         small = lambda z: bool(z) and z[2] < area[2] // 2 and abs(z[1] - area[1]) <= 24
-        ok = small(tab) and tab[3] < 50 and small(strip) and bool(placed) and gone is True
-        return ok, f"tab {tab}, strip {strip}, window {frame('Archtoys')} (want the left half of {area}), gone after {gone}"
+        ok = small(tab) and tab[3] < 50 and small(strip) and bool(kept) and bool(placed) and gone is True
+        return ok, f"bar {tab}, strip {strip}, after Shift went {kept}, window {frame('Archtoys')} (want the left half of {area}), gone after {gone}"
     app.quit()
+    skipped("FancyZones", "KDE: v1.2.0's Win + Ctrl + a number, Win + Ctrl + Page Down, and the size back after a drag out of a zone",
+            "KWin script shortcuts aren't pressed in this headless KWin (Win + arrows isn't checked here either), and a headless KWin 6 "
+            "never ends a script's resize (see above). X11 and GNOME check them")
 
 
 def micro_checks(wm):
@@ -1882,16 +2076,14 @@ def desktop_checks():
         if not shown:
             return False, "its window was never drawn"
         xdo("windowfocus", "--sync", win[0])
-        # Search for (the left column's first field) opens Patterns and variables with the keyboard in it
+        # Search for (the left column's first field) is typed in right away, over what S.P.R may have filled in
         xdo("mousemove", "--window", win[0], 200, 152)
         xdo("click", 1)
-        if not settled(win[0], shown):  # Patterns and variables faded in: typing before goes nowhere
-            return False, "a click on Search for didn't open Patterns and variables"
+        xdo("key", "ctrl+a")
         xdo("type", "--delay", "40", "draft")
-        xdo("key", "Return")  # closes Patterns and variables, keeping it
-        typed = settled(win[0], shown)  # closed, with the preview of the names
+        typed = settled(win[0], shown)  # with the preview of the names
         if not typed:
-            return False, "Patterns and variables didn't close with the preview drawn"
+            return False, "the preview wasn't drawn after typing in Search for"
         # notes .txt is there, so that name has a problem: Shift+Enter renames the
         # report anyway (like holding Shift on Rename) and leaves the notes alone
         xdo("key", "shift+Return")
@@ -1904,6 +2096,383 @@ def desktop_checks():
         return bool(renamed) and "notes draft.txt" in names and kept, f"files now {names}"
     app.quit()
     fake.terminate()
+
+
+# PowerRename's window (1180 x 760), from ui/rename.slint's layout: the left
+# column 430 wide with 28 around it, IBM Plex at 1.3 times its size a line
+RN = {
+    "search": (200, 150),  # Search for
+    "arrow": (379, 150),  # the arrow at its end: the saved, recent and found list
+    "replace": (200, 242),  # Replace with
+    "tick": lambda row: (485, 127 + 46 * row + 23),  # the All list: its box on a row
+    "found": lambda row: (200, 237 + 40 * row),  # the list under the arrow: "Found in your names", a row
+    # the right column (Preview): settled() looks there, as the arrow of Search for pulses
+    # for as long as S.P.R has more patterns in its list (never still)
+    "preview": (430, 0, 750, 760),
+}
+
+
+def rename_info():
+    """Where the i after "Replace with" is (the label's width in the app's own font)."""
+    return round(28 + text_width("Replace with", 15) + 8 + 11), 200
+
+
+def rename_checks():
+    """PowerRename (v1.2.0) used in its own window: the All tab, S.P.R,
+    typing in the fields, the i, and pictures converted when their extension
+    says another format (with Undo). X11 (openbox) only: it's driven by clicks
+    at places in its window. What's checked is the files on disk and what the
+    fields hold (copied with Ctrl+C), never the window's picture."""
+    area = "PowerRename"
+    if WAYLAND or GNOME_X11:
+        skipped(area, "v1.2.0: the All tab, S.P.R, the fields, the i, converting pictures and Undo",
+                "driven by clicks at places in its window, checked on X11 (openbox). The renaming is the same on every desktop")
+        return
+    app = App({"last_page": 0, "rename": {"on": True, "start_last": False}})
+
+    def folder_with(files):
+        """A new folder with `files` ({name: bytes}, or names for empty files)."""
+        folder = tempfile.mkdtemp(prefix="archtoys-rename-")
+        for name in files:
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(files[name] if isinstance(files, dict) else b"")
+        return folder
+
+    def listed(folder, hidden=False):
+        return sorted(n for n in os.listdir(folder) if hidden or not n.startswith("."))
+
+    def open_window(folder, names):
+        """`archtoys --rename` as a file manager starts it. Its window, once it's drawn and has the keyboard."""
+        before = set(shown_windows("PowerRename"))
+        subprocess.run([BIN, "--rename", *names], cwd=folder, env=app.env, timeout=10)
+        win = wait_for(lambda: [w for w in shown_windows("PowerRename") if w not in before], 6)
+        if not win:
+            raise AssertionError("no PowerRename window: " + app.output()[-300:])
+        if not settled(win[0], part=RN["preview"]):
+            raise AssertionError("its window was never drawn")
+        xdo("windowfocus", "--sync", win[0])
+        return win[0]
+
+    def tap(win, at):
+        xdo("mousemove", "--window", win, *at)
+        time.sleep(0.3)  # a hand rests on it first, like on the main window
+        xdo("click", 1)
+        time.sleep(0.3)
+
+    def field_text(win, at):
+        """What a field holds: selected all and copied, as a person would check it. Read once
+        the copy is on the clipboard (the app copies on its own time, a read right after got the one before)."""
+        before = "(nothing copied)"
+        subprocess.run(["xclip", "-display", DISPLAY_NUM, "-selection", "clipboard"], input=before, text=True, timeout=3)
+        wait_for(lambda: clipboard() == before, 3)
+        tap(win, at)
+        xdo("key", "ctrl+a")
+        xdo("key", "ctrl+c")
+        wait_for(lambda: clipboard() != before, 3)
+        return clipboard()
+
+    def search_text(win):
+        return field_text(win, RN["search"])
+
+    def done_window(win):
+        """The Done window the renames end with (a new PowerRename window), or None."""
+        got = wait_for(lambda: [w for w in shown_windows("PowerRename") if w != win], 15)
+        return got[0] if got else None
+
+    def finish(win):
+        """Closes the Done window (its originals kept for Undo go then)."""
+        done = done_window(win)
+        if done:
+            close_window(done)
+        close_all("PowerRename")
+
+    @test(area, "with nothing in Search for it opens on All, which lists every selected name (a tick off on the third keeps it), and S.P.R fills nothing for unrelated names")
+    def _():
+        names = ["alpha.txt", "beta.txt", "gamma.txt"]
+        folder = folder_with(names)
+        win = open_window(folder, names)
+        tap(win, RN["tick"](2))  # gamma.txt's box, on the All list
+        # typed after what's in Search for: anything S.P.R put there would spoil the search
+        tap(win, RN["search"])
+        xdo("key", "End")
+        xdo("type", "--delay", "40", "a")
+        settled(win, part=RN["preview"])
+        xdo("key", "Return")
+        want = ["bet.txt", "gamma.txt", "lpha.txt"]
+        done = wait_for(lambda: listed(folder) == want, 6)
+        finish(win)
+        return bool(done), f"files now {listed(folder)} (want {want}: the first a gone, gamma kept by its box)"
+
+    holiday = {"folder": folder_with(["Holiday_01.jpg", "Holiday_02.jpg", "Holiday_03.jpg"])}
+
+    @test(area, "S.P.R fills in Search for with what the names share (Holiday), and renames nothing by itself")
+    def _():
+        folder = holiday["folder"]
+        holiday["win"] = win = open_window(folder, listed(folder))
+        got = wait_for(lambda: search_text(win) == "Holiday", 5, step=0.3)
+        files = listed(folder)
+        return bool(got) and files == ["Holiday_01.jpg", "Holiday_02.jpg", "Holiday_03.jpg"], \
+            f"Search for {clipboard()!r}, files {files}"
+
+    @test(area, "the i opens Patterns and variables (Esc there puts Search for back), and Enter renames with what S.P.R found")
+    def _():
+        folder, win = holiday["folder"], holiday.get("win")
+        if not win:
+            return False, "no window from the check before"
+        tap(win, RN["search"])  # the i opens on the field last typed in
+        tap(win, rename_info())
+        # in Patterns and variables its own Search for has the keyboard, then Esc closes it. Without that these go
+        # to the window's Search for, Esc only leaves it and Enter finds no zzz, so nothing is renamed
+        xdo("key", "ctrl+a")
+        xdo("type", "--delay", "40", "zzz")
+        xdo("key", "Escape")
+        time.sleep(0.5)  # it fades out (260 ms)
+        xdo("key", "Return")
+        want = ["_01.jpg", "_02.jpg", "_03.jpg"]
+        renamed = wait_for(lambda: listed(folder) == want, 6)
+        recent = wait_for(lambda: (app.config().get("rename") or {}).get("recent_searches", [])[:1] == ["Holiday"], 3)
+        finish(win)
+        return bool(renamed and recent), f"files now {listed(folder)} (want {want}), recent searches " \
+            f"{(app.config().get('rename') or {}).get('recent_searches')}"
+
+    @test(area, "Tab in Search for moves to Replace with, Esc in a field only leaves it (the text stays), a second Esc closes the window")
+    def _():
+        names = ["one draft.txt", "two draft.txt"]
+        folder = folder_with(names)
+        win = open_window(folder, names)
+        tap(win, RN["search"])
+        xdo("key", "ctrl+a")
+        xdo("type", "--delay", "40", "draft")
+        xdo("key", "Tab")
+        xdo("type", "--delay", "40", "final")
+        xdo("key", "Escape")
+        time.sleep(0.5)
+        open_after_one = win in shown_windows("PowerRename")
+        replace = field_text(win, RN["replace"])
+        search = search_text(win)
+        xdo("key", "Escape")  # leaves Search for
+        time.sleep(0.5)
+        xdo("key", "Escape")  # closes the window
+        closed = wait_for(lambda: win not in shown_windows("PowerRename"), 4)
+        if not closed:
+            close_all("PowerRename")
+        untouched = listed(folder) == sorted(names)
+        return open_after_one and replace == "final" and search == "draft" and bool(closed) and untouched, \
+            f"open after one Esc {open_after_one}, Replace with {replace!r} (want 'final'), Search for {search!r} " \
+            f"(want 'draft'), closed by the second Esc {bool(closed)}, files {listed(folder)}"
+
+    @test(area, "several patterns: S.P.R fills in the best (Screenshot), its list under the arrow offers the next (IMG), Enter renames only those")
+    def _():
+        shots = [f"Screenshot_2026-12-{d}_0915.png" for d in (18, 19, 20, 21)]
+        imgs = [f"IMG_2026-12-{d}_0812.jpg" for d in (18, 19, 20)]
+        folder = folder_with(shots + imgs)
+        win = open_window(folder, shots + imgs)
+        first = wait_for(lambda: search_text(win) == "Screenshot", 5, step=0.3)
+        if not first:
+            finish(win)
+            return False, f"Search for {clipboard()!r} (want 'Screenshot')"
+        tap(win, RN["arrow"])
+        tap(win, RN["found"](1))  # found: Screenshot (4 names), IMG (3), 2026-12 (all 7)
+        picked = wait_for(lambda: search_text(win) == "IMG", 3, step=0.3)
+        untouched = listed(folder) == sorted(shots + imgs)
+        xdo("key", "Return")
+        want = sorted(shots + [n[3:] for n in imgs])
+        renamed = wait_for(lambda: listed(folder) == want, 6)
+        finish(win)
+        return bool(picked and untouched and renamed), \
+            f"picked IMG {bool(picked)} ({clipboard()!r}), nothing renamed before Enter {untouched}, files now {listed(folder)}"
+    app.quit()
+
+    # converting: the window opens on Extension only (the last rename's options, start_last)
+    have_magick = shutil.which("convert") or shutil.which("magick")
+    app = App({"last_page": 0, "rename": {"on": True, "start_last": True, "last": {"part": "Ext"}}})
+    from PIL import Image
+    see_through = Image.new("RGBA", (64, 48), (0, 0, 0, 0))
+    see_through.paste((220, 30, 30, 255), (32, 0, 64, 48))  # the right half red, the left see-through
+    png = io.BytesIO()
+    see_through.save(png, "PNG")
+    png = png.getvalue()
+    broken = b"\x89PNG\r\n\x1a\n" + b"not a picture after all " * 20  # a PNG by its first bytes only
+    conv = {}
+
+    def rename_ext(folder, names, search, replace):
+        win = open_window(folder, names)
+        for field, text in ((RN["search"], search), (RN["replace"], replace)):
+            tap(win, field)
+            xdo("key", "ctrl+a")
+            xdo("type", "--delay", "40", text)
+        settled(win, part=RN["preview"])
+        xdo("key", "Return")
+        return win
+
+    @test(area, "a PNG with see-through parts renamed to .jpg becomes a real JPG (white where it was see-through), one ImageMagick can't read stays as it was")
+    def _():
+        if not have_magick:
+            raise Skip("ImageMagick isn't installed")
+        conv["folder"] = folder = folder_with({"pic.png": png, "broken.png": broken})
+        win = rename_ext(folder, ["pic.png", "broken.png"], "png", "jpg")
+        jpg = os.path.join(folder, "pic.jpg")
+        is_jpeg = lambda: os.path.exists(jpg) and open(jpg, "rb").read(3) == b"\xff\xd8\xff" and image_size(jpg)
+        made = wait_for(lambda: is_jpeg() and not os.path.exists(os.path.join(folder, "pic.png")), 15)
+        conv["done"] = done_window(win)
+        if not made:
+            return False, f"files now {listed(folder, True)}: " + app.output()[-300:]
+        with Image.open(jpg) as img:
+            size, clear, red = img.size, img.convert("RGB").getpixel((12, 24)), img.convert("RGB").getpixel((50, 24))
+        white = min(clear) >= 235
+        reddish = red[0] >= 180 and red[1] <= 80 and red[2] <= 80
+        kept = open(os.path.join(folder, "broken.png"), "rb").read() == broken and not os.path.exists(os.path.join(folder, "broken.jpg"))
+        return size == (64, 48) and white and reddish and kept, \
+            f"pic.jpg {size}, see-through part {clear} (want white), red part {red}, broken.png kept as it was {kept}"
+
+    @test(area, "Undo brings the PNG back byte for byte, the JPG goes, and nothing hidden is left once Done closes")
+    def _():
+        if not have_magick:
+            raise Skip("ImageMagick isn't installed")
+        folder, done = conv.get("folder"), conv.get("done")
+        if not done:
+            return False, "no Done window after the rename"
+        settled(done)
+        _, _, _, h = window_box(done)
+        tap(done, (62, h - 32 - 22))  # Undo the new name, the first button of the bottom row
+        pic = os.path.join(folder, "pic.png")
+        back = wait_for(lambda: os.path.exists(pic) and open(pic, "rb").read() == png
+                        and not os.path.exists(os.path.join(folder, "pic.jpg")), 6)
+        close_window(done)
+        clean = wait_for(lambda: not [n for n in listed(folder, True) if n.startswith(".")], 4)
+        return bool(back and clean), f"files now {listed(folder, True)} (want broken.png and pic.png, its first bytes back)"
+
+    @test(area, "a .jpg that's really a PNG, renamed to .png, is only renamed (the same bytes)")
+    def _():
+        folder = folder_with({"fake.jpg": png})
+        win = rename_ext(folder, ["fake.jpg"], "jpg", "png")
+        new = os.path.join(folder, "fake.png")
+        same = wait_for(lambda: os.path.exists(new) and open(new, "rb").read() == png, 6)
+        finish(win)
+        clean = wait_for(lambda: listed(folder, True) == ["fake.png"], 4)
+        return bool(same and clean), f"files now {listed(folder, True)} (want fake.png with fake.jpg's bytes)"
+    app.quit()
+
+
+def resize_turn_checks():
+    """Image Resizer's Custom window (v1.2.0): Rotate or flip, each picture's
+    own turn or the same for all, and none with it off. Checked by the
+    pictures it makes: their size and their corners' colors against Pillow
+    turning the same picture. X11 (openbox) only: driven by clicks at places
+    in its window (ui/resize.slint's layout)."""
+    area = "Image Resizer"
+    if WAYLAND or GNOME_X11:
+        skipped(area, "v1.2.0: Rotate or flip, Same turn for all, and off", "driven by clicks at places in its window, checked on X11 (openbox)")
+        return
+    if not (shutil.which("convert") or shutil.which("magick")):
+        skipped(area, "v1.2.0: Rotate or flip, Same turn for all, and off", "ImageMagick isn't installed")
+        return
+    from PIL import Image
+    # 120 x 80, a color in each quarter: any turn puts another one in each corner
+    source = Image.new("RGB", (120, 80))
+    for box, rgb in (((0, 0, 60, 40), (230, 30, 30)), ((60, 0, 120, 40), (30, 200, 60)),
+                     ((0, 40, 60, 80), (40, 60, 230)), ((60, 40, 120, 80), (240, 220, 30))):
+        source.paste(rgb, box)
+    app = App({"last_page": 0, "resize_on": True})
+
+    def size_of(win):
+        return window_box(win)[2:]
+
+    def tap(win, at):
+        xdo("mousemove", "--window", win, round(at[0]), round(at[1]))
+        time.sleep(0.3)  # a hand rests on it first
+        xdo("click", 1)
+        time.sleep(0.3)
+
+    # the Turn row, from the window's width (the rows start 116 in, 24 from the right edge)
+    def at(win, what):
+        w = size_of(win)[0]
+        col = (w - 140 - 8) / 2
+        return {"switch": (w - 44, 208), "same": (w - 44, 642),
+                "rotate right": (116 + col * 1.5 + 8, 545), "flip upside down": (116 + col * 1.5 + 8, 593),
+                "second picture": (116 + 74 + 32, 491)}[what]
+
+    def open_custom():
+        """Custom for a.png and b.png in a new folder, Rotate or flip on once the pictures are known."""
+        close_all("Image Resizer")
+        folder = tempfile.mkdtemp(prefix="archtoys-turn-")
+        for name in ("a.png", "b.png"):
+            source.save(os.path.join(folder, name))
+        subprocess.run([BIN, "--resize", "custom", "a.png", "b.png"], cwd=folder, env=app.env, timeout=10)
+        win = wait_for(lambda: shown_windows("Image Resizer"), 6)
+        if not win:
+            raise AssertionError("no Custom window: " + app.output()[-300:])
+        win = win[0]
+        xdo("windowmove", win, 0, 0)  # room below it: it grows with the Turn row
+        settled(win)
+        base = size_of(win)[1]
+        tap(win, at(win, "switch"))
+        # the preview, the pictures, the buttons and Same turn for all (only
+        # there for 2 pictures, so once they're known) make it 434 taller
+        if not wait_for(lambda: size_of(win)[1] - base >= 430, 8):
+            raise AssertionError(f"Rotate or flip didn't open its row with both pictures (height {base} then {size_of(win)[1]})")
+        settled(win)
+        return folder, win
+
+    def resize(folder, win):
+        """Resize, then the two new pictures (or None)."""
+        outs = [os.path.join(folder, n) for n in ("a-resized.png", "b-resized.png")]
+        if any(os.path.exists(p) for p in outs):
+            raise AssertionError("a picture was made before Resize")
+        w, h = size_of(win)
+        tap(win, (w - 64, h - 44))  # Resize 2 pictures, at the bottom right
+        made = wait_for(lambda: all(image_size(p) for p in outs), 15)
+        close_all("Image Resizer")  # the summary
+        return outs if made else None
+
+    def turned_like(path, want):
+        """The picture is `want`'s size, and its 4 corners have `want`'s colors."""
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            if img.size != want.size:
+                return False, f"{os.path.basename(path)} {img.size[0]}x{img.size[1]} (want {want.size[0]}x{want.size[1]})"
+            w, h = img.size
+            spots = [(2, 2), (w - 3, 2), (2, h - 3), (w - 3, h - 3)]
+            got, wanted = [img.getpixel(s) for s in spots], [want.getpixel(s) for s in spots]
+        ok = all(max(abs(a - b) for a, b in zip(g, x)) <= 40 for g, x in zip(got, wanted))
+        return ok, f"{os.path.basename(path)} corners {got} (want {wanted})"
+
+    def both(outs, want_a, want_b):
+        if not outs:
+            return False, "the pictures weren't made: " + app.output()[-300:]
+        (ok_a, a), (ok_b, b) = turned_like(outs[0], want_a), turned_like(outs[1], want_b)
+        return ok_a and ok_b, f"{a}, {b}"
+
+    how = getattr(Image, "Transpose", Image)  # Pillow before 9.1 (Ubuntu 22.04) has the plain names
+    right = source.transpose(how.ROTATE_270)  # a quarter turn clockwise, as ImageMagick's -rotate 90
+    upside = source.transpose(how.FLIP_TOP_BOTTOM)
+
+    @test(area, "Rotate or flip: each picture gets its own turn (a rotated right, b flipped upside down), Same turn for all on then off gives each its own back")
+    def _():
+        folder, win = open_custom()
+        tap(win, at(win, "rotate right"))  # the first picture is picked
+        tap(win, at(win, "second picture"))
+        tap(win, at(win, "flip upside down"))
+        tap(win, at(win, "same"))  # on: both take b's turn
+        tap(win, at(win, "same"))  # off: each its own again
+        return both(resize(folder, win), right, upside)
+
+    @test(area, "Same turn for all gives every picture the picked one's turn (both rotated right, the size swapped)")
+    def _():
+        folder, win = open_custom()
+        tap(win, at(win, "rotate right"))
+        tap(win, at(win, "same"))
+        return both(resize(folder, win), right, right)
+
+    @test(area, "with Rotate or flip switched off again, the pictures are made without the turn")
+    def _():
+        folder, win = open_custom()
+        tap(win, at(win, "rotate right"))
+        tall = size_of(win)[1]
+        tap(win, at(win, "switch"))
+        wait_for(lambda: size_of(win)[1] < tall - 400, 4)  # the Turn row closed, Resize moved up
+        return both(resize(folder, win), source, source)
+    app.quit()
 
 
 def ruler_checks(wm):
@@ -2088,6 +2657,28 @@ def ruler_checks(wm):
         return after == before + 5, f"tolerance {before} then {after} (want {before + 5}: +5 +5 -5)"
     app.quit()
 
+    # Scaled pixels (Settings, off by default) at 200%: sizes as apps see them
+    name = "Scaled pixels on, at 200% (SLINT_SCALE_FACTOR=2): a 120 px square measures 60 × 60"
+    if WAYLAND:
+        skipped("Screen Ruler", name, "on Wayland the scale is the desktop's (one 100% screen here), SLINT_SCALE_FACTOR is checked on X11")
+        return
+    app = App({"last_page": 1, "ruler_logical": True}, extra_env={"SLINT_SCALE_FACTOR": "2"})
+
+    @test("Screen Ruler", name)
+    def _():
+        need_wm()
+        # twice as big, the window would cover the squares in the frozen screen: to the tray
+        close_window(app.win)
+        wait_for(lambda: not shown_windows("Archtoys"), 6)
+        if not open_ruler():
+            return False, "the ruler didn't open: " + app.output()[-300:]
+        xdo("mousemove", *swatch_center("blue"))
+        time.sleep(0.8)  # a hand rests on it, as in the Spacing check
+        xdo("click", 1)
+        got = wait_for(lambda: clipboard().strip() == "60 × 60 px", 4)
+        return bool(got), f"clipboard {clipboard()!r} (120 × 120 screen pixels)"
+    app.quit()
+
 
 CARD_NOT_NOW, CARD_TURN_ON = (533, 490), (668, 490)  # GNOME's first-start card, in the 1000 x 700 window
 UUID = "archtoys@mujtaba1i.github.io"
@@ -2225,7 +2816,7 @@ def gnome_checks():
         return "AccessDenied" in out.stderr and not out.stdout.strip(), (out.stderr.strip() or out.stdout.strip())[:160]
 
     errors = [l for l in app.output().splitlines() if "GNOME helper" in l]
-    # the tray menu's Quit (it saves config.json; a kill wouldn't)
+    # the tray menu's Quit (it saves config.json, a kill wouldn't)
     run("gdbus", "call", "--session", "--dest", "io.github.Mujtaba1i.Archtoys", "--object-path", "/io/github/Mujtaba1i/Archtoys",
         "--method", "io.github.Mujtaba1i.Archtoys.TrayAction", "quit", "0", env=app.env)
     quit_ok = wait_for(lambda: not app.running(), 5)
@@ -2244,7 +2835,7 @@ def gnome_checks():
         return got == (400, 120 + GnomeShell.TITLE_BAR), f"at {got} (want 400, {120 + GnomeShell.TITLE_BAR})"
     app.quit()
 
-    # FancyZones (v1.0.0): two halves, as the Archtoys window is too wide for a third of the screen
+    # FancyZones: two halves, as the Archtoys window is too wide for a third of the screen
     halves = {"name": "Halves", "root": {"Split": {"across": True, "parts": [[0.5, "Zone"], [0.5, "Zone"]]}}, "space": 0}
     # the window's middle (x 600) in the left half
     app = App(dict(PICKER, window_geometry=[100, 120, 1000, 700], zones={"on": True, "win_arrows": True, "layouts": [halves]}))
@@ -2281,12 +2872,131 @@ def gnome_checks():
         gone = wait_for(lambda: wl.eval(shown) == 0, 3)
         placed = wait_for(lambda: app.geometry()[:3] == (work[0], work[1], half) or None, 3)
         return bool(drawn and gone and placed), f"zones drawn {bool(drawn)}, gone after {bool(gone)}, window at {app.geometry()} (want {work[0]}, {work[1]}, {half} wide)"
+
+    @test("GNOME helper", "FancyZones: dragged out of its zone (no Shift), the window gets its size from before the zones back")
+    def _():
+        x, y, w, _ = app.geometry()
+        if abs(w - half) > 2:
+            return False, f"not in a zone to start with: {app.geometry()}"
+        start = (x + AT["drag_bar"][0], y + AT["drag_bar"][1])
+        xdo("mousemove", *start)
+        time.sleep(0.4)
+        xdo("mousedown", 1)
+        for step in range(1, 9):
+            xdo("mousemove", start[0] + step * 30, start[1] + step * 25)
+            time.sleep(0.1)
+        xdo("mouseup", 1)
+        back = wait_for(lambda: (lambda g: g if g[2:] == (1000, 700) else None)(app.geometry()), 3)
+        return bool(back), f"window {app.geometry()} (want 1000 x 700, its size before the zones)"
+
+    @test("GNOME helper", "FancyZones: Win + Ctrl + 2 puts the window in the second zone, Win + Ctrl + 3 does nothing with two")
+    def _():
+        app.key("super+ctrl+2", wait=0)
+        second = wait_for(lambda: (lambda g: g if abs(g[0] - work[0] - half) <= 2 and abs(g[2] - half) <= 2 else None)(app.geometry()), 3)
+        if not second:
+            return False, f"window {app.geometry()} (want x {work[0] + half}, {half} wide)"
+        app.key("super+ctrl+3", wait=0)
+        moved = wait_for(lambda: app.geometry() != second, 2)  # shortcut: nothing to wait for when nothing happens, a short look
+        return not moved, f"in the second zone {second}, after Win + Ctrl + 3 {app.geometry()}"
+    skipped("GNOME helper", "FancyZones: Win + Ctrl + Page Down", "needs another app's window in the zone, and this session has only Archtoys. X11 checks it")
     errors += [l for l in app.output().splitlines() if "GNOME helper" in l or "zones:" in l]
     app.quit()
+
+    errors += awake_tile_checks()
 
     @test("GNOME helper", "Archtoys printed no helper errors")
     def _():
         return not errors, "; ".join(errors)[:300]
+
+
+CAFFEINE = "caffeine@patapon.info"
+# Awake's tile in Quick Settings (the helper adds it): [checked], or [] when there's none
+AWAKE_TILE = ("(() => { const qs = Main.panel.statusArea.quickSettings;"
+              " const items = [...(qs.menu && qs.menu._grid ? qs.menu._grid.get_children() : []),"
+              " ...(qs._indicators ? qs._indicators.get_children().flatMap(i => i.quickSettingsItems || []) : [])];"
+              " const t = items.find(c => c && c.title === 'Awake');")
+
+
+def awake_tile_checks():
+    """GNOME with the helper (v1.2.0): Awake's Quick Settings tile, and how it
+    steps aside for the Caffeine extension (a stand-in, loaded into GNOME
+    Shell, never turned on). The notes are counted as they're sent
+    (dbus-monitor on org.freedesktop.Notifications.Notify). What Archtoys
+    printed about the helper, for the no-errors check."""
+    printed = []
+    tile = lambda: (lambda got: got[0] if got else None)(wl.eval(AWAKE_TILE + " return t ? [!!t.checked] : []; })()"))
+    click = lambda: wl.eval(AWAKE_TILE + " if (t) t.emit('clicked', 1); return !!t; })()")
+
+    app = App(PICKER)
+
+    @test("Awake", "GNOME: Quick Settings has Awake's tile while Archtoys runs, and it turns Awake on and off")
+    def _():
+        if wait_for(lambda: tile() is not None, 5) is not True:
+            return False, "no Awake tile in Quick Settings: " + app.output()[-300:]
+        click()
+        on = wait_for(lambda: tile() is True, 4)
+        click()
+        off = wait_for(lambda: tile() is False, 4)
+        return bool(on and off), f"on after a click {bool(on)}, off after another {bool(off)}"
+    printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+    app.quit()
+
+    @test("Awake", "GNOME: the tile goes when Archtoys quits")
+    def _():
+        gone = wait_for(lambda: tile() is None, 5)
+        return bool(gone), f"tile {tile()}"
+
+    if not shutil.which("dbus-monitor"):
+        skipped("Awake", "GNOME: next to Caffeine, the tile hides, a note says so once, and the setting shows it", "dbus-monitor isn't installed (it counts the notes)")
+        return printed
+    # the stand-in, as GNOME loads an extension installed while it runs
+    folder = os.path.join(os.path.expanduser("~"), ".local", "share", "gnome-shell", "extensions", CAFFEINE)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "metadata.json"), "w") as f:
+        json.dump({"uuid": CAFFEINE, "name": "Caffeine (end to end stand-in)", "description": "Does nothing",
+                   "shell-version": [str(wl.major)]}, f)
+    with open(os.path.join(folder, "extension.js"), "w") as f:
+        f.write("export default class Stub { enable() {} disable() {} }\n")
+    wl.eval(f"(() => {{ const m = Main.extensionManager; if (!m.lookup('{CAFFEINE}')) m.loadExtension("
+            f"m.createExtensionObject('{CAFFEINE}', imports.gi.Gio.File.new_for_path({json.dumps(folder)}), 2)); return true; }})()")
+    log = os.path.join(tempfile.mkdtemp(prefix="archtoys-notes-"), "notify.log")
+    monitor = subprocess.Popen(["dbus-monitor", "--session", "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
+                               stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    wait_for(lambda: os.path.getsize(log) > 0, 5)  # it says it's listening first
+    notes = lambda: open(log, errors="replace").read().count("Awake's tile is hidden")
+    try:
+        app = App(PICKER)
+
+        @test("Awake", "GNOME: with Caffeine installed the tile is hidden, and a notification says so once (remembered)")
+        def _():
+            told = wait_for(lambda: app.config().get("awake_caffeine_told") is True, 5)
+            sent = wait_for(lambda: notes() == 1, 4)
+            return bool(told and sent) and tile() is None, \
+                f"remembered {bool(told)}, notes sent {notes()} (want 1), tile {tile()} (want none)"
+        config = app.config()
+        printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+        app.quit()
+        app = App(config)  # started again with the same settings
+
+        @test("Awake", "GNOME: started again next to Caffeine, no second notification and still no tile")
+        def _():
+            again = wait_for(lambda: notes() > 1, 3)  # shortcut: nothing to wait for when nothing is sent, a short look
+            return not again and tile() is None, f"notes sent {notes()} (want 1), tile {tile()}"
+        printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+        app.quit()
+        app = App(dict(config, awake_tile_with_caffeine=True))
+
+        @test("Awake", "GNOME: with the setting Awake in Quick Settings on, the tile shows next to Caffeine")
+        def _():
+            shown = wait_for(lambda: tile() is not None, 5)
+            return bool(shown), f"tile {tile()}"
+        printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+        app.quit()
+    finally:
+        monitor.terminate()
+        wl.eval(f"(() => {{ const m = Main.extensionManager; const e = m.lookup('{CAFFEINE}'); if (e) m.unloadExtension(e); return true; }})()")
+        shutil.rmtree(folder, ignore_errors=True)
+    return printed
 
 
 def running_copies():
@@ -2355,7 +3065,7 @@ def report():
     table = ["| Area | Check | | Details |", "|---|---|---|---|"]
     lines = [f"### Archtoys, used like a person would ({DESKTOP}): {head}", "",
              f"{len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped. Every check runs even after a failure.", ""]
-    # what failed, in the open; what passed or was skipped, folded away
+    # what failed, in the open, and what passed or was skipped, folded away
     if failed:
         lines += ["**Failed**", "", *table, *[row(r) for r in failed], ""]
     rest = [r for r in results if r[2] is not False]

@@ -3,7 +3,8 @@
 release on clean systems and starts the app.
 
   package_check.py plan     print the job matrix: every channel and distro,
-                            plus one Fedora job per RPM attached to the release
+                            plus one Fedora or openSUSE job per RPM attached
+                            to the release
   package_check.py report   summarise the run; on failure comment on the one
                             "Package check failed" issue (opened, or opened
                             again, as needed: bot_issue.py), on success close it
@@ -31,6 +32,7 @@ CHANNELS = {
     "aur-bin": "AUR archtoys-bin",
     "aur": "AUR archtoys",
     "rpm": "Fedora RPM",
+    "zypper": "openSUSE RPM",
 }
 FIXED = [
     ("appimage", "ubuntu:22.04"), ("appimage", "fedora:latest"), ("appimage", "archlinux:latest"),
@@ -73,6 +75,12 @@ ADVICE = {
         "the pipeline or the spec file.",
         "Check the COPR project and any open \"COPR needs attention\" issue. A dnf dependency error means "
         "archtoys.spec needs fixing; then release the next patch version."),
+    (INSTALL, "zypper"): (
+        "The new version never showed up in COPR's repository for this openSUSE, or zypper could not install it. "
+        "This points to the pipeline or the spec file.",
+        "Check the openSUSE builds in the COPR project and any open \"COPR needs attention\" issue. A zypper "
+        "dependency error means a package name in the `%if 0%{?suse_version}` parts of archtoys.spec and "
+        "packaging/rpm/archtoys-bin.spec needs fixing. Then release the next patch version."),
     START: (
         "The package installs but the app does not start properly: it exits within 10 seconds, no window "
         "appears, or a second launch leaves two copies running. This points to the app: a crash, a library "
@@ -92,8 +100,17 @@ def fedora_images(asset_names):
     return [f"fedora:{v}" for v in sorted(found, key=lambda v: (v == "rawhide", int(v) if v.isdigit() else 0))]
 
 
+def suse_images(asset_names):
+    """opensuse-tumbleweed-x86_64-archtoys-....rpm -> opensuse/tumbleweed:latest,
+    opensuse-leap-16.0-x86_64-archtoys-....rpm -> opensuse/leap:16.0 (v1.2.0)."""
+    found = {m.group(1) for n in asset_names if (m := re.match(r"^opensuse-(tumbleweed|leap-[\d.]+)-x86_64-.*\.rpm$", n))}
+    return sorted("opensuse/tumbleweed:latest" if v == "tumbleweed" else "opensuse/leap:" + v[len("leap-"):]
+                  for v in found)
+
+
 def plan(asset_names):
-    rows = FIXED + [("rpm", image) for image in fedora_images(asset_names)]
+    rows = (FIXED + [("rpm", image) for image in fedora_images(asset_names)]
+            + [("zypper", image) for image in suse_images(asset_names)])
     return {"include": [{"channel": c, "image": i, "name": job_name(c, i)} for c, i in rows]}
 
 
@@ -128,8 +145,8 @@ def main(argv):
         names = subprocess.run(["gh", "release", "view", tag, "--json", "assets", "--jq", ".assets[].name"],
                                capture_output=True, text=True, check=True).stdout.split()
         matrix = plan(names)
-        if not any(r["channel"] == "rpm" for r in matrix["include"]):
-            print(f"::warning::{tag} has no RPMs attached yet, so Fedora is not checked.")
+        if not any(r["channel"] in ("rpm", "zypper") for r in matrix["include"]):
+            print(f"::warning::{tag} has no RPMs attached yet, so Fedora and openSUSE are not checked.")
         print(json.dumps(matrix))
         return 0
 

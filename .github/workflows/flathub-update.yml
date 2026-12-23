@@ -1,24 +1,6 @@
-# Updates Archtoys on Flathub (the repo flathub/io.github.Mujtaba1i.Archtoys)
-# after a release: the manifest builds the release's tag and commit, with the
-# release's cargo-sources.json (release.yml's update-flatpak-cargo-sources job
-# regenerated it into the release commit, so it's current for that tag).
-#
-# How it starts:
-#   - release.yml starts it after publishing (gh workflow run). A release made
-#     by release.yml can't start it through the `release` event: GitHub starts
-#     no workflow for events caused by the built-in GITHUB_TOKEN.
-#   - `release: published` covers a release you publish by hand.
-#   - Run workflow (Actions tab) with a tag, to redo or backfill one.
-#
-# Needs the secret FLATHUB_REPO_TOKEN: a classic personal access token with the
-# public_repo scope, from the account that maintains the Flathub repo (Flathub's
-# org doesn't accept fine-grained tokens for its repos). Without it, it skips.
-#
-# pr (default): a branch and a pull request on the Flathub repo. Flathub's bot
-#   test-builds it, and merging it publishes the update. Recommended: a broken
-#   build never reaches users.
-# push: straight to the Flathub repo's default branch, which Flathub builds and
-#   publishes right away, untested.
+# Updates the Flathub repo after a release. release.yml starts it with gh workflow run, since
+# GITHUB_TOKEN events start no workflows. `release: published` covers a release published by hand.
+# FLATHUB_REPO_TOKEN must be a classic PAT (public_repo): Flathub's org refuses fine-grained tokens.
 
 name: Flathub update
 
@@ -85,7 +67,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/flathub-files"
           python3 .github/scripts/flathub_manifest.py \
             "packaging/flatpak/${APP_ID}.yml" "$TAG" "$COMMIT" > "$RUNNER_TEMP/flathub-files/${APP_ID}.yml"
-          # the crate list from the release commit: it must exist and be a JSON list
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d, list) and d, "empty"' \
             packaging/flatpak/cargo-sources.json
           cp packaging/flatpak/cargo-sources.json "$RUNNER_TEMP/flathub-files/"

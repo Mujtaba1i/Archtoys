@@ -1,36 +1,5 @@
-# The whole release, started by pushing a tag like v1.2.3. You only:
-#
-#     git tag v1.2.3
-#     git push origin main v1.2.3
-#
-#   wait-for-ci ── prepare ──┬─ update-flatpak-cargo-sources ─┬─ build-tarball ─┬─ build-appimage ─┬─ publish-release (a draft) ─ attach-deb
-#                            │                                │                └─ build-deb ──────┘
-#                            │                                └─ trigger-copr ┴───────────────────────────────────── copr-watch
-#                            └─ build-tarball / trigger-copr also wait for prepare
-#
-# build-tarball builds the app once (from the final release commit); the AppImage
-# and the .deb pack that same binary.
-#   report (always runs last: summary table; opens an issue if anything failed)
-#
-# Required parts stop the release if they fail. The optional .deb never does:
-# the release goes out without it, and the report tells you it's missing.
-# COPR can queue for hours, so "copr-watch" only starts a separate workflow
-# (copr-watch.yml) that follows COPR's build and attaches the RPMs by itself.
-#
-# v1.1.0: the release stays a draft until every file is on it. The watcher,
-# once the RPMs are attached, starts publish.yml: it makes the release public,
-# then updates the AUR, the APT repository and Flathub, and starts the package
-# check and the benchmark. So every user gets the update at the same time.
-#
-# "wait-for-ci" waits until CI has passed for the tagged commit, so you can
-# push commits and the tag together; if CI fails, nothing is changed.
-# "prepare" sets the version in Cargo.toml / Cargo.lock / archtoys.spec,
-# writes the changelog from your commit messages since the previous tag,
-# commits "Release v1.2.3" to main and moves the tag onto that commit.
-# "update-flatpak-cargo-sources" regenerates the Flatpak cargo source list from
-# that updated Cargo.lock, commits it to main with [skip ci], and moves the tag
-# to the generated commit. Release builds use this final commit.
-# Every later job builds or deploys that final release commit.
+# Started by `git push origin main v1.2.3`: waits for CI, so commits and the tag can go together.
+# Builds once and makes a draft release. The COPR watcher later starts publish.yml to make it public.
 
 name: Release
 
@@ -62,8 +31,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # the pushed commit: "prepare" moves the tag to the release commit,
-          # and checkout v7 refuses a tag that moved since the run started
+          persist-credentials: false
+          # the pushed commit: checkout v7 refuses a tag that "prepare" moved since the run started
           ref: ${{ github.sha }}
           sparse-checkout: .github/scripts
 
@@ -83,7 +52,7 @@ jobs:
       sha: ${{ steps.prepare.outputs.sha }}
       notes: ${{ steps.prepare.outputs.notes }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked] it pushes with these credentials
         with:
           fetch-depth: 0     # full history + tags, for the changelog
 
@@ -124,6 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.update-flatpak-cargo-sources.outputs.sha }}
 
       - name: Install system dependencies
@@ -135,19 +105,9 @@ jobs:
         with:
           toolchain: stable
 
-      # A tag can't read an earlier tag's cache, but it reads main's: CI's Build
-      # job saves one under the same shared key on the same Ubuntu. Saving one
-      # here would only fill GitHub's 10 GB cache storage.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: release-2204
-          save-if: false
-
-      # No `cargo test` here: CI already ran the tests on this code, and the
-      # release waits for CI to pass first (the wait-for-ci job).
-      # The licence list shown in Settings > About, made for exactly this build.
-      # cargo-about's own ready-made build, checked against its SHA-256
-      # (compiling it took over 2 minutes).
+      # no build cache: debug info and source paths differ from CI's, and zizmor's cache-poisoning
+      # no `cargo test`: the release waits for CI, which already ran the tests on this code
+      # cargo-about's prebuilt release pinned by SHA-256 (compiling it took over 2 minutes)
       - name: Licence list
         run: |
           curl -fsSL -o cargo-about.tar.gz \
@@ -155,13 +115,17 @@ jobs:
           echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  cargo-about.tar.gz" | sha256sum -c -
           tar -xzf cargo-about.tar.gz --strip-components=1 -C "$HOME/.cargo/bin" --wildcards '*/cargo-about'
           rm cargo-about.tar.gz
-          cargo about generate about.hbs -o data/third-party-licenses.html
+          # gzipped: the app unpacks it only when the page is opened
+          set -o pipefail
+          cargo about generate about.hbs | gzip -9n > data/third-party-licenses.html.gz
 
+      # with debug info for COPR (its rpmbuild makes archtoys-debuginfo), stripped for the rest, same build ID
       - name: Build release binary
-        run: cargo build --release --locked
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: bash .github/scripts/release-build.sh "$VERSION"
 
-      # The AppImage catalog (and older distros) run on Ubuntu 22.04 = glibc 2.35.
-      # Fail here rather than ship a binary that crashes on those systems.
+      # the AppImage catalog and older distros run Ubuntu 22.04 = glibc 2.35
       - name: Check required glibc (max 2.35)
         run: |
           NEED="$(objdump -T target/release/archtoys | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' | sort -uV | tail -n 1)"
@@ -171,8 +135,7 @@ jobs:
             exit 1
           fi
 
-      # Ships the binary plus LICENSE, .desktop and icons, so the archtoys-bin
-      # PKGBUILD can take everything from this one download.
+      # LICENSE, .desktop and icons too, so archtoys-bin's PKGBUILD needs only this download
       - name: Create release archive
         run: |
           mkdir -p staging
@@ -191,11 +154,19 @@ jobs:
           path: archtoys-linux-x86_64.tar.gz
           if-no-files-found: error
 
-      # The one build every package ships: the AppImage and .deb jobs take it.
+      # built once: the AppImage and .deb jobs pack this same binary
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary
           path: target/release/archtoys
+          if-no-files-found: error
+
+      # with debug info, for the RPMs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-rpm
+          path: rpm-binary/archtoys
+          retention-days: 14
           if-no-files-found: error
 
   build-appimage:
@@ -206,30 +177,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.update-flatpak-cargo-sources.outputs.sha }}
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          # libxkbcommon*, libxcursor1, libxi6, libxrender1: bundled into the AppImage
-          # xvfb: for the smoke test
+          # libxkbcommon*, libxcursor1, libxi6, libxrender1 get bundled, xvfb: smoke test, zsync: the .zsync
           sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxcb-shm0-dev curl \
-            libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 xvfb
+            libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 xvfb zsync
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binary
           path: target/release
 
+      # also checks the update information and makes the .zsync (issue #72)
       - name: Build AppImage
         env:
           ARCHTOYS_PREBUILT: "1"
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           chmod +x packaging/build-appimage.sh target/release/archtoys
-          ./packaging/build-appimage.sh "${{ needs.prepare.outputs.version }}"
+          ./packaging/build-appimage.sh "$VERSION"
 
-      # The AppImage catalog (and older distros) run on Ubuntu 22.04 = glibc 2.35.
-      # Checks the binary AND the libraries bundled next to it.
+      # glibc 2.35 for the binary AND the libraries bundled next to it
       - name: Check required glibc (max 2.35)
         run: |
           NEED="$(objdump -T dist/AppDir/usr/bin/archtoys-bin dist/AppDir/usr/lib/*.so* 2>/dev/null \
@@ -240,8 +212,7 @@ jobs:
             exit 1
           fi
 
-      # Start the finished AppImage on a virtual screen and make sure it is
-      # still running after 10 seconds, like the AppImage catalog's test.
+      # like the AppImage catalog's test: still running after 10 seconds
       - name: Smoke test AppImage
         run: |
           APPIMAGE="$(ls dist/Archtoys-*-x86_64.AppImage)"
@@ -268,12 +239,12 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: appimage
-          path: dist/Archtoys-*-x86_64.AppImage
+          path: |
+            dist/Archtoys-*-x86_64.AppImage
+            dist/Archtoys-*-x86_64.AppImage.zsync
           if-no-files-found: error
 
-  # OPTIONAL. If anything in here fails, the release is still published and the
-  # report says only the .deb is missing. Every step has its own name because
-  # the failure report explains each one.
+  # optional: a failure only leaves the .deb out. Steps are named one by one for the failure report.
   build-deb:
     name: Build + test the .deb (optional)
     needs: [prepare, update-flatpak-cargo-sources, build-tarball]
@@ -282,6 +253,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.update-flatpak-cargo-sources.outputs.sha }}
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -291,7 +263,6 @@ jobs:
       - name: Install the packaging tool
         run: cargo install cargo-deb --locked --version 3.8.0
 
-      # The build the tarball job made (and checked for glibc 2.35).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binary
@@ -308,7 +279,6 @@ jobs:
       - name: Check dependencies and files
         run: bash .github/scripts/check-deb.sh archtoys_*.deb
 
-      # A clean Ubuntu with nothing installed, like a new user's machine.
       - name: Install on a clean Ubuntu
         run: |
           docker run -d --name clean ubuntu:22.04 sleep 3600
@@ -317,8 +287,6 @@ jobs:
           docker cp .github/scripts/mirror-try.sh clean:/tmp/mirror-try.sh
           docker exec clean bash -c '. /tmp/mirror-try.sh && mirror_try apt-get update -qq && DEBIAN_FRONTEND=noninteractive mirror_try apt-get install -y -qq /tmp/archtoys.deb xvfb'
 
-      # The installed app must still be running after 10 seconds, like the
-      # AppImage smoke test.
       - name: Start the installed app
         run: |
           docker exec clean bash -c '
@@ -347,10 +315,7 @@ jobs:
           path: archtoys_*.deb
           if-no-files-found: error
 
-  # The only job that creates the GitHub release, so two jobs can never race
-  # to create it. v1.1.0: a draft, with the AppImage and the tarball. The .deb
-  # and the RPMs are attached to it, and publish.yml makes it public once the
-  # COPR watcher has attached the RPMs, so every user gets the update at once.
+  # the only job that creates the release, so two jobs can never race to create it
   publish-release:
     name: Make the GitHub release (a draft)
     needs: [prepare, update-flatpak-cargo-sources, build-tarball, build-appimage]
@@ -358,8 +323,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # only what users download: the run also holds the bare binary the
-      # AppImage and .deb jobs share (it was attached to v0.8.1 by mistake)
+      # only what users download, not the shared bare binary (attached to v0.8.1 by mistake)
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tarball
@@ -371,8 +335,7 @@ jobs:
 
       - run: ls -la artifacts
 
-      # SHA256SUMS, so users and packagers can check their downloads
-      # (sha256sum -c SHA256SUMS); the .deb is added when it's attached
+      # publish.yml rewrites SHA256SUMS with the .deb and RPMs right before going public
       - name: Checksums
         run: |
           cd artifacts
@@ -388,8 +351,6 @@ jobs:
           fail_on_unmatched_files: true
           draft: true
 
-  # OPTIONAL. Adds the .deb to the (draft) release once it exists. Skipped
-  # when the .deb failed to build.
   attach-deb:
     name: Attach the .deb to the release (optional)
     needs: [publish-release, build-deb]
@@ -407,44 +368,68 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" deb/*.deb --repo "$GITHUB_REPOSITORY" --clobber
 
-      - name: Add the .deb to SHA256SUMS
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -D sums --repo "$GITHUB_REPOSITORY"
-          (cd deb && sha256sum ./*.deb | sed 's# \./# #') >> sums/SHA256SUMS
-          cat sums/SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" sums/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
-
-  # Starts COPR's build once the release commit and tag exist. It first looks
-  # at COPR's queue: a build of this release that is already queued or running
+  # Starts COPR's build once the release's binary exists. It first looks at
+  # COPR's queue: a build of this release that is already queued or running
   # (for example you pressed Rebuild yourself) means no second build is sent, and
   # an older build still in the queue is named in the summary.
+  # v1.2.0: COPR gets a source RPM with the binary build-tarball made
+  # (packaging/rpm/archtoys-bin.spec) and compiles nothing, with the
+  # COPR_API_TOKEN secret. Without a token it can use (missing, expired,
+  # refused) or when the source RPM can't be made, it sends the webhook
+  # instead and COPR compiles the release from source (archtoys.spec), as
+  # before; the summary says so. The token never stops a release.
+  # v1.2.0: COPR builds it for every chroot its project has turned on (4
+  # Fedora, openSUSE Tumbleweed and Leap 16), and that list is the only one:
+  # the watcher waits for whatever chroots the build has. Each chroot rebuilds
+  # the source RPM with its own macros, so the spec's openSUSE parts apply there.
   trigger-copr:
     name: Start COPR build
-    needs: [prepare, update-flatpak-cargo-sources]
+    needs: [prepare, update-flatpak-cargo-sources, build-tarball]
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      from_source: ${{ steps.copr.outputs.from_source }}   # why COPR compiled from source, for the report
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # checkout only the helper scripts; the webhook receives the final release SHA
           ref: ${{ needs.update-flatpak-cargo-sources.outputs.sha }}
-          sparse-checkout: .github/scripts
+          persist-credentials: false
 
-      - name: Check COPR's queue, then send the webhook
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: binary-rpm
+          path: rpm-binary
+
+      # Fedora's rpmbuild, like COPR's. A failure only means COPR compiles from source this time
+      - name: Make the source RPM (the spec and the binary)
+        continue-on-error: true
         env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -e VERSION fedora:latest bash -c '
+            dnf install -y -q rpm-build git-core >/dev/null
+            git config --global --add safe.directory /w
+            bash packaging/rpm/make-srpm.sh "$VERSION" rpm-binary/archtoys srpm'
+
+      - name: Install copr-cli
+        continue-on-error: true
+        run: pip install --break-system-packages --quiet copr-cli
+
+      - name: Check COPR's queue, then send the binary (or the webhook)
+        id: copr
+        env:
+          COPR_API_TOKEN: ${{ secrets.COPR_API_TOKEN }}
+          COPR_TOKEN_EXPIRES: ${{ vars.COPR_TOKEN_EXPIRES }}
           COPR_WEBHOOK_URL: ${{ secrets.COPR_WEBHOOK_URL }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           SHA: ${{ needs.update-flatpak-cargo-sources.outputs.sha }}
+          SRPM_DIR: srpm
         run: python3 .github/scripts/copr_watch.py trigger
 
-  # Hands the RPMs over to the COPR watcher, a separate workflow: COPR can queue
-  # for hours, and waiting in here would keep this whole run open. Once every
-  # RPM is attached, the watcher starts publish.yml (the release goes public,
-  # then the AUR, APT and Flathub updates).
+  # COPR can queue for hours, so a separate workflow waits instead of keeping this run open
   copr-watch:
     name: Start the COPR watcher
     needs: [prepare, update-flatpak-cargo-sources, publish-release, trigger-copr]
@@ -462,9 +447,6 @@ jobs:
             -f tag="$TAG" -f sha="$SHA" -f started="$(date +%s)"
           echo "COPR watcher started for $TAG. It follows COPR's build, attaches the RPMs by itself, and opens an issue only if COPR needs your attention." >> "$GITHUB_STEP_SUMMARY"
 
-  # Always runs last. Writes a summary table on the run page; if anything
-  # failed, opens (or opens again) the one "Release needs attention" issue,
-  # naming the job + step, with the error log.
   report:
     name: Report
     if: always()
@@ -477,8 +459,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # the pushed commit: "prepare" moves the tag to the release commit,
-          # and checkout v7 refuses a tag that moved since the run started
+          persist-credentials: false
+          # the pushed commit: checkout v7 refuses a tag that "prepare" moved since the run started
           ref: ${{ github.sha }}
           sparse-checkout: .github/scripts
 

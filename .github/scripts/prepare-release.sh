@@ -23,7 +23,7 @@ git fetch --quiet origin main
 
 TAG_SHA="$(git rev-parse "$TAG^{commit}")"
 MAIN_SHA="$(git rev-parse origin/main)"
-# Tag must be on main's newest commit (or ahead of it, if main wasn't pushed yet).
+# or ahead of main, if main wasn't pushed yet
 git merge-base --is-ancestor "$MAIN_SHA" "$TAG_SHA" \
   || fail "Tag $TAG is not on the latest commit of main. Tag your newest commit: git tag -f $TAG && git push -f origin $TAG"
 
@@ -36,25 +36,19 @@ NEWEST="$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n 1)"
 
 BASE="$(bash "$(dirname "$0")/changes-base.sh" "$TAG" "$TAG_SHA")"
 RANGE="${BASE:+$BASE..}$TAG_SHA"
-# The previous release's tag, for the notes' heading and compare link; empty
-# when its tag isn't on main (history rewritten, see changes-base.sh).
+# empty when the previous tag isn't on main (history rewritten, see changes-base.sh)
 PREV="$(git describe --tags --exact-match --match 'v[0-9]*' "$BASE" 2>/dev/null || true)"
 echo "Version: $CURRENT -> $VERSION   (changes since: ${BASE:-the beginning})"
 
-# Commit subjects since the previous tag, in the order they were made, each
-# once: no merges, no "Release vX", no "Add supporter" commits; Dependabot's
-# updates go to a folded panel at the end (release_notes.py, tested).
 LOG="$(git log --reverse --no-merges --format='%an%x09%s' "$RANGE")"
 CHANGES="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" changes)"
 TECHNICAL="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" technical)"
-# v1.0.2: the release's own notes in sections (Features, Fixes, Pull requests
-# from people...), from how each commit subject starts; empty ones aren't shown
 PRS="$(git log --reverse --merges --format='%s%x1f%b%x1e' "$RANGE" | python3 "$(dirname "$0")/release_notes.py" prs)"
 BODY="$(printf '%s\n' "$LOG" | PRS="$PRS" python3 "$(dirname "$0")/release_notes.py" body)"
 [ -n "$CHANGES" ] || CHANGES="Maintenance release"
 echo "Changelog:"; printf '%s\n' "$CHANGES" | sed 's/^/  - /'
 
-# --- Cargo.toml + Cargo.lock: the archtoys package's own version only -------
+# --- Cargo.toml + Cargo.lock: the archtoys package's own version only
 python3 - "$VERSION" <<'PY'
 import re, sys
 v = sys.argv[1]
@@ -69,12 +63,11 @@ if n != 1: sys.exit('Could not find the "archtoys" package in Cargo.lock')
 open("Cargo.lock", "w").write(s)
 PY
 
-# --- archtoys.spec: Version, Release, and a new %changelog entry ------------
-# -i.bak works with GNU and BSD sed, so test_prepare_release.py runs anywhere
+# --- archtoys.spec: Version, Release, and a new %changelog entry
+# -i.bak works with GNU and BSD sed, so the test runs anywhere
 sed -i.bak -E "s/^(Version:[[:space:]]+).*/\1${VERSION}/; s/^(Release:[[:space:]]+)[0-9]+/\11/" archtoys.spec
 rm -f archtoys.spec.bak
-# A retry of the same tag (after a failed attempt) replaces that version's
-# entry, so fixes made in between are listed too.
+# a retry of the same tag replaces its entry, so fixes made in between are listed too
 if grep -qE "^\* .* - ${VERSION//./\\.}-1$" archtoys.spec; then
   echo "archtoys.spec already has an entry for $VERSION (earlier attempt); rewriting it."
   awk -v ver="- ${VERSION}-1" '
@@ -98,10 +91,7 @@ fi
   rm entry.txt
 }
 
-# --- the AppStream metainfo: this version in <releases> -----------------------
-# Flathub's linter refuses a metainfo without releases, and software centers
-# (KDE Discover, GNOME Software) show them with their changes. A retry of the
-# same tag replaces its entry.
+# --- the AppStream metainfo: Flathub's linter wants <releases>, software centers show them
 META=packaging/io.github.Mujtaba1i.Archtoys.metainfo.xml
 if [ -f "$META" ]; then
   CHANGES="$CHANGES" python3 - "$VERSION" "$META" <<'PY'
@@ -131,11 +121,8 @@ git --no-pager diff --stat
 if git diff --quiet; then
   echo "Files already say $VERSION; nothing to commit."
 else
-  # [skip ci] (in the body, so the title stays "Release vX" for the changelog):
-  # CI already passed on the tagged commit, and this one only changes the
-  # version and the changelog. The deploy key's push would start CI again.
+  # [skip ci] in the body keeps the title clean: CI passed on the tag, this only bumps version and changelog
   git commit --quiet -am "Release $TAG" -m "[skip ci]"
-  # push-main.sh: the "Require CI" rule on main lets this commit in only through the deploy key
   bash "$(dirname "$0")/push-main.sh" "HEAD:refs/heads/main" \
     || fail "Could not push the release commit to main. Did main change during the release? Re-run this workflow. If it says GH013 (repository rule violations), the MAIN_PUSH_KEY secret or its deploy key in the Require CI bypass list is missing."
 fi

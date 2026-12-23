@@ -74,7 +74,6 @@ def main():
         return 0
     pct = lambda n: round(100 * n / total)
     times.sort()
-    # fine: one line, the lines folded under it (below the warning level they stay in the open)
     fine = pct(top3) >= WARN_BELOW
     summary = [
         f"### Font finder (the fonts on the computer, warns only) {'✅' if fine else '⚠️'}",

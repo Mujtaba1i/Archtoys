@@ -20,8 +20,10 @@
 #   App tests (GNOME, ...)         GNOME 46: Wayland, Wayland with the Archtoys helper (v0.9.4), X11 (v1.0.0)
 #   Accuracy                       Text Extractor and the font finder
 #   Speed                          search speed (and the benchmark, on pull requests)
+#   AppImage                       the release's AppImage script, its update information and .zsync
+#   RPM: ...                       the RPM compiled from source and packed from the release's binary, compared (Fedora, openSUSE)
 #   Packaging and release scripts  PKGBUILDs, release scripts, software centers, Buy me a coffee
-#   Security and licences          cargo deny
+#   Security and licences          cargo deny, zizmor (the workflows)
 #   tesseract-install              Text Extractor's Turn on, per distribution family
 
 name: CI
@@ -30,6 +32,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # for pull requests opened by a workflow's token, which don't start CI by themselves
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -44,11 +48,12 @@ env:
 jobs:
   build:
     name: Build
-    # 22.04, like the release: its build runs on 24.04 too, and the cache it
-    # saves on main (shared-key) is what the release build starts from
+    # 22.04 like the release: the binary runs on the 24.04 jobs, and rpm-from-binary reuses its cache
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -76,13 +81,12 @@ jobs:
 
   unit-tests:
     name: Unit tests
-    # not 24.04: the color names index (data/names-index.bin) is checked against
-    # one built here with the math library's cbrt/pow/atan2/hypot, and glibc
-    # 2.41+ (26.04, Arch) gets those exact to the last bit while 24.04's 2.39 is
-    # sometimes one bit off, so the index never matched there
+    # 26.04: the name index needs glibc 2.41+ cbrt/pow/atan2/hypot, 24.04's 2.39 is sometimes one bit off
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -98,14 +102,14 @@ jobs:
       - name: Test
         run: cargo test --locked
 
-  # Each check writes a row to the run summary: what it checks, passed or
-  # not, and for a failure what it found and what to do
-  # (.github/scripts/check.sh). Every check runs even when one before failed.
+  # every check runs even when one before failed (check.sh writes a summary row each)
   code-quality:
     name: Code quality
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -133,7 +137,6 @@ jobs:
           "Each item below names the file and line and what clippy suggests; run cargo clippy --all-targets locally to see them, fix, and push."
           --keep '^(warning|error)|-->|= help' -- cargo clippy --locked --all-targets -- -D warnings
 
-      # the passes, folded into one line (failures are above, in the open)
       - name: "Checks: what passed"
         if: ${{ !cancelled() }}
         run: bash .github/scripts/check.sh --passed "Code quality"
@@ -144,13 +147,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: archtoys
           path: bin
 
-      # the downloaded packages, kept between runs (apt-cached.sh)
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-cache
@@ -163,53 +167,34 @@ jobs:
           bash .github/scripts/apt-cached.sh xvfb x11-xserver-utils xdotool feh picom dbus openbox xclip python3-xlib python3-pil python3-gi imagemagick \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core fonts-noto-core fonts-liberation2 tesseract-ocr
 
-      # Real picks on a virtual X11 screen split into two monitors: arrow keys,
-      # Enter, a click and Esc, at the edge between the monitors and in the
-      # corner (the monitor maths itself is covered by the unit tests).
-      # the update check against made-up releases (the real updates of each
-      # install are checked after a release, in package-check)
+      # made-up releases here, real updates of each install are checked after a release (package-check)
       - name: Update check
         run: bash .github/scripts/update-check-test.sh bin/archtoys
 
       - name: Pick on two monitors (X11)
         run: bash .github/scripts/x11-pick-test.sh bin/archtoys
 
-      # The app used like a person would (in CI since v0.7.4): a real mouse and
-      # keyboard on a virtual X11 screen pick colors, search, open the editor,
-      # the formats panel, Settings and the sidebar, extract text and open
-      # Report a problem. Each check is verified by what a user gets
-      # (config.json, the clipboard, pixels, files), never by the app reporting
-      # on itself. Every check runs, the run summary lists them, and the step
-      # fails if any failed. (Slint 1.18 cut the end of Settings off: this caught it.)
+      # verified by what a user gets (config.json, clipboard, pixels, files), never by the app's own report
       - name: End to end (the app used like a person would)
         if: ${{ !cancelled() }}
         run: dbus-run-session -- python3 .github/scripts/e2e_test.py bin/archtoys
 
-  # KDE Plasma on Wayland, on a headless KWin: Plasma 5 on the runner (Ubuntu
-  # 24.04 has 5.27), Plasma 6 in a Fedora container (they differ: KWin 6 holds
-  # a script's move back while a size change waits for the app). Two jobs, so
-  # they run at the same time as each other and as X11. Each step writes what
-  # it checked and whether it passed to the run summary.
-  # - the main window opens where it was closed (issue #11): Archtoys' KWin
-  #   script; moved, closed, opened again, started fresh with a saved place
-  # - the color picker gets ready on 1 and 2 monitors (issue #12: two
-  #   monitors stayed black)
-  # - the same end-to-end checks as on X11 (v0.8.0), with KWin's fake mouse
-  #   and keyboard (wayland-input.c); what a headless KWin can't do (read
-  #   pixels off the screen) is skipped, with why
+  # Plasma 5 and 6 both, since KWin 6 holds a script's move back while a size change waits for the app
   app-tests-plasma5:
     name: App tests (Wayland, Plasma 5)
     needs: build
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: archtoys
           path: bin
 
-      # the downloaded packages (about 500 MB), kept between runs (apt-cached.sh)
+      # about 500 MB of packages, kept between runs
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-cache
@@ -252,6 +237,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -293,16 +280,7 @@ jobs:
             chmod 700 "$XDG_RUNTIME_DIR"
             dbus-run-session -- python3 .github/scripts/e2e_test.py bin/archtoys --wayland'
 
-  # GNOME (v0.9.4): GNOME Shell 46 in an Ubuntu 24.04 container
-  # (gnome-e2e.sh), three runs side by side:
-  # - Wayland: a headless GNOME Shell, the same end-to-end checks as on KDE
-  #   (GNOME's own mouse and keyboard through Mutter's RemoteDesktop, windows
-  #   found through org.gnome.Shell.Eval), then the first-start card and Turn on
-  # - Wayland with the Archtoys helper running: the same, then what the
-  #   helper does (the fade, the window coming back where it was, captures
-  #   without the pointer, the tray icon, that no other app can use it)
-  # - X11 (v1.0.0): GNOME Shell as the window manager on a virtual X screen
-  #   (GNOME 49 dropped its X11 session, Ubuntu 24.04 LTS keeps it until 2029)
+  # GNOME 46 on Ubuntu 24.04: GNOME 49 dropped its X11 session, 24.04 LTS keeps it until 2029
   app-tests-gnome:
     name: App tests (GNOME, ${{ matrix.name }})
     needs: build
@@ -316,6 +294,8 @@ jobs:
           - { name: "X11", args: "--gnome-x11" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -329,9 +309,12 @@ jobs:
           docker exec gnome bash .github/scripts/gnome-e2e.sh install
 
       - name: "GNOME (${{ matrix.name }}): end to end (the app used like a person would)"
+        env:
+          ARGS: ${{ matrix.args }}
         run: |
           rc=0
-          docker exec -e GITHUB_STEP_SUMMARY=/w/.summary.md gnome bash .github/scripts/gnome-e2e.sh bin/archtoys ${{ matrix.args }} || rc=$?
+          # $ARGS unquoted: it's several arguments
+          docker exec -e GITHUB_STEP_SUMMARY=/w/.summary.md gnome bash .github/scripts/gnome-e2e.sh bin/archtoys $ARGS || rc=$?
           cat .summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           rm -f .summary.md
           exit $rc
@@ -342,13 +325,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: archtoys
           path: bin
 
-      # the downloaded packages, kept between runs (apt-cached.sh)
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-cache
@@ -361,21 +345,11 @@ jobs:
           bash .github/scripts/apt-cached.sh tesseract-ocr imagemagick fonts-dejavu-core fonts-liberation2 fonts-noto-core pango1.0-tools \
             libxkbcommon-x11-0
 
-      # Text Extractor: known text drawn at screen sizes, light and dark, in
-      # English, German and Russian, read by the real Tesseract through the
-      # app (`archtoys --extract-file`). The run summary shows how much came
-      # back right, the language named, how sure and how fast: one line per
-      # text, then only the cases that went wrong (with each language's score).
-      # English at 14 px and up must come back 90% right; Arabic below that warns.
-      # A release build, so the times are the app's.
+      # English at 14 px and up must come back 90% right, Arabic below that only warns
       - name: Text Extractor accuracy
         run: python3 .github/scripts/ocr_accuracy.py bin/archtoys
 
-      # The font finder (v0.7.5): lines drawn the way GTK apps draw text, in
-      # fonts the runner has, Regular and Bold, found by the app (`archtoys
-      # --find-font`, no download). The run summary shows first / top 3 /
-      # the weight and the time. It only warns (below 50% in the top 3): the
-      # font finder is a best guess by design, and the app says so.
+      # warns only (below 50% in the top 3): the font finder is a best guess by design
       - name: Font finder accuracy (warns only)
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -391,11 +365,7 @@ jobs:
           name: archtoys
           path: bin
 
-      # Color search must answer each keystroke in under 5 ms, timed in the
-      # real build Build made (archtoys --search-speed). This is a report, not
-      # a gate: shared runners vary in speed, so a slow run shows a warning and
-      # the timings in the run's summary instead of failing CI (which would
-      # also hold back a release).
+      # a report, not a gate: shared runners vary in speed, and a failure would hold back a release
       - name: Search speed (under 5 ms per keystroke)
         run: |
           chmod +x bin/archtoys
@@ -425,11 +395,7 @@ jobs:
             echo "::warning title=Search speed::Slowest keystroke took ${worst} ms (budget 5 ms); see the run summary"
           fi
 
-  # A pull request's speed and memory against main's (a Dependabot update of
-  # Slint or winit, or a feature): the same benchmark as after a release
-  # (bench.sh). The pull request's binary comes from Build; main's is built
-  # once per main commit and kept in the cache. It reports in the run
-  # summary, never fails.
+  # main's binary is built once per main commit and cached. Reports only, never fails.
   benchmark:
     name: "Benchmark: this pull request vs main"
     if: github.event_name == 'pull_request'
@@ -438,6 +404,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -450,11 +417,13 @@ jobs:
           chmod +x bin/archtoys
           sudo apt-get update
           sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxcb-shm0-dev \
-            libxkbcommon-x11-0 libxcursor1 libxi6 fonts-dejavu-core xvfb xdotool tesseract-ocr time
+            libxkbcommon-x11-0 libxcursor1 libxi6 fonts-dejavu-core xvfb xdotool tesseract-ocr time imagemagick
 
       - name: Main's commit
         id: main
-        run: echo "sha=$(git rev-parse "origin/${{ github.base_ref }}")" >> "$GITHUB_OUTPUT"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: echo "sha=$(git rev-parse "origin/$BASE_REF")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: main-binary
@@ -472,8 +441,10 @@ jobs:
 
       - name: Build main (only when it isn't in the cache)
         if: steps.main-binary.outputs.cache-hit != 'true'
+        env:
+          MAIN_SHA: ${{ steps.main.outputs.sha }}
         run: |
-          git worktree add "$RUNNER_TEMP/main" "${{ steps.main.outputs.sha }}"
+          git worktree add "$RUNNER_TEMP/main" "$MAIN_SHA"
           cargo build --release --locked --manifest-path "$RUNNER_TEMP/main/Cargo.toml" --target-dir target
           mkdir -p main-bin
           cp target/release/archtoys main-bin/archtoys
@@ -482,7 +453,7 @@ jobs:
         env:
           NEW_LABEL: this pull request
           OLD_LABEL: ${{ github.base_ref }}
-          # more samples, steadier medians on noisy shared runners (v0.9.3)
+          # more samples, steadier medians on noisy shared runners
           COLD: 5
           RUNS: 6
           PICKS: 5
@@ -490,11 +461,168 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x1024x24" \
             bash .github/scripts/bench.sh "$PWD/bin/archtoys" "$PWD/main-bin/archtoys"
 
+  appimage:
+    name: AppImage
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archtoys
+          path: target/release
+
+      # same packages as the release's AppImage job
+      - name: Install what the AppImage bundles
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxcb-shm0-dev curl \
+            libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 zsync
+
+      - name: Build the AppImage and check its update information
+        env:
+          ARCHTOYS_PREBUILT: "1"
+        run: |
+          chmod +x target/release/archtoys
+          bash packaging/build-appimage.sh
+
+  # The RPMs (v1.2.0): COPR makes them two ways, compiled from source
+  # (archtoys.spec, the webhook) and packed from the release's binary
+  # (packaging/rpm/archtoys-bin.spec, what a release sends). Both are made
+  # here the way COPR makes them, then compared: the same files and
+  # permissions, desktop entry, Requires and Provides, archtoys-debuginfo for
+  # the very binary in the package, archtoys-debugsource with the sources
+  # (.github/scripts/rpm-check.sh). v1.2.0: in Fedora, openSUSE Tumbleweed and
+  # openSUSE Leap 16, the three COPR builds (the Fedora names are as before).
+  # openSUSE's RPM jobs run only by hand (Run workflow): the release builds them in
+  # COPR anyway, openSUSE is optional there, and they cost 6 jobs a push.
+  rpm-targets:
+    name: RPM targets
+    runs-on: ubuntu-24.04
+    outputs:
+      distros: ${{ steps.pick.outputs.distros }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo 'distros=["fedora","tumbleweed","leap"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'distros=["fedora"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  rpm-from-source:
+    name: '${{ fromJSON(''{"fedora": "RPM: compiled from source", "tumbleweed": "RPM: compiled from source (openSUSE Tumbleweed)", "leap": "RPM: compiled from source (openSUSE Leap 16)"}'')[matrix.distro] }}'
+    runs-on: ubuntu-24.04
+    needs: rpm-targets
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(needs.rpm-targets.outputs.distros) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: rpmbuild archtoys.spec
+        env:
+          IMAGE: '${{ fromJSON(''{"fedora": "fedora:latest", "tumbleweed": "opensuse/tumbleweed:latest", "leap": "opensuse/leap:16.0"}'')[matrix.distro] }}'
+        run: docker run --rm -v "$PWD:/w" -w /w "$IMAGE" bash .github/scripts/rpm-check.sh source
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rpm-source-${{ matrix.distro }}
+          path: rpms/source/*.rpm
+          retention-days: 3
+          if-no-files-found: error
+
+  rpm-from-binary:
+    name: '${{ fromJSON(''{"fedora": "RPM: packed from the release''''s binary", "tumbleweed": "RPM: packed from the release''''s binary (openSUSE Tumbleweed)", "leap": "RPM: packed from the release''''s binary (openSUSE Leap 16)"}'')[matrix.distro] }}'
+    runs-on: ubuntu-22.04
+    needs: rpm-targets
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(needs.rpm-targets.outputs.distros) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxcb-shm0-dev
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-2204
+          save-if: false
+
+      - name: Build the binary like a release
+        run: bash .github/scripts/release-build.sh "$(sed -n 's/^Version:[[:space:]]*//p' archtoys.spec)"
+
+      - name: rpmbuild the source RPM a release sends
+        env:
+          IMAGE: '${{ fromJSON(''{"fedora": "fedora:latest", "tumbleweed": "opensuse/tumbleweed:latest", "leap": "opensuse/leap:16.0"}'')[matrix.distro] }}'
+        run: docker run --rm -v "$PWD:/w" -w /w "$IMAGE" bash .github/scripts/rpm-check.sh binary
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rpm-binary-${{ matrix.distro }}
+          path: |
+            rpms/binary/*.rpm
+            target/release/archtoys
+          retention-days: 3
+          if-no-files-found: error
+
+  rpm-compare:
+    name: '${{ fromJSON(''{"fedora": "RPM: both ways give the same package", "tumbleweed": "RPM: both ways give the same package (openSUSE Tumbleweed)", "leap": "RPM: both ways give the same package (openSUSE Leap 16)"}'')[matrix.distro] }}'
+    needs: [rpm-targets, rpm-from-source, rpm-from-binary]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(needs.rpm-targets.outputs.distros) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rpm-source-${{ matrix.distro }}
+          path: rpms/source
+
+      # rpms/binary/ and target/release/archtoys (the release's stripped build)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rpm-binary-${{ matrix.distro }}
+          path: .
+
+      # rpm's tools read any distro's RPMs, so this runs in Fedora for all three
+      - name: Compare them
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -v "$GITHUB_STEP_SUMMARY:/summary.md" -e GITHUB_STEP_SUMMARY=/summary.md \
+            fedora:latest bash .github/scripts/rpm-check.sh compare
+
   packaging:
     name: Packaging and release scripts
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check PKGBUILDs parse
         run: |
@@ -505,8 +633,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           for f in .github/scripts/*.sh; do bash -n "$f"; done
-          # without the run summary: the scripts under test write their fake
-          # releases there (they showed up as "COPR: build #5 for 0.3.1")
+          # without the run summary: the scripts under test would write their fake releases there
           env -u GITHUB_STEP_SUMMARY python3 -m unittest discover -v -s .github/scripts -p 'test_*.py'
 
       - name: "Software centers: the metainfo and .desktop file are valid"
@@ -539,14 +666,11 @@ jobs:
             --warn -- bash -c 'link=$(grep -oP "<a id=\"kofi\" href=\"\K[^\"]*" docs/support/index.html); [ -z "$link" ] && exit 0; code=$(curl -s -o /dev/null -w "%{http_code}" -A "archtoys-ci" "$link"); echo "$link answered HTTP $code"; [ "$code" != 404 ] && [ "$code" -lt 500 ]'
           exit $rc
 
-      # the passes, folded into one line (failures are above, in the open)
       - name: "Checks: what passed"
         if: ${{ !cancelled() }}
         run: bash .github/scripts/check.sh --passed "Packaging and project checks"
 
-  # cargo-deny, the released binary (checked against its SHA-256) instead of
-  # compiling it on every run. Updating it: the new version and the SHA-256
-  # from its release page (the .tar.gz.sha256 file).
+  # prebuilt cargo-deny pinned by SHA-256 instead of compiling it every run (update both from its release page)
   security:
     name: Security and licences
     runs-on: ubuntu-24.04
@@ -555,6 +679,8 @@ jobs:
       DENY_SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo deny reads the dependency tree through cargo
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -569,7 +695,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
 
-      # Every library must have a licence an MIT app can use and ship.
       - name: Licences
         if: ${{ !cancelled() }}
         run: >-
@@ -577,8 +702,6 @@ jobs:
           "The library named below has a licence deny.toml doesn't allow: replace the library, or add the licence to deny.toml if it really is fine."
           -- cargo deny check licenses
 
-      # A crate with a known security hole fails CI (the RustSec database);
-      # the summary names the crate, the hole and the version that fixes it.
       - name: "Security: no library with a known security hole (cargo deny advisories)"
         if: ${{ !cancelled() }}
         run: >-
@@ -586,14 +709,33 @@ jobs:
           "Update the library named below: cargo update -p NAME (the Solution line gives the version that fixes it), run the tests, commit Cargo.lock."
           --keep '^(error|warning)\[|= (ID|Advisory|Solution|Announcement)|^[0-9]+ │' -- cargo deny check advisories
 
-      # the passes, folded into one line (failures are above, in the open)
+      # prebuilt and pinned by SHA-256 like cargo-deny (update both from its release page)
+      - name: Get zizmor
+        if: ${{ !cancelled() }}
+        env:
+          ZIZMOR_VERSION: 1.33.1
+          ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+        run: |
+          curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/zizmor.tar.gz" \
+            "https://github.com/zizmorcore/zizmor/releases/download/v$ZIZMOR_VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ZIZMOR_SHA256  $RUNNER_TEMP/zizmor.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/zizmor"
+          tar -xzf "$RUNNER_TEMP/zizmor.tar.gz" -C "$RUNNER_TEMP/zizmor"
+          echo "$RUNNER_TEMP/zizmor" >> "$GITHUB_PATH"
+
+      # offline so every run gets the same answer. Needed findings get a `# zizmor: ignore[audit]` saying why
+      - name: "Workflows: no security mistakes (zizmor)"
+        if: ${{ !cancelled() }}
+        run: >-
+          bash .github/scripts/check.sh "Workflows" "No workflow has a security mistake zizmor knows (template injection, leaked credentials, cache poisoning and more)"
+          "Fix the workflow line named below (zizmor's help line says how), or add a # zizmor: ignore[audit] comment there saying why it must stay."
+          -- zizmor --offline --min-severity low --format plain .github/workflows
+
       - name: "Checks: what passed"
         if: ${{ !cancelled() }}
         run: bash .github/scripts/check.sh --passed "Security and licences"
 
-  # Text Extractor's "Turn on" on each family it supports: the app's exact
-  # install script (kept equal by a unit test) as root in a clean container,
-  # with nothing installed and with an older Tesseract already there.
+  # the app's exact install script (kept equal by a unit test), per distro family
   tesseract-install:
     runs-on: ubuntu-24.04
     strategy:
@@ -603,24 +745,28 @@ jobs:
           - { image: "archlinux:latest", distro: arch }
           - { image: "fedora:latest", distro: fedora }
           - { image: "ubuntu:22.04", distro: debian }
-          # openSUSE (v1.1.0, a Reddit report): Tumbleweed, the one people use on desktops
+          # Tumbleweed: the openSUSE people use on desktops
           - { image: "opensuse/tumbleweed:latest", distro: suse }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Turn on with nothing installed
-        run: bash .github/scripts/tesseract-install-test.sh "${{ matrix.image }}" "${{ matrix.distro }}"
+        env:
+          IMAGE: ${{ matrix.image }}
+          DISTRO: ${{ matrix.distro }}
+        run: bash .github/scripts/tesseract-install-test.sh "$IMAGE" "$DISTRO"
       - name: Turn on with an older Tesseract already there
-        run: bash .github/scripts/tesseract-install-test.sh "${{ matrix.image }}" "${{ matrix.distro }}" preinstalled
+        env:
+          IMAGE: ${{ matrix.image }}
+          DISTRO: ${{ matrix.distro }}
+        run: bash .github/scripts/tesseract-install-test.sh "$IMAGE" "$DISTRO" preinstalled
 
-  # When CI fails on main, an issue says which jobs and steps failed and the
-  # log lines that say why (.github/scripts/ci_issue.py). Always the same
-  # issue: a later failure adds a comment (opening it again if it was closed),
-  # and the next green run on main closes it.
-  # (A pull request shows its failures on the pull request itself.)
+  # main only: a pull request shows its failures on itself
   report:
     name: Report
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, app-tests-plasma6, app-tests-gnome, accuracy, speed, packaging, security, tesseract-install]
+    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, app-tests-plasma6, app-tests-gnome, accuracy, speed, appimage, rpm-compare, packaging, security, tesseract-install]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -628,6 +774,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Open, update or close the CI issue
         env:

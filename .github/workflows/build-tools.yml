@@ -1,0 +1,114 @@
+# linuxdeploy and appimagetool are our own copies pinned in packaging/build-tools.sha256, so an upstream
+# "continuous" build never changes a release. Weekly: newer ones are tested, then proposed in one pull request.
+
+name: Build tools
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-tools
+  cancel-in-progress: false
+
+jobs:
+  newest:
+    name: Try the newest linuxdeploy and appimagetool
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write        # the tool copies on the build-tools release, the pull request's branch
+      pull-requests: write   # open the pull request
+      actions: write         # start CI on it
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: build-tools-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the newest continuous builds
+        id: tools
+        run: |
+          mkdir -p dist/tools
+          curl -fsSL --retry 3 -o dist/tools/linuxdeploy-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL --retry 3 -o dist/tools/appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          (cd dist/tools && sha256sum linuxdeploy-x86_64.AppImage appimagetool-x86_64.AppImage) > packaging/build-tools.sha256
+          git --no-pager diff packaging/build-tools.sha256
+          if git diff --quiet packaging/build-tools.sha256; then
+            echo "The newest linuxdeploy and appimagetool are the pinned ones: nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install what the AppImage bundles
+        if: steps.tools.outputs.changed == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxcb-shm0-dev curl \
+            libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 xvfb zsync
+
+      - name: Get the newest release's binary
+        if: steps.tools.outputs.changed == 'true'
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -D "$RUNNER_TEMP"
+          mkdir -p target/release
+          tar -xzf "$RUNNER_TEMP/archtoys-linux-x86_64.tar.gz" -C target/release archtoys
+
+      # the new tools are in dist/tools and match the new pin, so nothing is downloaded
+      - name: Build the AppImage with them (checks its update information and .zsync)
+        if: steps.tools.outputs.changed == 'true'
+        env:
+          ARCHTOYS_PREBUILT: "1"
+        run: bash packaging/build-appimage.sh
+
+      - name: Start it (it must still run after 10 seconds)
+        if: steps.tools.outputs.changed == 'true'
+        run: |
+          APPIMAGE="$(ls dist/Archtoys-*-x86_64.AppImage)"
+          export APPIMAGE_EXTRACT_AND_RUN=1 HOME="$(mktemp -d)"
+          Xvfb :99 -screen 0 800x600x24 >/dev/null 2>&1 &
+          XVFB_PID=$!
+          sleep 2
+          DISPLAY=:99 "$APPIMAGE" > smoke.log 2>&1 &
+          APP_PID=$!
+          sleep 10
+          if kill -0 "$APP_PID" 2>/dev/null; then
+            echo "The AppImage is still running after 10 s: OK"
+            kill "$APP_PID" "$XVFB_PID" || true
+          else
+            echo "::error::The AppImage made with the newest tools exited within 10 seconds. Its output:"
+            cat smoke.log
+            kill "$XVFB_PID" || true
+            exit 1
+          fi
+
+      # named <first 12 of SHA-256>-<name> so main's pin keeps its own copy until the merge
+      - name: Upload the copies, open the pull request
+        if: steps.tools.outputs.changed == 'true'
+        run: |
+          for f in linuxdeploy-x86_64.AppImage appimagetool-x86_64.AppImage; do
+            sum="$(awk -v f="$f" '$2 == f { print $1 }' packaging/build-tools.sha256)"
+            cp "dist/tools/$f" "$RUNNER_TEMP/${sum:0:12}-$f"
+            gh release upload build-tools "$RUNNER_TEMP/${sum:0:12}-$f" --repo "$GITHUB_REPOSITORY" --clobber
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -q -m "CI: the AppImage is made with the newest linuxdeploy and appimagetool" packaging/build-tools.sha256
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
+          if [ -z "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[].number')" ]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "CI: the AppImage is made with the newest linuxdeploy and appimagetool" \
+              --body "The Build tools workflow made the AppImage with the newest continuous linuxdeploy and appimagetool, checked its update information and its .zsync, and started it. Their copies are on the build-tools release. Merging this moves the pin in packaging/build-tools.sha256, so the next release uses them. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
+          # a pull request opened by this workflow's token doesn't start CI by itself
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          echo "New linuxdeploy or appimagetool: the pull request from $BRANCH moves the pin, CI is running on it." >> "$GITHUB_STEP_SUMMARY"

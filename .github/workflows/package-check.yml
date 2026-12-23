@@ -1,17 +1,5 @@
-# Installs the published packages of a release on clean systems and starts the
-# app, so a package that cannot be installed is found by us before a user
-# finds it. Each channel and distro is its own job, so one broken channel never
-# hides the others.
-#
-# Started by the Publish release workflow once the release is out, at the same
-# time as the benchmark (benchmark.yml). You can also run it by hand: Actions,
-# Package check, Run workflow, enter the tag.
-#
-# A package that fails to install points to the pipeline; one that installs but
-# does not start points to the app. It cannot test Wayland behaviour (the
-# screenshot permission, the hotkey, the freeze frame): it only proves that
-# each package installs and starts. One issue ("Package check failed", opened
-# again for a later failure) says what failed; a later run that passes closes it.
+# Installs each published package on a clean system and starts the app, so we find a broken package first.
+# One job per channel and distro, so one broken channel never hides the others.
 
 name: Package check
 
@@ -42,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - id: plan
@@ -56,8 +45,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-latest
-    # The rpm job waits up to 15 minutes for COPR's repository, and the AUR
-    # source package compiles for about 15 minutes.
+    # The rpm and zypper (openSUSE, v1.2.0) jobs wait up to 15 minutes for
+    # COPR's repository, and the AUR source package compiles for about 15 minutes.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -65,27 +54,32 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Start a clean container
+        env:
+          IMAGE: ${{ matrix.image }}
         run: |
           docker run -d --name clean -e VERSION="${TAG#v}" -e REPO="$GITHUB_REPOSITORY" \
-            -v "$PWD/.github/scripts:/scripts:ro" "${{ matrix.image }}" sleep 7200
+            -v "$PWD/.github/scripts:/scripts:ro" "$IMAGE" sleep 7200
 
       - name: Install the package
-        run: docker exec clean bash /scripts/package-test.sh install "${{ matrix.channel }}"
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: docker exec clean bash /scripts/package-test.sh install "$CHANNEL"
 
       - name: Start the app
-        run: docker exec clean bash /scripts/package-test.sh start "${{ matrix.channel }}"
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: docker exec clean bash /scripts/package-test.sh start "$CHANNEL"
 
       - name: Clean up
         if: always()
         run: docker rm -f clean || true
 
-  # The update path (v0.8.1): the release before, installed like a user's,
-  # must update itself to this one with `archtoys --update`, which runs the
-  # same steps as the app's Update button. Releases before 0.8.1 have no
-  # updater, so there is nothing to check until the release after 0.8.1.
+  # the release before must update itself with `archtoys --update` (the Update button's steps)
+  # appimage-zsync updates through appimageupdatetool and the .zsync instead. Releases before 0.8.1 have no updater.
   update:
     name: Update from the release before (${{ matrix.channel }})
     needs: plan
@@ -97,14 +91,15 @@ jobs:
         include:
           - { channel: deb, image: "ubuntu:22.04" }
           - { channel: appimage, image: "ubuntu:22.04" }
+          - { channel: appimage-zsync, image: "ubuntu:22.04" }
           - { channel: aur-bin, image: "archlinux:latest" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
-      # this release as the app reads it, saved with the workflow's token
-      # (the container's own requests could hit GitHub's hourly limit)
+      # release.json fetched with the workflow's token: the container's own requests could hit GitHub's hourly limit
       - name: Find the release before
         id: prev
         env:
@@ -119,17 +114,25 @@ jobs:
           fi
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
           echo "prev=${prev#v}" >> "$GITHUB_OUTPUT"
+          # appimageupdatetool updates to the newest release
+          echo "latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)" >> "$GITHUB_OUTPUT"
 
       - name: Start a clean container
         if: steps.prev.outputs.prev != ''
+        env:
+          PREV: ${{ steps.prev.outputs.prev }}
+          LATEST: ${{ steps.prev.outputs.latest }}
+          IMAGE: ${{ matrix.image }}
         run: |
-          docker run -d --name clean -e VERSION="${TAG#v}" -e PREV="${{ steps.prev.outputs.prev }}" -e REPO="$GITHUB_REPOSITORY" \
+          docker run -d --name clean -e VERSION="${TAG#v}" -e PREV="$PREV" -e LATEST="$LATEST" -e REPO="$GITHUB_REPOSITORY" \
             -e ARCHTOYS_UPDATE_API=file:///release.json -v "$RUNNER_TEMP/release.json:/release.json:ro" \
-            -v "$PWD/.github/scripts:/scripts:ro" "${{ matrix.image }}" sleep 7200
+            -v "$PWD/.github/scripts:/scripts:ro" "$IMAGE" sleep 7200
 
       - name: Install the release before and update it
         if: steps.prev.outputs.prev != ''
-        run: docker exec clean bash /scripts/package-test.sh update "${{ matrix.channel }}"
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: docker exec clean bash /scripts/package-test.sh update "$CHANNEL"
 
       - name: Clean up
         if: always()
@@ -147,6 +150,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Summarise and report failures

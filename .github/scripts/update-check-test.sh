@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# The update check against made-up releases (CI, before a release): a newer
-# one is found and offered, the running version and an older one are not.
-# The real update of each install is checked after a release (package-check).
-#
+# The update check against made-up releases: only a newer one is offered.
+# Real updates are checked after a release (package-check).
 #   bash .github/scripts/update-check-test.sh target/release/archtoys
 set -euo pipefail
 app="$(realpath "$1")"

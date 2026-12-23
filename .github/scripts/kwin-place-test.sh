@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
-# KDE Plasma (Wayland): the main window opens where it was closed (issue #11).
-# Runs Archtoys on a headless KWin with its KWin script (kwin.rs), moves the
-# window like a user would, closes it, opens it again, and starts it fresh
-# with a saved place. Plasma 5 and 6 (CI runs both). Fails when the window
-# isn't put back. (No visible jump: KWin tells scripts about a new window in
-# the same step it places it, before it draws a frame of it; a script can't
-# observe drawing, so that comes from KWin's source, not this test.)
-#
+# KDE Wayland: the main window opens where it was closed (issue #11), on a headless KWin.
+# No visible jump is from KWin's source (scripts hear of a window before its first frame), not tested.
 #   bash .github/scripts/kwin-place-test.sh path/to/archtoys
 set -euo pipefail
 BIN="$(readlink -f "${1:?the archtoys binary}")"
 QDBUS="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
 [ -n "$QDBUS" ] || { echo "kwin-place-test: install qdbus"; exit 2; }
-# the app must read the config.json each test writes under its own HOME:
-# GitHub's runner sets XDG_CONFIG_HOME, which Archtoys would read instead
+# the runner's XDG_CONFIG_HOME would hide the config.json each test writes under HOME
 unset XDG_CONFIG_HOME
 export BIN QDBUS XDG_RUNTIME_DIR="$(mktemp -d)"
 chmod 700 "$XDG_RUNTIME_DIR"

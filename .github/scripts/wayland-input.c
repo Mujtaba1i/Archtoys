@@ -1,14 +1,10 @@
-// A mouse and keyboard for the end-to-end test on KDE Plasma (Wayland): what
-// xdotool does on X11. It talks KWin's fake-input protocol (KWin lets any
-// client use it when KWIN_WAYLAND_NO_PERMISSION_CHECKS=1, which only the
-// test's headless KWin sets) and reads one command per line on stdin:
-//
+// xdotool for the KDE Wayland e2e test, via KWin's fake-input protocol (open to any client only
+// with KWIN_WAYLAND_NO_PERMISSION_CHECKS=1, set by the test's headless KWin). One command per stdin line:
 //   move X Y         the pointer to (X, Y), in the desktop's coordinates
 //   button B 1|0     press or release a button (272 left, 273 right, 274 middle)
-//   axis 0|1 V       scroll (0 vertical, 1 horizontal; 15 = one notch down)
+//   axis 0|1 V       scroll (0 vertical, 1 horizontal, 15 = one notch down)
 //   key CODE 1|0     press or release a key (Linux key codes: 1 Esc, 28 Enter, 29 Ctrl, 125 Super)
-//
-// Built in CI with the protocol's code from wayland-scanner:
+// Built in CI:
 //   wayland-scanner client-header fake-input.xml fake-input.h
 //   wayland-scanner private-code fake-input.xml fake-input.c
 //   cc -o wayland-input wayland-input.c fake-input.c -lwayland-client

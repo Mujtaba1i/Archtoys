@@ -77,7 +77,7 @@ class PrepareRelease(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "v0.1.1^{commit}"), self.git("rev-parse", "origin/main"))
 
     def test_retrying_a_tag_after_its_release_commit_was_pushed(self):
-        # v0.5.1 stopped after pushing "Release v0.5.1"; the fix comes after it
+        # v0.5.1 stopped after pushing "Release v0.5.1", the fix comes after it
         self.release("v0.1.0")
         self.commit("New HWB format")
         self.release("v0.1.1")

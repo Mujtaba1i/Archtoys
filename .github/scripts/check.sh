@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# Runs one CI check and reports it in plain words. A failure goes in the run
-# summary in the open: what was checked, the useful lines of the tool's
-# output and how to fix it, also as an error annotation (never a bare "exit
-# code 1"). A pass is only noted, and the job's last step folds them all
-# into one line (v0.8.0: a page of passes hid the failures):
-#
+# Runs one CI check. A failure goes in the run summary with the useful output and the fix, plus
+# an annotation. Passes fold into one line at the job's end, since a page of passes hid failures.
 #   bash .github/scripts/check.sh "Title" "What it checks" "How to fix" [--keep REGEX] [--warn] -- command...
 #   bash .github/scripts/check.sh --passed "Code quality"     (the job's last step)
 #
@@ -31,7 +27,7 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     *) echo "check.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
-shift  # the --
+shift
 out="$(mktemp)"
 "$@" > "$out" 2>&1
 code=$?
@@ -44,16 +40,14 @@ fi
 
 clean="$(sed 's/\x1b\[[0-9;]*m//g' "$out")"
 kept="$(if [ -n "$keep" ]; then printf '%s\n' "$clean" | grep -E "$keep"; else printf '%s\n' "$clean"; fi)"
-# errors first, so a long list of warnings can't push them out of the 60 lines
-# (a block is an error/warning line and the lines under it)
+# errors first, so warnings can't push them out of the 60 lines
 lines="$(printf '%s\n' "$kept" | awk '
   /^(error|warning)/ { n++; err[n] = /^error/ }
   { block[n] = block[n] $0 "\n" }
   END { for (i = 0; i <= n; i++) if (err[i]) printf "%s", block[i]
         for (i = 0; i <= n; i++) if (!err[i]) printf "%s", block[i] }' | head -60)"
 [ -n "$lines" ] || lines="$(printf '%s\n' "$clean" | tail -30)"
-# the headline: the first real error and where it is (cargo's "-->", cargo deny's "┌─"),
-# not whatever line came first (that was a warning's place, or a "│")
+# headline: the first real error and its place (cargo's "-->", cargo deny's "┌─"), not the first line
 first="$(printf '%s\n' "$clean" | awk '
   /^error/ && !/^error: could not compile/ && !/^error: aborting/ && h == "" { h = $0; at = NR; next }
   h != "" && NR <= at + 3 && /(-->|┌─)/ { sub(/.*(-->|┌─) */, ""); sub(/^.*\/Archtoys\/Archtoys\//, ""); print h " (" $0 ")"; found = 1; exit }
@@ -62,7 +56,6 @@ first="$(printf '%s\n' "$clean" | awk '
 first="$(printf '%s' "$first" | cut -c1-200)"
 mark="❌"; level=error
 if [ $warn = 1 ]; then mark="⚠️"; level=warning; fi
-# "what" is the goal, not the result: on a failure it says so, and what failed comes first
 {
   q="'"
   printf '### %s %s\n\n**What failed:** `%s`\n\n' "$mark" "$title" "${first//\`/$q}"

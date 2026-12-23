@@ -52,7 +52,7 @@ WHAT_HAPPENED = {
     "publish-release": "Creating the GitHub release (a draft) failed.",
     "publish":         "Making the release public failed (or the .deb was still not there after an hour). It is still a draft, with its files on it, so nobody got the update yet.",
     "start-checks":    "The package check and the benchmark could not be started (usually a GitHub permission problem). Run them by hand: Actions > Package check and Actions > Benchmark > Run workflow, with the tag. It is an optional part.",
-    "trigger-copr":    "COPR refused the webhook (usually a wrong or missing COPR_WEBHOOK_URL secret).",
+    "trigger-copr":    "COPR's build wasn't started: the release's binary couldn't be sent (the job's summary says why), and COPR refused the webhook too (usually a wrong or missing COPR_WEBHOOK_URL secret).",
     "aur-bin":         "Pushing archtoys-bin to the AUR failed (usually the AUR SSH key or a PKGBUILD problem).",
     "aur-source":      "Pushing archtoys to the AUR failed (usually the AUR SSH key or a PKGBUILD problem).",
     "copr-watch":      "The COPR watcher could not be started (usually a GitHub permission problem). COPR's build itself was already requested.",
@@ -142,7 +142,7 @@ RERUN = ("Open this run (link at the top) and click **Re-run failed jobs**. It c
 
 def recovery_section(tag, failed_required, failed_optional, results):
     bumped = results.get("prepare") == "success"
-    # release.yml made a draft; publish.yml makes it public
+    # release.yml made a draft, publish.yml makes it public
     published = results.get("publish-release") == "success" or "publish" in results
     public = results.get("publish") == "success"
     first = (failed_required or failed_optional)[0]
@@ -267,7 +267,6 @@ def build_report(tag, run_url, results, failures):
         watcher_note = "The release is public, the AUR, APT and Flathub updates are sent, and the package check and the benchmark are running."
 
     if not failed:
-        # all passed: one line, the steps folded under it
         return None, None, (f"# ✅ Release {tag} finished\n\n{watcher_note}\n\n"
                             f"<details><summary>Every step passed (click to see them)</summary>\n\n{table}\n\n</details>\n"), 0
 
@@ -305,6 +304,17 @@ def build_report(tag, run_url, results, failures):
     summary = (f"# {'❌ Release ' + tag + ' failed' if failed_required else '⚠️ Release ' + tag + (' is public; an optional part failed' if optional_publish else ' is published; the .deb failed')}"
                f"\n\n{table}\n\n" + "\n".join(details))
     return title, body, summary, 1
+
+
+def copr_note(needs):
+    """v1.2.0: when COPR could not get the release's binary (the token), it
+    compiles the RPMs from source instead. Not a failure, but worth a line."""
+    why = ((needs.get("trigger-copr") or {}).get("outputs") or {}).get("from_source")
+    if not why:
+        return ""
+    return (f"\n\n⚠️ **COPR compiles the RPMs from source this time** (slower, the same packages): {why}. "
+            "The COPR watcher follows that build as usual. To send the binary next time, renew the "
+            "**COPR_API_TOKEN** secret (the COPR token issue says how).\n")
 
 
 # ---------------------------------------------------------------- GitHub side
@@ -396,6 +406,7 @@ def main():
             failures.append({"name": job["name"], "step": step, "url": job["html_url"], "errors": errors, "tail": tail})
 
     title, body, summary, code = build_report(tag, run_url, results, failures)
+    summary += copr_note(needs)
     with open(summary_path, "a") as f:
         f.write(summary)
 

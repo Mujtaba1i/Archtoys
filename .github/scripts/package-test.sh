@@ -5,12 +5,12 @@
 #   package-test.sh start <channel>     the app must still run after 10 seconds
 #   package-test.sh update <channel>    the release before (PREV) updates itself to VERSION
 #
-# Channels: appimage, deb, aur-bin, aur, rpm. Needs VERSION (0.3.2) and REPO.
+# Channels: appimage, deb, aur-bin, aur, rpm, zypper. Needs VERSION (0.3.2) and REPO.
+# update also has appimage-zsync: AppImageUpdate's appimageupdatetool updates
+# the AppImage through its update information and the release's .zsync (v1.2.0).
 # Every install checks it got exactly VERSION, so it can never test the old one.
 set -euo pipefail
-# In a pipe, grep reads all of its input (never grep -q): grep -q quits at the
-# first match, the command still writing gets SIGPIPE, and pipefail makes the
-# whole check fail (exit 141). That was issue #47: a race apt-cache madison lost.
+# Never grep -q in a pipe: it quits early, the writer gets SIGPIPE and pipefail fails the check (issue #47).
 
 cmd="${1:?install or start}"
 channel="${2:?channel}"
@@ -19,8 +19,7 @@ want="$VERSION"
 . /etc/os-release
 VERSION="$want"  # os-release sets its own VERSION
 fail() { echo "::error title=$channel on $PRETTY_NAME::$*"; exit 1; }
-# Like fail, but puts the last lines of a log file inside the error message, so
-# the real reason (not just "it failed") shows up in the annotation and the issue.
+# fail with the log's last lines in the annotation, so the real reason shows
 fail_log() {
   local file="$1" text
   shift
@@ -32,7 +31,6 @@ fail_log() {
   exit 1
 }
 
-# mirror_try: a slow Ubuntu server switches to Azure's mirror
 . "$(dirname "$0")/mirror-try.sh"
 
 pkgs() {
@@ -43,20 +41,19 @@ pkgs() {
   esac
 }
 
-# Libraries the AppImage expects the host to have (see packaging/build-appimage.sh).
+# libraries the AppImage expects the host to have (see packaging/build-appimage.sh)
 appimage_host_libs() {
   case "$ID" in
     ubuntu|debian) pkgs curl ca-certificates xvfb xdotool libgl1 libegl1 libgl1-mesa-dri libfontconfig1 libx11-6 libx11-xcb1 libxcb1 libwayland-client0 ;;
     fedora) pkgs curl xorg-x11-server-Xvfb xdotool mesa-libGL mesa-libEGL mesa-dri-drivers fontconfig libX11 libX11-xcb libxcb libwayland-client ;;
-    # Arch's fontconfig brings no fonts; a real desktop always has some.
+    # Arch's fontconfig brings no fonts, a real desktop always has some
     arch) pkgs curl xorg-server-xvfb xdotool libglvnd mesa fontconfig ttf-dejavu libx11 libxcb wayland ;;
   esac
 }
 
 aur_install() {
   local name="$1"
-  # base-devel and git build the package. The rest is what a desktop supplies
-  # (a display, fonts, OpenGL), not something the package itself must pull in.
+  # beyond base-devel and git: what a desktop supplies, not the package's own deps
   pkgs base-devel git sudo xorg-server-xvfb xdotool ttf-dejavu mesa
   id builder >/dev/null 2>&1 || useradd -m builder
   echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
@@ -72,7 +69,7 @@ aur_install() {
   done
   local aur_ver c
   aur_ver="$(sed -n 's/^pkgver=//p' "/home/builder/$name/PKGBUILD")"
-  # the update check installs the release before: its PKGBUILD from the AUR's history
+  # the update check needs the previous release's PKGBUILD from the AUR's history
   if [ "$aur_ver" != "$VERSION" ] && [ -n "${OLD_FROM_HISTORY:-}" ]; then
     for c in $(sudo -u builder git -C "/home/builder/$name" rev-list HEAD -- PKGBUILD); do
       if sudo -u builder git -C "/home/builder/$name" show "$c:PKGBUILD" | grep -x "pkgver=$VERSION" > /dev/null; then
@@ -88,12 +85,11 @@ aur_install() {
 }
 
 rpm_install() {
-  # dnf-command(copr) is dnf5-plugins on new Fedora, dnf-plugins-core on old
-  # The display, xdotool and the OpenGL driver are what a desktop supplies; the
-  # libraries the app needs must come from the package itself.
+  # dnf-command(copr) is dnf5-plugins on new Fedora, dnf-plugins-core on old.
+  # Only desktop-supplied bits here: the app's libraries must come from the package.
   pkgs 'dnf-command(copr)' xorg-x11-server-Xvfb xdotool mesa-dri-drivers
   dnf copr enable -y mujtaba1i/archtoys
-  # COPR needs a little time to publish a build; wait until dnf sees it.
+  # COPR takes a while to publish a build
   for i in $(seq 1 30); do
     if dnf --refresh -q list --showduplicates archtoys 2>/dev/null | grep "[[:space:]]$VERSION-" > /dev/null; then
       dnf install -y "archtoys-$VERSION"
@@ -101,6 +97,40 @@ rpm_install() {
       return
     fi
     echo "COPR's repository does not list $VERSION yet ($i/30); waiting 30 s"
+    sleep 30
+  done
+  fail "archtoys $VERSION never showed up in COPR's repository for $PRETTY_NAME (waited 15 minutes)"
+}
+
+# openSUSE Tumbleweed and Leap 16 (v1.2.0): COPR's repository for this
+# openSUSE, added with zypper the way the README says. zypper gets 3 tries
+# with a pause between: openSUSE's CDN once timed out (tesseract-install-test.sh).
+zyp() {
+  local n
+  for n in 1 2 3; do
+    zypper --non-interactive --gpg-auto-import-keys "$@" && return 0
+    [ "$n" = 3 ] && return 1
+    echo "::warning::zypper $1 failed ($n of 3), most likely the download. Trying again in $((n * 20)) s"
+    sleep $((n * 20))
+  done
+}
+
+zypper_install() {
+  # COPR names the repository after the release: opensuse-tumbleweed, opensuse-leap-16.0
+  local rel="$ID"
+  [ "$ID" = opensuse-tumbleweed ] || rel="$ID-$VERSION_ID"
+  local url="https://copr.fedorainfracloud.org/coprs/mujtaba1i/archtoys/repo/$rel/mujtaba1i-archtoys-$rel.repo"
+  zyp addrepo "$url" || fail "could not add COPR's repository $url"
+  # COPR needs a little time to publish a build; wait until zypper sees it.
+  for i in $(seq 1 30); do
+    zyp refresh > /tmp/zypper.log 2>&1 || { cat /tmp/zypper.log; fail_log /tmp/zypper.log "zypper refresh failed 3 times with COPR's repository added:"; }
+    if zypper --non-interactive search --details --match-exact --type package archtoys | grep "| $VERSION-" > /dev/null; then
+      zyp install archtoys || fail "zypper could not install archtoys $VERSION"
+      [ "$(rpm -q --qf '%{VERSION}' archtoys)" = "$VERSION" ] || fail "zypper did not install archtoys $VERSION"
+      return
+    fi
+    echo "COPR's repository does not list $VERSION yet ($i/30); waiting 30 s. zypper sees:"
+    zypper --non-interactive search --details --match-exact --type package archtoys | sed 's/^/  /' || true
     sleep 30
   done
   fail "archtoys $VERSION never showed up in COPR's repository for $PRETTY_NAME (waited 15 minutes)"
@@ -115,8 +145,7 @@ apt_install() {
   echo "deb [signed-by=/usr/share/keyrings/archtoys.gpg] $apt_url stable main" > /etc/apt/sources.list.d/archtoys.list
   # GitHub Pages can take a few minutes to publish the push
   for i in $(seq 1 20); do
-    # apt-get update exits 0 even when a repository's index fails to download
-    # (it only warns), so its warnings are shown: they say why a version is missing
+    # apt-get update only warns when an index fails, so show warnings: they say why a version is missing
     mirror_try apt-get update -q > /tmp/apt-update.log 2>&1 \
       || { cat /tmp/apt-update.log; fail "apt-get update failed with the APT repository added (a bad signature?)"; }
     grep -E '^(W|E|Err):|archtoys-apt' /tmp/apt-update.log || true
@@ -135,7 +164,7 @@ apt_install() {
 install() {
   local url="https://github.com/$REPO/releases/download/v$VERSION"
   case "$channel" in
-    appimage)
+    appimage|appimage-zsync)
       appimage_host_libs
       curl -fsSL -o /opt/archtoys.AppImage "$url/Archtoys-$VERSION-x86_64.AppImage" \
         || fail "could not download Archtoys-$VERSION-x86_64.AppImage from the release"
@@ -150,11 +179,21 @@ install() {
     aur-bin) aur_install archtoys-bin ;;
     aur) aur_install archtoys ;;
     rpm) rpm_install ;;
+    zypper) zypper_install ;;
     *) fail "unknown channel $channel" ;;
   esac
 }
 
 start() {
+  # openSUSE: the installed package runs and is this version. The window checks
+  # below need a display and tools whose openSUSE names aren't checked yet.
+  if [ "$channel" = zypper ]; then
+    local out
+    out="$(archtoys --version 2>&1)" || fail "archtoys --version failed: $out"
+    echo "$out" | grep -x "archtoys $VERSION" > /dev/null || fail "archtoys --version says \"$out\", not archtoys $VERSION"
+    echo "archtoys --version: archtoys $VERSION: OK"
+    return
+  fi
   local app=(archtoys)
   if [ "$channel" = appimage ]; then
     export APPIMAGE_EXTRACT_AND_RUN=1  # containers have no FUSE
@@ -162,9 +201,7 @@ start() {
   fi
   HOME="$(mktemp -d)"
   export HOME DISPLAY=:99
-  # -noreset: an X server resets when its last client leaves and refuses
-  # connections meanwhile; the app started right after the last one closed
-  # sometimes hit that ("Failed to open connection to X server", v0.7.4)
+  # -noreset: else Xvfb resets when its last client leaves and refuses the next app meanwhile
   Xvfb :99 -screen 0 1280x1024x24 -noreset >/tmp/xvfb.log 2>&1 &
   local xvfb=$!
   local x
@@ -177,7 +214,7 @@ start() {
   "${app[@]}" > /tmp/smoke.log 2>&1 &
   local pid=$!
 
-  # A window must appear: running is not enough, the app could hang before drawing.
+  # running is not enough: the app could hang before drawing
   local window=""
   for _ in $(seq 1 20); do
     window="$(xdotool search --name '^Archtoys$' 2>/dev/null | head -n 1 || true)"
@@ -195,13 +232,13 @@ start() {
   fi
   echo "The app is running with its window after 10 s: OK"
 
-  # One copy at a time: a second launch must end by itself and leave exactly one.
+  # a second launch must end by itself and leave exactly one copy
   timeout 30 "${app[@]}" > /tmp/second.log 2>&1 || { cat /tmp/second.log; fail_log /tmp/second.log "a second launch did not end by itself. Its last output:"; }
   cat /tmp/second.log
   local copies=0 dir name
   for dir in /proc/[0-9]*; do
     name="$(cat "$dir/comm" 2>/dev/null || true)"
-    # a zombie (state Z, ended but not yet reaped) isn't a running copy
+    # a zombie isn't a running copy
     [ "$(awk '{print $3}' "$dir/stat" 2>/dev/null)" = Z ] && continue
     case "$name" in
         archtoys|archtoys-bin) copies=$((copies + 1));;
@@ -211,14 +248,12 @@ start() {
   echo "A second launch left exactly one copy running: OK"
   cat /tmp/smoke.log
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true  # killed: not a failure
-  # For the AppImage, $pid is only its launcher: stop the app itself too, or it
-  # keeps the one-copy lock and the next start just exits (/proc: no pkill here)
+  # the AppImage's $pid is only its launcher: the app would keep the one-copy lock (no pkill here)
   for dir in /proc/[0-9]*; do
     case "$(cat "$dir/comm" 2>/dev/null || true)" in
       archtoys|archtoys-bin) kill "${dir#/proc/}" 2>/dev/null || true ;;
     esac
   done
-  # gone (or a zombie) before the next start: one still running holds the one-copy lock
   local left
   for _ in $(seq 1 50); do
     left=0
@@ -231,18 +266,14 @@ start() {
     sleep 0.2
   done
 
-  # The window keeps its size through closes when Archtoys is scaled on its
-  # own (SLINT_SCALE_FACTOR=1.5 on a 100% desktop): resized to 1000 x 760, then
-  # closed (the desktop's close request) and opened again (a second launch,
-  # over D-Bus) 3 times, it must stay 1000 x 760. Before v0.7.2 it lost a third
-  # each time (issue #11). A first start can't show it: Slint scales a size set
-  # before the window exists right; the window shown again is what shrank.
+  # Issue #11: at SLINT_SCALE_FACTOR=1.5 the window lost a third of its size on each reopen.
+  # Only a reopened window shrank, so close and reopen 3 times.
   case "$ID" in
     ubuntu|debian) pkgs dbus python3-xlib ;;
     fedora) pkgs dbus-daemon python3-xlib ;;
     arch) pkgs dbus python-xlib ;;
   esac
-  # the desktop's close button: WM_DELETE_WINDOW (xdotool's windowclose destroys the window instead)
+  # WM_DELETE_WINDOW like a close button (xdotool's windowclose destroys the window)
   cat > /tmp/close.py <<'PY'
 import sys
 from Xlib import display, X, protocol
@@ -282,9 +313,40 @@ PY
   echo "The window keeps its size through closes at SLINT_SCALE_FACTOR=1.5 ($size): OK"
 }
 
-# The release before, installed the same way, must update itself to VERSION
-# with `archtoys --update` (the steps the app's Update button runs), reading
-# this release from ARCHTOYS_UPDATE_API (the workflow saves it as a file).
+# Updates like AppImageUpdate and Gear Lever do, via the update information and the .zsync.
+# Releases before 1.1.1 have none, so they get the one 1.1.1 embeds (-u).
+appimage_zsync_update() {
+  local tool=/opt/appimageupdatetool info n
+  curl -fsSL --retry 3 -o "$tool" \
+    "https://github.com/AppImageCommunity/AppImageUpdate/releases/download/2.0.0-alpha-1-20251018/appimageupdatetool-x86_64.AppImage" \
+    || fail "could not download appimageupdatetool"
+  echo "d976cdac667b03dee8cb23fb95ef74b042c406c5cbab3ff294d2b16efeaff84f  $tool" | sha256sum -c --quiet - \
+    || fail "appimageupdatetool does not match its SHA-256"
+  chmod +x "$tool"
+  # no APPIMAGE_EXTRACT_AND_RUN: with it the runtime would start the app instead
+  info="$(/opt/archtoys.AppImage --appimage-updateinformation 2>/dev/null | tr -d '\0' || true)"
+  local args=()
+  if [ -z "$info" ]; then
+    info="gh-releases-zsync|Mujtaba1i|Archtoys|latest|Archtoys-*-x86_64.AppImage.zsync"
+    echo "$PREV has no update information (it came before 1.1.1), so it is given: $info"
+    args=(-u "$info")
+  else
+    echo "$PREV's update information: $info"
+  fi
+  # runners share addresses, so GitHub's API rate limit can refuse: retry after a minute
+  for n in 1 2 3; do
+    if APPIMAGE_EXTRACT_AND_RUN=1 "$tool" "${args[@]}" -O /opt/archtoys.AppImage > /tmp/update.log 2>&1; then
+      cat /tmp/update.log
+      return 0
+    fi
+    cat /tmp/update.log
+    [ "$n" = 3 ] && fail_log /tmp/update.log "appimageupdatetool failed 3 times:"
+    echo "::warning::appimageupdatetool failed ($n of 3), most likely GitHub's API limit or the network. Trying again in 60 s"
+    sleep 60
+  done
+}
+
+# PREV must update itself to VERSION with `archtoys --update`, reading this release from ARCHTOYS_UPDATE_API
 update() {
   : "${PREV:?}" "${ARCHTOYS_UPDATE_API:?}"
   local new="$VERSION"
@@ -292,6 +354,14 @@ update() {
   VERSION="$new"
   local got
   case "$channel" in
+    appimage-zsync)
+      # appimageupdatetool follows the newest release, so only the newest tag can be checked
+      if [ -n "${LATEST:-}" ] && [ "$LATEST" != "v$VERSION" ]; then
+        echo "The newest release is $LATEST, not v$VERSION: appimageupdatetool would update to that one, so there is nothing to check."
+        return 0
+      fi
+      appimage_zsync_update
+      got="$(APPIMAGE_EXTRACT_AND_RUN=1 /opt/archtoys.AppImage --version 2>/dev/null | awk '{ print $2 }')" ;;
     appimage)
       APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGE=/opt/archtoys.AppImage /opt/archtoys.AppImage --update 2>&1 | tee /tmp/update.log \
         || fail_log /tmp/update.log "archtoys --update failed:"

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# First job of release.yml: waits until the CI workflow (ci.yml) has finished
-# for the tagged commit, and stops the release unless CI passed. Nothing has
-# been changed yet at this point, so a failed CI costs no version number.
+# release.yml's first job: stops the release unless ci.yml passed on the tagged commit.
+# Nothing is changed yet, so a failed CI costs no version number.
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:?}"

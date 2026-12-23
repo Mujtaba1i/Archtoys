@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# Prints the commit that release TAG's changelog starts after: the previous
-# release, i.e. the highest vX.Y.Z tag below TAG. Prints nothing when there is
-# no earlier release. Usage: changes-base.sh TAG [COMMIT]  (COMMIT: TAG's commit)
-#
-# When main's history was rewritten after that release (for example to change
-# the email address in every commit), its tag still points to the old copy of
-# the commits, which isn't on main. Then the commit on main with the same files
-# is used (or the "Release vX" commit with the same name). Without this, the
-# v0.5.0 notes listed the whole history.
+# Prints the previous release's commit (the highest vX.Y.Z tag below TAG), or nothing.
+# Usage: changes-base.sh TAG [COMMIT]  (COMMIT: TAG's commit)
+# If main was rewritten after that release its tag is off main, so the main commit with the
+# same tree (or "Release vX" subject) is used. Else the notes list the whole history.
 set -eu
 TAG="$1"
 HEAD="${2:-$TAG}"

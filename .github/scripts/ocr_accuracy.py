@@ -120,8 +120,6 @@ def main():
     warnings = [r for r in rows if warned(r) and r["acc"] < GATE]
     problems = [r for r in rows if r["acc"] < GATE or r["named"] != r["expected"]]
 
-    # one line per text: the whole picture at a glance
-    # all right: one line, the table folded under it (a problem stays in the open)
     lines = [
         "### Text Extractor accuracy" + (" ❌" if failures else " ⚠️" if problems else " ✅"),
         "",
@@ -145,7 +143,6 @@ def main():
     if not problems:
         lines += ["", "</details>"]
 
-    # only what went wrong, with what it read and why
     if problems:
         lines += ["", f"#### {len(problems)} below {GATE:.0%} or named wrong", "",
                   "| Text | Size | Theme | Right | Named | Sure | Read |", "|---|---|---|---|---|---|---|"]
@@ -173,7 +170,6 @@ def main():
         with open(summary, "a") as f:
             f.write(report + "\n")
     for r in warnings:
-        # a yellow annotation on the run, not a failure
         print(f"::warning title=Text Extractor accuracy::{r['name']} {r['size']}px {r['theme']}: {r['acc']:.0%} right, named {r['named']}")
     if failures:
         print("\nBelow the gate:\n" + "\n".join(f"{r['name']} {r['size']}px {r['theme']}: {r['acc']:.0%}, read {r['got']!r}" for r in failures), file=sys.stderr)

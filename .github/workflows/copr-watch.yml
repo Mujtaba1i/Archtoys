@@ -1,17 +1,5 @@
-# Follows COPR's build of a release and attaches the RPMs to the GitHub
-# release. COPR can queue for hours and cannot call us back, so this asks it
-# every 2 minutes. One run lasts under an hour; if COPR is still busy it starts
-# a fresh run for the same tag, up to 7 hours in total.
-#
-# When every RPM is attached it starts package-check.yml.
-#
-# Started by release.yml. You can also run it by hand (Actions, COPR watcher,
-# Run workflow, enter the tag) after you rebuilt something on COPR.
-#
-# It opens its one issue ("COPR needs attention", opened again for a later tag)
-# only when COPR needs your attention (a failed or cancelled build, no build at
-# all, COPR unreachable, a give-up), explains what to do, and closes the issue
-# itself once every RPM is attached.
+# Attaches COPR's RPMs to the release. COPR can't call back, so this polls every 2 minutes,
+# and each run stays under an hour by starting a fresh one, up to 7 hours in total.
 
 name: COPR watcher
 
@@ -36,8 +24,7 @@ on:
 permissions:
   contents: read
 
-# Only the newest run for a tag keeps going: a manual run, or the fresh run a
-# watcher starts for itself, replaces the one before it.
+# a manual run, or the fresh run a watcher starts for itself, replaces the one before it
 concurrency:
   group: copr-watch-${{ inputs.tag }}
   cancel-in-progress: true
@@ -59,6 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Install copr-cli

@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """COPR helper for the release workflow.
 
-  copr_watch.py trigger   check COPR's queue, then send the build webhook
+  copr_watch.py trigger   check COPR's queue, then send the source RPM with the
+                          release's binary (v1.2.0, needs the COPR_API_TOKEN
+                          secret), or the webhook that makes COPR compile it
+                          from source when the token can't be used (or with
+                          FROM_SOURCE=1)
+  copr_watch.py token     the weekly check: an issue before the COPR token
+                          expires, or when COPR refuses it
   copr_watch.py watch     follow COPR's builds for a tag until the RPMs are
                           attached to the GitHub release (or give up)
   copr_watch.py crashed   tell the user the watcher itself crashed
@@ -29,6 +35,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bot_issue  # noqa: E402
+
 ACTIVE = {"pending", "starting", "running", "importing", "waiting"}
 GOOD = {"succeeded", "forked"}
 RELAY_WORKFLOW = "copr-watch.yml"
@@ -52,7 +61,7 @@ class Cfg:
         self.grace_no_build = float(g("GRACE_NO_BUILD_SECONDS", 15 * 60))
         self.grace_rebuild = float(g("GRACE_REBUILD_SECONDS", 45 * 60))
         self.outage_limit = float(g("OUTAGE_LIMIT_SECONDS", 3600))
-        self.optional_re = g("OPTIONAL_CHROOTS", "rawhide")
+        self.optional_re = g("OPTIONAL_CHROOTS", "rawhide|opensuse")
         self.started = float(g("STARTED") or time.time())      # when watching began
         self.retry_sleep = float(g("HTTP_RETRY_SLEEP", 2))
         self.issue_title = "COPR needs attention"
@@ -194,7 +203,8 @@ def event(cfg, key, headline, body):
 REBUILD_HELP = (
     "To rebuild: open [the COPR project]({project}) and use **Rebuild** (or **Resubmit** on the failed "
     "build). COPR builds your newest `main`, so push a fix first if the code needs one. "
-    "I keep watching and attach the RPMs by myself."
+    "I keep watching and attach the RPMs by myself. A build that packed the release's binary can also be "
+    "made from source: **Actions, COPR from source, Run workflow** with the tag."
 )
 
 
@@ -399,6 +409,14 @@ class Issue:
         return self.number is not None and self.state == "OPEN"
 
 
+def output(key, value):
+    """A step output (release.yml's report reads trigger-copr's)."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a") as f:
+            f.write(f"{key}={' '.join(value.split())}\n")
+
+
 def summary(line):
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     print(line)
@@ -426,12 +444,126 @@ def post_webhook(cfg, url):
     return 599, last
 
 
+# COPR packs the release's own binary (archtoys-bin.spec), which needs the COPR_API_TOKEN secret:
+# the whole config shown at https://copr.fedorainfracloud.org/api.
+
+TOKEN_WARN_DAYS = 14
+TOKEN_ISSUE_TITLE = "COPR token needs renewing"
+TOKEN_HELP = ("Make a new one: log in at https://copr.fedorainfracloud.org/api, press **Generate a new token**, "
+              "and paste everything in the box (the `[copr-cli]` lines and the `# expiration date` line) into "
+              "the **COPR_API_TOKEN** secret: Settings, Secrets and variables, Actions.")
+
+
+def token_expiry(config_text, env=None):
+    """When the token expires: the "# expiration date: 2027-06-19" line COPR
+    puts in the config, else the COPR_TOKEN_EXPIRES repository variable."""
+    m = re.search(r"^#\s*expiration date:\s*(\d{4}-\d{2}-\d{2})", config_text or "", re.M)
+    text = m.group(1) if m else (env if env is not None else os.environ).get("COPR_TOKEN_EXPIRES", "").strip()
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def token_problem(config_text, today, env=None):
+    """Why the token can't be used, or None."""
+    if not (config_text or "").strip():
+        return "the COPR_API_TOKEN secret is missing"
+    if "[copr-cli]" not in config_text or not re.search(r"^token\s*=\s*\S", config_text, re.M):
+        return "the COPR_API_TOKEN secret is not a COPR config (it needs the [copr-cli] lines COPR shows)"
+    expires = token_expiry(config_text, env)
+    if expires and expires < today:
+        return f"the COPR token expired on {expires}"
+    return None
+
+
+def token_warning(config_text, today, env=None):
+    """A note when the token expires within TOKEN_WARN_DAYS, or None."""
+    expires = token_expiry(config_text, env)
+    if expires and today <= expires and (expires - today).days <= TOKEN_WARN_DAYS:
+        return f"The COPR token expires on {expires}, in {(expires - today).days} days."
+    return None
+
+
+def copr_cli(args, config_text):
+    """copr-cli with the token's config in a private file: (ok, its output)."""
+    fd, path = tempfile.mkstemp(prefix="copr-config-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(config_text)
+        r = subprocess.run(["copr-cli", "--config", path, *args], capture_output=True, text=True, timeout=3600)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as err:
+        return False, str(err)
+    finally:
+        os.unlink(path)
+
+
+def last_line(text):
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    return lines[-1][:300] if lines else "no output"
+
+
+def send_binary(cfg, note):
+    """Send the source RPM with the release's binary. None when COPR took it,
+    else why it couldn't (the caller falls back to the webhook)."""
+    config_text = os.environ.get("COPR_API_TOKEN", "")
+    today = datetime.date.today()
+    why = token_problem(config_text, today)
+    if why:
+        return why
+    warning = token_warning(config_text, today)
+    if warning:
+        print(f"::warning title=COPR token::{warning} {TOKEN_HELP}")
+        summary(f"⚠️ {warning} {TOKEN_HELP}")
+    srpms = sorted(Path(os.environ.get("SRPM_DIR", "srpm")).glob("*.src.rpm"))
+    if len(srpms) != 1:
+        return "the source RPM with the release's binary was not made (see the step before)"
+    ok, out = copr_cli(["build", "--nowait", f"{cfg.owner}/{cfg.project}", str(srpms[0])], config_text)
+    if not ok:
+        return f"COPR refused the source RPM ({last_line(out)})"
+    m = re.search(r"Created builds?: (\d+)", out)
+    where = f" Build #{m.group(1)}: {cfg.build_url(m.group(1))}" if m else ""
+    summary(f"COPR: sent the release's binary ({srpms[0].name}). COPR packs it and compiles nothing.{where}{note}")
+    return None
+
+
+def token(cfg):
+    """The weekly check (copr-token.yml): one issue a couple of weeks before
+    the token expires, or when COPR refuses it; closed once it's fine again."""
+    config_text = os.environ.get("COPR_API_TOKEN", "")
+    if not config_text.strip():
+        summary("There is no COPR_API_TOKEN secret, so a release has COPR compile the RPMs from source "
+                "(the webhook). Nothing to check.")
+        return 0
+    today = datetime.date.today()
+    problem = token_problem(config_text, today) or token_warning(config_text, today)
+    if not problem:
+        ok, out = copr_cli(["whoami"], config_text)
+        if not ok:
+            problem = f"COPR refused the token ({last_line(out)})."
+
+    def run(args):
+        return gh([*args, "--repo", cfg.repo], check=False)
+
+    if problem:
+        problem = problem[0].upper() + problem[1:]
+        body = (f"{problem}\n\n{TOKEN_HELP}\n\nUntil then a release still gets its RPMs: COPR compiles them "
+                f"from source (the webhook), as before v1.2.0, and the release run says so.")
+        summary(f"⚠️ {problem}")
+        print(bot_issue.failed(run, TOKEN_ISSUE_TITLE, body))
+        return 0
+    expires = token_expiry(config_text)
+    summary(f"The COPR token works{f' until {expires}' if expires else ''}.")
+    done = bot_issue.passed(run, TOKEN_ISSUE_TITLE, "The COPR token works again.")
+    if done:
+        print(done)
+    return 0
+
+
 def trigger(cfg):
     url = os.environ.get("COPR_WEBHOOK_URL", "")
-    if not url:
-        print("::error title=COPR not started::Secret COPR_WEBHOOK_URL is missing "
-              "(Settings, Secrets and variables, Actions).")
-        return 1
+    from_source = os.environ.get("FROM_SOURCE") == "1"
     note = ""
     try:
         since = commit_epoch(cfg, cfg.sha) - 60 if cfg.sha else time.time() - 3600
@@ -440,8 +572,7 @@ def trigger(cfg):
         # a build of THIS release: made after the release commit, same version
         active_mine = [b for b in active if submitted(b) >= since and build_version(b)
                        and version_matches(build_version(b), cfg.version)]
-        # anything else in the queue (an older version, an earlier attempt, a
-        # build whose version COPR doesn't know yet): ours waits behind it
+        # anything else in the queue (even a version COPR doesn't know yet): ours waits behind it
         active_other = [b for b in active if b not in active_mine]
         if active_mine:
             b = active_mine[-1]
@@ -453,7 +584,23 @@ def trigger(cfg):
             note = (f" It will wait in COPR's queue behind build #{b['id']} "
                     f"({build_version(b) or 'version not known yet'}, {b['state']}).")
     except (CoprUnavailable, GhError, ValueError) as err:
-        print(f"::warning::Could not check COPR's queue first ({err}); sending the webhook anyway.")
+        print(f"::warning::Could not check COPR's queue first ({err}). Sending the build anyway.")
+    if from_source:
+        summary("COPR compiles this release from source (the webhook), as asked.")
+    else:
+        why = send_binary(cfg, note)
+        if why is None:
+            return 0
+        # the token must never stop a release: COPR compiles from source instead
+        output("from_source", why[0].upper() + why[1:])
+        print(f"::warning title=COPR compiles this release from source::{why[0].upper() + why[1:]}. "
+              f"Sent the webhook instead, so COPR builds the RPMs from source (slower). {TOKEN_HELP}")
+        summary(f"⚠️ COPR: {why}, so COPR compiles this release from source (the webhook, slower). "
+                f"The watcher follows that build the same way. {TOKEN_HELP}")
+    if not url:
+        print("::error title=COPR not started::Secret COPR_WEBHOOK_URL is missing "
+              "(Settings, Secrets and variables, Actions).")
+        return 1
     status, text = post_webhook(cfg, url)
     if 200 <= status < 300:
         summary(f"COPR: build requested (HTTP {status}).{note}")
@@ -480,6 +627,31 @@ def start_publish(cfg):
     except GhError as err:
         summary(f"Could not start Publish release ({err}). Run **Actions, Publish release, Run workflow** "
                 f"with `{cfg.tag}`.")
+
+
+def is_public(cfg):
+    out = gh(["release", "view", cfg.tag, "--repo", cfg.repo, "--json", "isDraft", "--jq", ".isDraft"], check=False)
+    return out.strip() == "false"
+
+
+def refresh_sums(cfg):
+    """SHA256SUMS again for every file (release-sums.sh), for RPMs attached to
+    a release that is public already. Before that, publish.yml writes it."""
+    return subprocess.run(["bash", str(Path(__file__).with_name("release-sums.sh")), cfg.tag]).returncode == 0
+
+
+def finish(cfg):
+    """Every RPM that will come is attached. A draft goes public (publish.yml,
+    which writes SHA256SUMS). A release that is public already (an optional
+    build attached later) only gets SHA256SUMS for its new files: it is never
+    published again."""
+    if is_public(cfg):
+        ok = refresh_sums(cfg)
+        summary(f"{cfg.tag} is public already, so it is not published again. "
+                + ("SHA256SUMS now lists the new RPMs." if ok else "Updating SHA256SUMS failed: run "
+                   "**Actions, Publish release, Run workflow** with the tag to write it again."))
+    else:
+        start_publish(cfg)
 
 
 def watch(cfg):
@@ -549,7 +721,7 @@ def watch(cfg):
             if complete:
                 after = set(attached)
                 if all_attached:
-                    issue.close("All RPMs are attached", "Every Fedora build is on the release now, so this issue closes.")
+                    issue.close("All RPMs are attached", "Every Fedora and openSUSE build is on the release now, so this issue closes.")
                     summary(f"All RPMs for {cfg.tag} are attached. Done.")
                 else:
                     missing = ", ".join(sorted(n for n in chroots if n not in after))
@@ -558,7 +730,7 @@ def watch(cfg):
                                         f"as a reminder. After a good rebuild, run **Actions, COPR watcher, "
                                         f"Run workflow** with `{cfg.tag}` to attach it and close this."})
                     summary(f"Required RPMs for {cfg.tag} are attached; optional missing: {missing}.")
-                start_publish(cfg)
+                finish(cfg)
                 return 0
 
             states = ", ".join(f"{n}={c['kind']}" for n, c in sorted(chroots.items())) or "no build yet"
@@ -591,11 +763,11 @@ def crashed(cfg):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("trigger", "watch", "crashed"):
+    commands = {"trigger": trigger, "watch": watch, "crashed": crashed, "token": token}
+    if len(argv) < 2 or argv[1] not in commands:
         print(__doc__)
         return 2
-    cfg = Cfg()
-    return {"trigger": trigger, "watch": watch, "crashed": crashed}[argv[1]](cfg)
+    return commands[argv[1]](Cfg())
 
 
 if __name__ == "__main__":

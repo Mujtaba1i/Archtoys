@@ -1,0 +1,96 @@
+# Monthly: a newer meodai/color-names release opens one pull request with data/colornames.csv
+# and the regenerated name index. data/colornames-LICENSE.txt records which release we have.
+
+name: Color names
+
+on:
+  schedule:
+    - cron: "37 5 2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: color-names
+  cancel-in-progress: false
+
+jobs:
+  newest:
+    name: Bring the newest color names
+    # 26.04 like ci.yml's unit-tests: older glibc math builds the index one bit off
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write        # the pull request's branch
+      pull-requests: write   # open the pull request
+      actions: write         # start CI on it
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: color-names-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # color_names.py refuses a tag that isn't like v14.89.0, so it is safe in the URL below
+      - name: Look for a newer release
+        id: check
+        run: |
+          TAG="$(gh api repos/meodai/color-names/releases/latest -q .tag_name)"
+          if [ "$(python3 .github/scripts/color_names.py newer "$TAG")" = true ]; then
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "meodai/color-names $TAG is the recorded release: nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Download and convert it
+        id: update
+        if: steps.check.outputs.tag != ''
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/colornames.csv" \
+            "https://raw.githubusercontent.com/meodai/color-names/$TAG/src/colornames.csv"
+          python3 .github/scripts/color_names.py update "$TAG" "$RUNNER_TEMP/colornames.csv" | tee "$RUNNER_TEMP/summary.txt"
+          echo "names=$(($(wc -l < data/colornames.csv) - 1))" >> "$GITHUB_OUTPUT"
+
+      - name: Install system dependencies
+        if: steps.check.outputs.tag != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxcb-shm0-dev
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        if: steps.check.outputs.tag != ''
+        with:
+          toolchain: stable
+
+      # no rust-cache: this job pushes, so it never builds from a cache (zizmor's cache-poisoning)
+      - name: Regenerate the name index and check it
+        if: steps.check.outputs.tag != ''
+        run: |
+          cargo test --locked write_name_index -- --ignored
+          cargo test --locked name_index
+
+      - name: Open the pull request
+        if: steps.check.outputs.tag != ''
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+          NAMES: ${{ steps.update.outputs.names }}
+        run: |
+          TITLE="FEATURE (Color Picker): color names updated from meodai/color-names $TAG ($NAMES names)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -q -m "$TITLE" data/colornames.csv data/colornames-LICENSE.txt data/names-index.bin data/names-index.txt
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
+          BODY="The Color names workflow found meodai/color-names $TAG newer than our copy: $(cat "$RUNNER_TEMP/summary.txt"). It checked every row, wrote data/colornames.csv, recorded the release in data/colornames-LICENSE.txt and regenerated data/names-index.bin/.txt on Ubuntu 26.04. Merging this ships them with the next release. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          PR="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[].number')"
+          if [ -z "$PR" ]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" --body "$BODY"
+          else
+            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
+          fi
+          # a pull request opened by this workflow's token doesn't start CI by itself
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          echo "meodai/color-names $TAG: the pull request from $BRANCH brings it, CI is running on it." >> "$GITHUB_STEP_SUMMARY"
