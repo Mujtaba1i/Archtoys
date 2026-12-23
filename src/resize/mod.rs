@@ -1,15 +1,13 @@
-//! Image Resizer (v0.9.0), a Micro-toy: resize and convert pictures from the
-//! file manager's right-click menu (`archtoys --resize ACTION FILES`, which
-//! a running copy gets over D-Bus). Turn on installs ImageMagick (with the
-//! password, like Text Extractor's Tesseract) and adds the menus.
+//! Image Resizer, a Micro-toy: resizes and converts pictures from the file manager's menu
+//! (`archtoys --resize ACTION FILES`, passed to a running copy over D-Bus).
 
 pub mod magick;
 pub mod menus;
 
-use crate::{AppWindow, ResizeCustom, ResizePanel, ResizeProgress, Resizer};
-use magick::{Dest, Format, Info, Mode, Size, Spec, Tool, Unit};
+use crate::{AppWindow, ResizeCustom, ResizePanel, ResizeProgress, Resizer, TurnPic};
+use magick::{Dest, Format, Info, Mode, Size, Spec, Tool, Turn, Unit};
 use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -233,7 +231,7 @@ fn start_paths(action: &str, files: Vec<PathBuf>) {
         "panel" => open_panel(files),
         "custom" => open_custom(files),
         id => match quick_spec(id) {
-            Some(spec) => run_job(files, spec, Dest::Beside),
+            Some(spec) => run_job(files, spec, Dest::Beside, Vec::new()),
             None => eprintln!("image resizer: no action called {id}"),
         },
     }
@@ -312,9 +310,209 @@ struct Custom {
     first: Option<Info>,
     folder: Option<PathBuf>,
     total_bytes: u64,
+    /// Turn: the pictures it can read, in the files' order
+    pics: Vec<Pic>,
+    /// the shown row of `pics` (what Slint draws)
+    pic_rows: Rc<VecModel<TurnPic>>,
+    /// each picture's own turn from before "Same turn for all" was switched on
+    before_all: Option<Vec<Turn>>,
+    thumbs_asked: bool,
+    /// the picked picture's big preview (its index in `pics`), not turned
+    preview: Option<(usize, image::RgbaImage)>,
+}
+
+/// A picture in the Turn row.
+struct Pic {
+    /// its place in `Custom::files`
+    file: usize,
+    name: String,
+    info: Info,
+    turn: Turn,
+    /// small, not turned (None while it's made)
+    thumb: Option<image::RgbaImage>,
+}
+
+/// The thumbnails' size, and the preview's (twice the 210 it's shown at, for sharp screens).
+const THUMB_SIDE: u32 = 96;
+const PREVIEW_SIDE: u32 = 420;
+
+fn slint_image(img: &image::RgbaImage) -> slint::Image {
+    slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+}
+
+fn turn_pic(p: &Pic) -> TurnPic {
+    TurnPic {
+        thumb: p.thumb.as_ref().map(|t| slint_image(&p.turn.apply(t))).unwrap_or_default(),
+        name: p.name.clone().into(),
+        turned: p.turn != Turn::default(),
+    }
+}
+
+/// "3000 × 4000": the size as it will be turned.
+fn turned_size(info: &Info, turn: Turn) -> String {
+    let (w, h) = if turn.swaps() { (info.h, info.w) } else { (info.w, info.h) };
+    format!("{w} × {h}")
+}
+
+/// Shows the turns: every thumbnail, the picked picture's name, size and
+/// preview (its thumbnail until the big one is made).
+fn show_turns() {
+    with_custom(|c| {
+        for (i, p) in c.pics.iter().enumerate() {
+            if i < c.pic_rows.row_count() {
+                c.pic_rows.set_row_data(i, turn_pic(p));
+            }
+        }
+    });
+    show_picked();
+}
+
+fn show_picked() {
+    with_custom(|c| {
+        let w = &c.window;
+        let k = (w.get_picked().max(0) as usize).min(c.pics.len().saturating_sub(1));
+        let Some(p) = c.pics.get(k) else { return };
+        w.set_picked_name(p.name.clone().into());
+        w.set_picked_size(turned_size(&p.info, p.turn).into());
+        let big = c.preview.as_ref().filter(|(i, _)| *i == k).map(|(_, img)| img).or(p.thumb.as_ref());
+        w.set_preview(big.map(|img| slint_image(&p.turn.apply(img))).unwrap_or_default());
+    });
+}
+
+/// The thumbnails, once, when Rotate or flip is first switched on (and the pictures are known).
+fn load_thumbs() {
+    let Some((asks, weak)) = with_custom(|c| {
+        if c.thumbs_asked || c.pics.is_empty() || !c.window.get_turn_on() {
+            return None;
+        }
+        c.thumbs_asked = true;
+        let asks: Vec<(PathBuf, String)> = c.pics.iter().map(|p| (c.files[p.file].clone(), p.info.format.clone())).collect();
+        Some((asks, c.window.as_weak()))
+    })
+    .flatten() else {
+        return;
+    };
+    load_preview();
+    let opened = CUSTOM_OPENED.load(Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let Some(tool) = magick::tool() else { return };
+        for (i, (path, format)) in asks.into_iter().enumerate() {
+            // the window was closed: no more
+            if CUSTOM_OPENED.load(Ordering::SeqCst) != opened {
+                return;
+            }
+            let Some(thumb) = magick::thumbnail(tool, &path, &format, THUMB_SIDE) else { continue };
+            let _ = weak.upgrade_in_event_loop(move |_| {
+                with_custom(|c| {
+                    if let Some(p) = c.pics.get_mut(i) {
+                        p.thumb = Some(thumb);
+                        if i < c.pic_rows.row_count() {
+                            c.pic_rows.set_row_data(i, turn_pic(p));
+                        }
+                    }
+                });
+                // the picked one's thumbnail stands in until its big preview comes
+                show_picked();
+            });
+        }
+    });
+}
+
+/// The picked picture's big preview, made off the UI thread.
+fn load_preview() {
+    let Some((k, path, format, weak)) = with_custom(|c| {
+        let k = c.window.get_picked().max(0) as usize;
+        let p = c.pics.get(k)?;
+        if c.preview.as_ref().is_some_and(|(i, _)| *i == k) {
+            return None;
+        }
+        Some((k, c.files[p.file].clone(), p.info.format.clone(), c.window.as_weak()))
+    })
+    .flatten() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let Some(tool) = magick::tool() else { return };
+        let Some(big) = magick::thumbnail(tool, &path, &format, PREVIEW_SIDE) else { return };
+        let _ = weak.upgrade_in_event_loop(move |w| {
+            // still the picked one: shown, else dropped
+            if w.get_picked() == k as i32 {
+                with_custom(|c| c.preview = Some((k, big)));
+                show_turns();
+            }
+        });
+    });
+}
+
+fn turn_toggled(on: bool) {
+    with_custom(|c| c.window.set_turn_on(on));
+    load_thumbs();
+    show_turns();
+}
+
+fn pick(i: i32) {
+    with_custom(|c| c.window.set_picked(i));
+    show_turns();
+    load_preview();
+}
+
+/// A turn button: the picked picture, or every one with Same turn for all.
+fn turn_pressed(button: i32) {
+    with_custom(|c| {
+        let k = c.window.get_picked().max(0) as usize;
+        let all = c.window.get_turn_all();
+        for (i, p) in c.pics.iter_mut().enumerate() {
+            if all || i == k {
+                p.turn = match button {
+                    0 => p.turn.rotate(false),
+                    1 => p.turn.rotate(true),
+                    2 => p.turn.flop(),
+                    _ => p.turn.flip(),
+                };
+            }
+        }
+    });
+    show_turns();
+}
+
+/// Same turn for all: on, every picture takes the picked one's turn. Off, each gets back its own.
+fn turn_all_toggled(on: bool) {
+    with_custom(|c| {
+        c.window.set_turn_all(on);
+        let turns = all_turns(c.pics.iter().map(|p| p.turn).collect(), c.window.get_picked().max(0) as usize, on, &mut c.before_all);
+        for (p, t) in c.pics.iter_mut().zip(turns) {
+            p.turn = t;
+        }
+    });
+    show_turns();
+}
+
+/// The turns after Same turn for all is switched (`before` keeps them while it's on).
+fn all_turns(turns: Vec<Turn>, picked: usize, on: bool, before: &mut Option<Vec<Turn>>) -> Vec<Turn> {
+    if on {
+        let same = turns.get(picked).copied().unwrap_or_default();
+        let n = turns.len();
+        *before = Some(turns);
+        vec![same; n]
+    } else {
+        before.take().filter(|b| b.len() == turns.len()).unwrap_or_else(|| vec![Turn::default(); turns.len()])
+    }
+}
+
+/// Each file's turn for the job (none when Rotate or flip is off: the turns are kept for when it's on again).
+fn job_turns(c: &Custom) -> Vec<Turn> {
+    let mut turns = vec![Turn::default(); c.files.len()];
+    if c.window.get_turn_on() {
+        for p in &c.pics {
+            turns[p.file] = p.turn;
+        }
+    }
+    turns
 }
 
 static ESTIMATE: AtomicU64 = AtomicU64::new(0);
+/// Counts the Custom windows closed: the thumbnails stop for a closed one.
+static CUSTOM_OPENED: AtomicU64 = AtomicU64::new(0);
 
 const UNITS: [Unit; 4] = [Unit::Px, Unit::Percent, Unit::Cm, Unit::In];
 const FORMATS: [Format; 4] = [Format::Keep, Format::Png, Format::Jpg, Format::Webp];
@@ -440,8 +638,8 @@ fn estimate() {
         }
         let Some(tool) = magick::tool() else { return };
         let (format, ext) = magick::out_format(&spec, &info, &first);
-        let out = std::env::temp_dir().join(format!("archtoys-estimate-{}.{ext}", std::process::id()));
-        let made = magick::convert(tool, &spec, &info, &first, &out, &format);
+        let out = std::env::temp_dir().join(format!("archtoys-estimate-{}-{id}.{ext}", std::process::id()));
+        let made = magick::convert(tool, &spec, &info, &first, &out, &format, Turn::default());
         let first_in = std::fs::metadata(&first).map(|m| m.len()).unwrap_or(0).max(1);
         let first_out = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
         let _ = std::fs::remove_file(&out);
@@ -615,9 +813,8 @@ fn custom_preset_list() -> Vec<String> {
     std::iter::once("None".to_string()).chain(names).collect()
 }
 
-/// Custom's two notes (mockup 24): a picture whose name says it isn't one
-/// (left alone), and one named as another picture format (resized). Each is
-/// (the bold start, the rest), empty when no file is like that.
+/// Custom's two notes: a picture whose name says it isn't one (left alone), and one named as
+/// another picture format (resized). Each is (the bold start, the rest), empty when none is.
 /// shortcut: only the first file of each kind is named, list them all if people have many.
 fn notices(files: &[(String, Vec<u8>)]) -> [(String, String); 2] {
     let mut warn = (String::new(), String::new());
@@ -641,6 +838,7 @@ fn notices(files: &[(String, Vec<u8>)]) -> [(String, String); 2] {
 }
 
 fn close_custom() {
+    CUSTOM_OPENED.fetch_add(1, Ordering::SeqCst);
     CUSTOM.with(|c| {
         if let Some(custom) = c.borrow_mut().take() {
             let _ = custom.window.hide();
@@ -676,10 +874,16 @@ fn open_custom(files: Vec<PathBuf>) {
     w.on_save_preset(save_preset);
     w.on_delete_preset(delete_preset);
     w.on_cancel(close_custom);
+    w.on_turn_toggled(turn_toggled);
+    w.on_turn_all_toggled(turn_all_toggled);
+    w.on_pick(pick);
+    w.on_turn(turn_pressed);
     w.on_start(|| {
-        let Some((files, spec, dest)) = with_custom(|c| (c.files.clone(), spec_from(&c.window), dest_from(c))) else { return };
+        let Some((files, spec, dest, turns)) = with_custom(|c| (c.files.clone(), spec_from(&c.window), dest_from(c), job_turns(c))) else {
+            return;
+        };
         close_custom();
-        run_job(files, spec, dest);
+        run_job(files, spec, dest, turns);
     });
     w.window().on_close_requested(|| {
         close_custom();
@@ -690,7 +894,22 @@ fn open_custom(files: Vec<PathBuf>) {
     w.set_dest_text("Next to the originals".into());
     let _ = w.show();
     let weak = w.as_weak();
-    CUSTOM.with(|c| *c.borrow_mut() = Some(Custom { window: w, files: files.clone(), first: None, folder: None, total_bytes }));
+    let pic_rows = Rc::new(VecModel::<TurnPic>::default());
+    w.set_pics(ModelRc::from(pic_rows.clone()));
+    CUSTOM.with(|c| {
+        *c.borrow_mut() = Some(Custom {
+            window: w,
+            files: files.clone(),
+            first: None,
+            folder: None,
+            total_bytes,
+            pics: Vec::new(),
+            pic_rows,
+            before_all: None,
+            thumbs_asked: false,
+            preview: None,
+        })
+    });
 
     // what the pictures are: the first sets the fields, all say if they have metadata
     std::thread::spawn(move || {
@@ -719,8 +938,20 @@ fn open_custom(files: Vec<PathBuf>) {
                 infos.iter().filter(|(_, i)| i.as_ref().is_some_and(|i| i.metadata)).map(|(n, _)| n.clone()).collect();
             w.set_meta_text(metadata_text(&with_meta).into());
             fill_fields(&w, &Spec::default(), first.as_ref());
-            with_custom(|c| c.first = first);
+            let pics: Vec<Pic> = infos
+                .into_iter()
+                .enumerate()
+                .filter_map(|(file, (name, info))| Some(Pic { file, name, info: info?, turn: Turn::default(), thumb: None }))
+                .collect();
+            with_custom(|c| {
+                c.first = first;
+                c.pic_rows.set_vec(pics.iter().map(turn_pic).collect::<Vec<_>>());
+                c.pics = pics;
+            });
             custom_changed();
+            // Rotate or flip may have been switched on before the pictures were known
+            load_thumbs();
+            show_turns();
         });
     });
 }
@@ -793,11 +1024,8 @@ fn format_label(format: &str, quality: Option<u8>) -> String {
 }
 
 /// One picture. Err: why it was skipped.
-/// What a file is (v1.0.0): read from its first bytes, never from its name,
-/// then asked of ImageMagick with that format named. Err (with why) for
-/// anything that isn't a picture, or a picture named like something else
-/// (notes.txt): it is left alone. A picture named as another picture format
-/// is fine, with a note for the notification.
+/// The format comes from its first bytes, never its name: a picture named like a non-picture
+/// (notes.txt) is left alone, one named as another picture format gets a note.
 fn look(tool: Tool, input: &Path) -> Result<(Info, Option<String>), String> {
     let name = file_name(input);
     let head = magick::read_head(input)?;
@@ -813,6 +1041,7 @@ fn one(
     spec: &Spec,
     dest: &Dest,
     input: &Path,
+    turn: Turn,
     on_start: &dyn Fn(String),
 ) -> Result<(u64, u64, PathBuf, Option<String>), String> {
     if input.is_dir() {
@@ -822,12 +1051,13 @@ fn one(
     let (format, ext) = magick::out_format(spec, &info, input);
     let output = magick::out_path(dest, input, &ext, &|p| p.exists());
     let (w, h) = magick::out_size(spec, &info);
+    let (w, h) = if turn.swaps() { (h, w) } else { (w, h) };
     on_start(format!("{} · {w} × {h} · {}", file_name(input), format_label(&format, magick::out_quality(spec, &format))));
     let bytes_in = std::fs::metadata(input).map(|m| m.len()).unwrap_or(0);
     if let Dest::Folder(f) = dest {
         std::fs::create_dir_all(f).map_err(|e| e.to_string())?;
     }
-    magick::convert(tool, spec, &info, input, &output, &format)?;
+    magick::convert(tool, spec, &info, input, &output, &format, turn)?;
     if *dest == Dest::Replace && output != input {
         // a new format: the new picture took the original's place
         let _ = std::fs::remove_file(input);
@@ -836,13 +1066,11 @@ fn one(
     Ok((bytes_in, bytes_out, output, note))
 }
 
-/// A job longer than this shows its progress window. A quicker one shows
-/// nothing but its notification.
+/// A job longer than this shows its progress window, a quicker one only its notification.
 const SHOW_AFTER: Duration = Duration::from_secs(1);
 
 static JOB_NUMBER: AtomicU64 = AtomicU64::new(0);
 
-/// The job is over: its progress window goes.
 fn job_over(number: u64) {
     let _ = slint::invoke_from_event_loop(move || {
         JOBS.with(|j| {
@@ -856,7 +1084,8 @@ fn job_over(number: u64) {
     });
 }
 
-fn run_job(files: Vec<PathBuf>, spec: Spec, dest: Dest) {
+/// `turns`: each file's (Custom's Turn row), empty for none.
+fn run_job(files: Vec<PathBuf>, spec: Spec, dest: Dest, turns: Vec<Turn>) {
     let Ok(w) = ResizeProgress::new() else { return };
     copy_skin!(w);
     let total = files.len();
@@ -915,7 +1144,7 @@ fn run_job(files: Vec<PathBuf>, spec: Spec, dest: Dest) {
                     w.set_fraction(fraction);
                 });
             };
-            match one(tool, &spec, &dest, file, &on_start) {
+            match one(tool, &spec, &dest, file, turns.get(i).copied().unwrap_or_default(), &on_start) {
                 Ok((bytes_in, bytes_out, _, note)) => {
                     t.notes.extend(note);
                     t.done += 1;
@@ -996,6 +1225,21 @@ mod tests {
     }
 
     #[test]
+    fn same_turn_for_all_gives_back_each_own_turn() {
+        let right = Turn::default().rotate(true);
+        let flipped = Turn::default().flip();
+        let mut before = None;
+        let all = all_turns(vec![Turn::default(), right, flipped], 1, true, &mut before);
+        assert_eq!(all, vec![right; 3]);
+        // turned again while all are the same, then switched off: each its own again
+        let all: Vec<Turn> = all.into_iter().map(Turn::flop).collect();
+        assert_eq!(all_turns(all, 1, false, &mut before), vec![Turn::default(), right, flipped]);
+        assert!(before.is_none());
+        // off with nothing kept: not turned
+        assert_eq!(all_turns(vec![right; 2], 0, false, &mut None), vec![Turn::default(); 2]);
+    }
+
+    #[test]
     fn numbers_in_the_fields() {
         assert_eq!(number_text(1920.4, Unit::Px), "1920");
         assert_eq!(number_text(12.50, Unit::Cm), "12.5");
@@ -1004,5 +1248,38 @@ mod tests {
         assert_eq!(parse_number("abc"), 0.0);
         assert_eq!(bytes_text(9_600_000), "9.6 MB");
         assert_eq!(bytes_text(320_400), "320 KB");
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+    use crate::hunt;
+
+    #[test]
+    fn typed_sizes_and_actions_survive_hostile_text() {
+        for text in hunt::texts() {
+            let v = parse_number(&text);
+            assert!(v.is_finite() && v >= 0.0, "{text:?} gave {v}");
+            for unit in UNITS {
+                let _ = parse_number(&number_text(v, unit));
+            }
+            let _ = quick_spec(&text);
+        }
+        for v in [0.0, -1.0, f32::MAX, f32::MIN, f32::INFINITY, f32::NAN, 1e-40] {
+            for unit in UNITS {
+                let _ = number_text(v, unit);
+            }
+        }
+        let names: Vec<String> = hunt::names().iter().map(|n| n.to_string_lossy().into_owned()).collect();
+        let heads: Vec<(String, Vec<u8>)> =
+            hunt::pictures().into_iter().chain(names.iter().map(|n| (n.clone(), b"\x89PNG\r\n\x1a\n".to_vec()))).collect();
+        let _ = (notices(&heads), metadata_text(&names), files_line(&names), skipped_text(&names), bytes_text(u64::MAX));
+        for picked in [0, 1, usize::MAX] {
+            let mut before = Some(vec![Turn::default(); 3]);
+            for on in [true, false, false, true] {
+                let _ = all_turns(vec![Turn { quarters: 3, mirror: true }; 2], picked, on, &mut before);
+            }
+        }
     }
 }

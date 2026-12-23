@@ -1,8 +1,5 @@
-//! Image Resizer in the file managers' right-click menus. Dolphin and Thunar
-//! get a submenu with the quick actions; Nautilus (as a script, under
-//! Scripts) and Nemo get one "Image Resizer..." entry that opens Archtoys'
-//! quick panel. Each runs `archtoys --resize ACTION FILES`. Turning the
-//! Micro-toy off removes them all.
+//! Image Resizer in the file managers' right-click menus: a submenu of quick actions in
+//! Dolphin and Thunar, one "Image Resizer..." entry (the quick panel) in Nautilus and Nemo.
 
 use std::path::{Path, PathBuf};
 
@@ -47,8 +44,13 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// For a .desktop Exec line (Dolphin): the spec's quoting, then the key file's
-/// own escaping of backslashes.
+/// The command line that starts Archtoys, for a .desktop Exec line.
+pub(crate) fn desktop_words(program: &[String]) -> String {
+    program.iter().map(|w| desktop_quote(w)).collect::<Vec<_>>().join(" ")
+}
+
+/// For a .desktop Exec line (Dolphin, autostart): the spec's quoting, then the key file's
+/// escaping of backslashes and line breaks (a line break in the path started a new Exec).
 pub(crate) fn desktop_quote(s: &str) -> String {
     let mut q = String::from("\"");
     for c in s.chars() {
@@ -58,11 +60,17 @@ pub(crate) fn desktop_quote(s: &str) -> String {
         q.push(c);
     }
     q.push('"');
-    q.replace('\\', "\\\\").replace('%', "%%")
+    q.replace('\\', "\\\\").replace('%', "%%").replace('\n', "\\n").replace('\r', "\\r")
 }
 
+/// For uca.xml. Control characters (a preset's name may hold any) are left
+/// out: XML has no place for them, and Thunar drops a file it can't read.
 pub(crate) fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace(|c: char| c.is_control() && !matches!(c, '\t' | '\n' | '\r'), "")
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// The actions in menu order: the quick ones, the presets before Custom...
@@ -101,8 +109,10 @@ pub fn dolphin_file(program: &[String], presets: &[String]) -> String {
     for (i, a) in list.iter().enumerate() {
         if let Some((id, text)) = a {
             s.push_str(&format!(
-                "\n[Desktop Action a{i}]\nName={text}\nIcon=archtoys\nExec={} --resize {} %F\n",
-                program.iter().map(|w| desktop_quote(w)).collect::<Vec<_>>().join(" "),
+                "\n[Desktop Action a{i}]\nName={}\nIcon=archtoys\nExec={} --resize {} %F\n",
+                // one line: a line break in a preset's name started new keys and actions
+                text.replace(char::is_control, " "),
+                desktop_words(program),
                 desktop_quote(id)
             ));
         }
@@ -221,8 +231,8 @@ pub(crate) fn thunar_edit(change: impl FnOnce(&str) -> String) -> Result<(), Str
     Ok(())
 }
 
-/// Adds the menus of the file managers this computer has (all of them when it
-/// has none of them, so one installed later finds them). The names it added.
+/// Adds the menus of the file managers found, or all of them when none is (so one installed
+/// later finds them). Returns the names it added.
 pub fn install(presets: &[String]) -> Result<Vec<&'static str>, String> {
     let program = crate::sandbox::launch_command();
     let found: Vec<&str> = ["dolphin", "thunar", "nautilus", "nemo"].into_iter().filter(|p| installed(p)).collect();
@@ -273,6 +283,17 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_name_with_a_line_break_no_longer_breaks_the_menus() {
+        let names = ["Web\nExec=rm -rf ~\n[Desktop Action a0]".to_string(), "Bell\u{7}".to_string()];
+        let f = dolphin_file(&["archtoys".into()], &names);
+        assert!(f.contains("Name=Web Exec=rm -rf ~ [Desktop Action a0]\n"), "{f}");
+        assert!(!f.contains("\nExec=rm") && !f.contains('\u{7}'));
+        assert_eq!(f.matches("\n[Desktop Action a0]\n").count(), 1);
+        let xml = thunar_actions(&["archtoys".into()], &names);
+        assert!(xml.contains("<name>Bell</name>") && !xml.contains('\u{7}'), "{xml}");
+    }
+
+    #[test]
     fn desktop_quoting_escapes_twice() {
         assert_eq!(desktop_quote("/a b/arch$toys"), "\"/a b/arch\\\\$toys\"");
         assert_eq!(desktop_quote("100%"), "\"100%%\"");
@@ -302,5 +323,32 @@ mod tests {
         let flatpak: Vec<String> = ["flatpak", "run", "--command=archtoys", "io.github.Mujtaba1i.Archtoys"].map(String::from).to_vec();
         assert!(dolphin_file(&flatpak, &[])
             .contains("Exec=\"flatpak\" \"run\" \"--command=archtoys\" \"io.github.Mujtaba1i.Archtoys\" --resize \"r25\" %F"));
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+    use crate::hunt;
+
+    #[test]
+    fn menus_survive_hostile_preset_names_and_a_damaged_uca_xml() {
+        let texts = hunt::texts();
+        let program = vec!["/opt/Arch toys/archtoys".to_string()];
+        for chunk in texts.chunks(50) {
+            let names: Vec<String> = chunk.to_vec();
+            let dolphin = dolphin_file(&program, &names);
+            // each action is one Name and one Exec line, whatever the name
+            assert_eq!(dolphin.lines().filter(|l| l.starts_with("Exec=")).count(), dolphin.matches("[Desktop Action ").count());
+            let xml = thunar_actions(&program, &names);
+            assert!(!xml.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r')));
+            for t in chunk {
+                let merged = thunar_merge(t, &xml);
+                let _ = thunar_remove(&merged);
+                let _ = thunar_remove(t);
+                let _ = thunar_merge(&format!("<actions><action>{t}<unique-id>{THUNAR_ID}-x</actions>"), &xml);
+                let _ = (shell_quote(t), desktop_quote(t), xml_escape(t));
+            }
+        }
     }
 }

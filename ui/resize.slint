@@ -1,8 +1,7 @@
-// Image Resizer (v0.9.0), a Micro-toy used from the file manager's
-// right-click menu. Rust (src/resize/) does the work with ImageMagick. Here:
-// the Turn on dialog on Home, the quick panel (Nautilus, Nemo), the Custom...
-// window and the progress window that ends with a summary.
-import { Skin, CardButton, Segmented } from "common.slint";
+// Image Resizer, a Micro-toy from the file manager's right-click menu. Rust (src/resize/) does
+// the work with ImageMagick. Here: the Turn on dialog on Home, the quick panel (Nautilus, Nemo),
+// the Custom... window and the progress window that ends with a summary.
+import { Skin, CardButton, Segmented, Switch } from "common.slint";
 
 // Home's switch and its Turn on dialog (the main window's copy).
 export global Resizer {
@@ -458,6 +457,13 @@ component PresetPicker inherits Rectangle {
     }
 }
 
+// A picture in Custom's Turn row: its thumbnail (turned as chosen) and whether it's turned.
+export struct TurnPic {
+    thumb: image,
+    name: string,
+    turned: bool,
+}
+
 // A label at the left of a row of the settings (78 wide).
 component RowLabel inherits Text {
     width: 78px;
@@ -512,6 +518,15 @@ export component ResizeCustom inherits Window {
     in-out property <bool> naming-preset;
     in-out property <string> preset-name;
     in property <string> error;
+    // Turn: rotate or flip, each picture or all the same
+    in-out property <bool> turn-on;
+    in-out property <bool> turn-all;
+    in property <[TurnPic]> pics;
+    in property <int> picked;
+    in property <image> preview;
+    // "beach.jpg" and "3000 × 4000", as it will be turned
+    in property <string> picked-name;
+    in property <string> picked-size;
 
     callback unit-picked(int);
     callback width-edited();
@@ -524,6 +539,11 @@ export component ResizeCustom inherits Window {
     callback save-preset();
     callback start();
     callback cancel();
+    callback turn-toggled(bool);
+    callback turn-all-toggled(bool);
+    callback pick(int);
+    // 0 rotate left, 1 rotate right, 2 flip sideways, 3 flip upside down
+    callback turn(int);
 
     FocusScope {
         key-pressed(event) => {
@@ -641,6 +661,131 @@ export component ResizeCustom inherits Window {
                             fill: true;
                             tall: 38px;
                             picked(i) => { root.mode = i; root.changed(); }
+                        }
+                    }
+                }
+
+                // turn: rotate or flip, nothing changes until Resize
+                HorizontalLayout {
+                    spacing: 14px;
+                    RowLabel { text: "Turn"; y: 10px; height: 18px; }
+                    VerticalLayout {
+                        spacing: 10px;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            height: 38px;
+                            Text {
+                                text: "Rotate or flip";
+                                color: root.turn-on ? Skin.text-main : Skin.text-muted;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Switch { label: "Rotate or flip"; checked: root.turn-on; toggled(on) => { root.turn-toggled(on); } }
+                            }
+                        }
+                        if root.turn-on : VerticalLayout {
+                            spacing: 10px;
+                            // the picked picture, turned as chosen
+                            Rectangle {
+                                height: 220px;
+                                border-radius: 10px;
+                                background: Skin.bg-color;
+                                border-width: 1px;
+                                border-color: Skin.border;
+                                Image { source: root.preview; width: 210px; height: 210px; image-fit: contain; }
+                            }
+                            // the pictures (sideways when more than fit), then the picked one's name and size
+                            Rectangle {
+                                height: 48px;
+                                property <length> all-wide: root.pics.length * 74px - 10px;
+                                property <length> strip: Math.max(0px, Math.min(self.all-wide, self.width - 150px));
+                                // 6 more above and right: the turned mark sticks out there
+                                Flickable {
+                                    x: 0;
+                                    y: -6px;
+                                    width: parent.strip + 6px;
+                                    height: 54px;
+                                    content-width: parent.all-wide + 6px;
+                                    content-height: 54px;
+                                    for pic[i] in root.pics : Rectangle {
+                                        x: i * 74px;
+                                        y: 6px;
+                                        width: 64px;
+                                        height: 48px;
+                                        border-radius: 8px;
+                                        background: Skin.bg-color;
+                                        border-width: 1.5px;
+                                        border-color: i == root.picked ? Skin.aurora-accent : Skin.border-strong;
+                                        accessible-role: button;
+                                        accessible-label: "Show " + pic.name + (pic.turned ? ", turned" : "");
+                                        accessible-action-default => { root.pick(i); }
+                                        Image { source: pic.thumb; width: 40px; height: 40px; image-fit: contain; }
+                                        TouchArea { clicked => { root.pick(i); } }
+                                        if pic.turned : Rectangle {
+                                            x: parent.width - 12px;
+                                            y: -6px;
+                                            width: 18px;
+                                            height: 18px;
+                                            border-radius: 9px;
+                                            background: Skin.aurora-accent;
+                                            Image { source: @image-url("turned.svg"); width: 10px; height: 10px; colorize: Skin.pick(#16171a, #ffffff); }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    x: parent.strip + 10px;
+                                    width: parent.width - parent.strip - 10px;
+                                    Text {
+                                        text: root.picked-name == "" ? "" : root.picked-name + ", ";
+                                        color: Skin.text-muted;
+                                        font-size: 13px;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: root.picked-size;
+                                        color: Skin.text-muted;
+                                        font-family: Skin.mono;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            // the mockup's grid: two by two, 8 apart, each button as wide as half
+                            GridLayout {
+                                spacing: 8px;
+                                Row {
+                                    Rectangle { height: 40px; CardButton { width: parent.width; text: "Rotate left"; icon: @image-url("rotate-left.svg"); clicked => { root.turn(0); } } }
+                                    Rectangle { height: 40px; CardButton { width: parent.width; text: "Rotate right"; icon: @image-url("rotate-right.svg"); clicked => { root.turn(1); } } }
+                                }
+                                Row {
+                                    Rectangle { height: 40px; CardButton { width: parent.width; text: "Flip sideways"; icon: @image-url("flip-sideways.svg"); clicked => { root.turn(2); } } }
+                                    Rectangle { height: 40px; CardButton { width: parent.width; text: "Flip upside down"; icon: @image-url("flip-upside-down.svg"); clicked => { root.turn(3); } } }
+                                }
+                            }
+                            if root.pics.length > 1 : HorizontalLayout {
+                                height: 38px;
+                                Text {
+                                    text: "Same turn for all " + root.count + " pictures";
+                                    color: Skin.text-main;
+                                    font-size: 14px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Switch {
+                                        label: "Same turn for all " + root.count + " pictures";
+                                        checked: root.turn-all;
+                                        toggled(on) => { root.turn-all-toggled(on); }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
