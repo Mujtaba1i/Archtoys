@@ -167,6 +167,15 @@ jobs:
           bash .github/scripts/apt-cached.sh xvfb x11-xserver-utils xdotool feh picom dbus openbox xclip python3-xlib python3-pil python3-gi imagemagick \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core fonts-noto-core fonts-liberation2 tesseract-ocr
 
+      # bytes and memory, not time: the same on every run, so it can fail a pull request
+      - name: Startup budget (what starting reads and keeps, against the latest release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/latest"
+          gh release download --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -O - | tar xz -C "$RUNNER_TEMP/latest" archtoys
+          xvfb-run -a bash .github/scripts/startup-budget.sh bin/archtoys "$RUNNER_TEMP/latest/archtoys"
+
       # made-up releases here, real updates of each install are checked after a release (package-check)
       - name: Update check
         run: bash .github/scripts/update-check-test.sh bin/archtoys
