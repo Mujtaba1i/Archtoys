@@ -4,8 +4,8 @@ bench.sh in it, measuring only what Wayland changes (idle CPU and wakeups,
 memory, threads). The X11 machines measure the rest, and the table puts them
 all together.
 
-    DESKTOP=kde python3 bench_desktop.py NEW OLD [OLDER]
-    DESKTOP=gnome E2E_SCRIPT=bench_desktop.py bash gnome-e2e.sh NEW OLD [OLDER]
+    DESKTOP=kde python3 bench_desktop.py NEW OLD [OLDER [OLDEST]]
+    DESKTOP=gnome E2E_SCRIPT=bench_desktop.py bash gnome-e2e.sh NEW OLD [OLDER [OLDEST]]
 
 SAVE (where the runs go) and the labels come from the environment, as for bench.sh.
 """

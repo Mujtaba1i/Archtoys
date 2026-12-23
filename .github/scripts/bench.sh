@@ -5,6 +5,7 @@
 #   bash .github/scripts/bench.sh               # ./target/release/archtoys vs /usr/bin/archtoys
 #   bash .github/scripts/bench.sh NEW OLD       # any two binaries (OLD is optional)
 #   bash .github/scripts/bench.sh NEW OLD OLDER # three: this release and the two before it
+#   bash .github/scripts/bench.sh NEW OLD OLDER OLDEST  # four: and the three before it (v1.2.1)
 #   RUNS=5 bash .github/scripts/bench.sh        # runs per binary (default 3)
 #   SEARCH=1 bash .github/scripts/bench.sh      # also the search speed (archtoys --search-speed on the new build)
 #   LEAK=50 bash .github/scripts/bench.sh       # the leak test: 50 picks, text captures and measures in one run (0: off)
@@ -21,9 +22,11 @@ set -u
 NEW=${1:-./target/release/archtoys}
 OLD=${2:-/usr/bin/archtoys}
 OLDER=${3:-}
+OLDEST=${4:-}
 NEW_LABEL=${NEW_LABEL:-this build}
 OLD_LABEL=${OLD_LABEL:-installed}
 OLDER_LABEL=${OLDER_LABEL:-older}
+OLDEST_LABEL=${OLDEST_LABEL:-oldest}
 # DESKTOP names a Wayland desktop's runs (kde, gnome). ONLY_WAYLAND=1 measures only those
 # (bench_desktop.py, headless KWin or GNOME Shell): the X11 machines do the rest.
 DESKTOP=${DESKTOP:-wl}
@@ -59,6 +62,10 @@ thread_switches() {
 }
 kb() { awk -v k="$2" '$1 == k":" {print $2}' "/proc/$1/$3" 2>/dev/null; }
 
+# each build its own cache folder: v1.2.1 deletes the color index v1.2.0 unpacked there, so
+# with one shared folder v1.2.0 unpacked it again at every start and measured slower than it is
+cache_of() { echo "$OUT/cache-$(printf %s "$1" | cksum | cut -d" " -f1)"; }
+
 # One run. Prints: window_ms startup_cpu_ms idle_cpu(tenths of %) rss_kb pss_kb threads own_kb
 # disk_read_kb peak_kb wakeups_per_s busiest_thread_wakeups_per_s busiest_thread (-1: not measured)
 # mode wayland is untimed: Wayland hides windows from other apps, so x11 (or XWayland) is timed.
@@ -66,8 +73,8 @@ FAILED_RUN="-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -"
 run_once() {
   local bin=$1 mode=$2 pid t0 window=-1 i c_start c0 c1 w0 w1 read t_0 t_1 busiest
   t0=$(now_ms)
-  if [ "$mode" = x11 ]; then env -u WAYLAND_DISPLAY "$bin" >"$OUT/app.log" 2>&1 &
-  else "$bin" >"$OUT/app.log" 2>&1 &
+  if [ "$mode" = x11 ]; then env -u WAYLAND_DISPLAY XDG_CACHE_HOME="$(cache_of "$bin")" "$bin" >"$OUT/app.log" 2>&1 &
+  else XDG_CACHE_HOME="$(cache_of "$bin")" "$bin" >"$OUT/app.log" 2>&1 &
   fi
   pid=$!
   if [ "$mode" = x11 ]; then
@@ -169,7 +176,7 @@ pick() {
       bin=${BIN[$key]}
       echo "   $key, pick $r of $PICKS" >&2
       t0=$(now_ms); shown=-1
-      env -u WAYLAND_DISPLAY "$bin" --pick >"$OUT/app.log" 2>&1 & pid=$!
+      env -u WAYLAND_DISPLAY XDG_CACHE_HOME="$(cache_of "$bin")" "$bin" --pick >"$OUT/app.log" 2>&1 & pid=$!
       for i in $(seq 1 500); do
         xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && { shown=$(( $(now_ms) - t0 )); break; }
         kill -0 "$pid" 2>/dev/null || break
@@ -254,7 +261,7 @@ resize_batch() {
       rm -f "$dir"/*-resized.png
       echo "   $key, Image Resizer on $RESIZE_FILES pictures, $r of 3" >&2
       t0=$(now_ms); ms=-1
-      env -u WAYLAND_DISPLAY "$bin" --resize r50 "${files[@]}" >"$OUT/app.log" 2>&1 & pid=$!
+      env -u WAYLAND_DISPLAY XDG_CACHE_HOME="$(cache_of "$bin")" "$bin" --resize r50 "${files[@]}" >"$OUT/app.log" 2>&1 & pid=$!
       for i in $(seq 1 12000); do  # up to 2 minutes
         done_n=$(find "$dir" -maxdepth 1 -name '*-resized.png' | wc -l)
         [ "$done_n" -ge "$RESIZE_FILES" ] && { ms=$(( $(now_ms) - t0 )); break; }
@@ -406,7 +413,7 @@ leak() {
     mkdir -p "$home/.config/archtoys-color-picker"
     echo '{"text_enabled": true, "last_page": 1}' > "$home/.config/archtoys-color-picker/config.json"
     echo "   $key, leak test: $LEAK picks, text captures and measures (a few minutes)" >&2
-    env -u WAYLAND_DISPLAY HOME="$home" "$bin" >"$OUT/app.log" 2>&1 & pid=$!
+    env -u WAYLAND_DISPLAY XDG_CACHE_HOME="$(cache_of "$bin")" HOME="$home" "$bin" >"$OUT/app.log" 2>&1 & pid=$!
     for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys$' >/dev/null 2>&1 && break; sleep 0.01; done
     sleep 3
     line="$(kb "$pid" VmRSS status || echo -1)"
@@ -462,7 +469,7 @@ used() {
       bin=${BIN[$key]}
       echo "   $key, used like a person would $r of $PICKS" >&2
       start=$(now_ms); window=-1
-      env -u WAYLAND_DISPLAY HOME="$home" "$bin" >"$OUT/app.log" 2>&1 & pid=$!
+      env -u WAYLAND_DISPLAY XDG_CACHE_HOME="$(cache_of "$bin")" HOME="$home" "$bin" >"$OUT/app.log" 2>&1 & pid=$!
       for i in $(seq 1 500); do
         xdotool search --onlyvisible --name '^Archtoys$' >/dev/null 2>&1 && { window=$(( $(now_ms) - start )); break; }
         kill -0 "$pid" 2>/dev/null || break
@@ -508,7 +515,7 @@ idle_long() {
   for key in "$@"; do
     bin=${BIN[$key]}
     echo "   $key, 2 minutes idle" >&2
-    env -u WAYLAND_DISPLAY "$bin" >"$OUT/app.log" 2>&1 & pid=$!
+    env -u WAYLAND_DISPLAY XDG_CACHE_HOME="$(cache_of "$bin")" "$bin" >"$OUT/app.log" 2>&1 & pid=$!
     for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys$' >/dev/null 2>&1 && break; sleep 0.01; done
     sleep 120
     echo "$(kb "$pid" VmRSS status || echo -1) $(awk '$1 == "write_bytes:" { print int($2 / 1024) }' "/proc/$pid/io" 2>/dev/null || echo -1)" > "$OUT/$key.idle2"
@@ -545,7 +552,7 @@ fourk() {
       at_least "$bin" 0.7.4 || continue  # first with the Screen Ruler
       echo "   $key, 4K measure $r of $PICKS" >&2
       t0=$(now_ms); shown=-1
-      env -u WAYLAND_DISPLAY DISPLAY="$display" "$bin" --measure >"$OUT/app.log" 2>&1 & pid=$!
+      env -u WAYLAND_DISPLAY XDG_CACHE_HOME="$(cache_of "$bin")" DISPLAY="$display" "$bin" --measure >"$OUT/app.log" 2>&1 & pid=$!
       for i in $(seq 1 1000); do
         DISPLAY="$display" xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && { shown=$(( $(now_ms) - t0 )); break; }
         kill -0 "$pid" 2>/dev/null || break
@@ -580,14 +587,16 @@ rename_speed() {
 }
 get() { cat "$OUT/$1.$2"; }
 
-declare -A BIN=([new]="$NEW" [old]="$OLD" [older]="$OLDER" [new-wl]="$NEW" [old-wl]="$OLD" [older-wl]="$OLDER")
-label_of() { case $1 in older*) echo "$OLDER_LABEL" ;; old*) echo "$OLD_LABEL" ;; *) echo "$NEW_LABEL" ;; esac; }
+declare -A BIN=([new]="$NEW" [old]="$OLD" [older]="$OLDER" [oldest]="$OLDEST" [new-wl]="$NEW" [old-wl]="$OLD" [older-wl]="$OLDER" [oldest-wl]="$OLDEST")
+label_of() { case $1 in oldest*) echo "$OLDEST_LABEL" ;; older*) echo "$OLDER_LABEL" ;; old*) echo "$OLD_LABEL" ;; *) echo "$NEW_LABEL" ;; esac; }
 if [ -n "$FROM" ]; then
   IFS=: read -r -a DIRS <<< "$FROM"
   for d in "${DIRS[@]}"; do [ -d "$d" ] || die "no saved runs in $d"; done
   HAVE_OLD=0; [ -f "${DIRS[0]}/old.runs" ] && HAVE_OLD=1
   HAVE_OLDER=0; [ "$HAVE_OLD" = 1 ] && [ -f "${DIRS[0]}/older.runs" ] && HAVE_OLDER=1
+  HAVE_OLDEST=0; [ "$HAVE_OLDER" = 1 ] && [ -f "${DIRS[0]}/oldest.runs" ] && HAVE_OLDEST=1
   KEYS=(new); [ "$HAVE_OLD" = 1 ] && KEYS=(new old); [ "$HAVE_OLDER" = 1 ] && KEYS=(new old older)
+  [ "$HAVE_OLDEST" = 1 ] && KEYS+=(oldest)
   : > "$OUT/outliers"
   # the Wayland desktops that saved runs (new-kde.runs...)
   DESKTOPS=($(for d in "${DIRS[@]}"; do ls "$d" 2>/dev/null; done | sed -n 's/^new-\(.*\)\.runs$/\1/p' | sort -u))
@@ -611,7 +620,10 @@ else
   if [ -x "$OLD" ] && [ "$(readlink -f "$OLD")" != "$(readlink -f "$NEW")" ]; then HAVE_OLD=1; fi
   HAVE_OLDER=0
   if [ "$HAVE_OLD" = 1 ] && [ -n "$OLDER" ] && [ -x "$OLDER" ] && [ "$(readlink -f "$OLDER")" != "$(readlink -f "$OLD")" ]; then HAVE_OLDER=1; fi
+  HAVE_OLDEST=0
+  if [ "$HAVE_OLDER" = 1 ] && [ -n "$OLDEST" ] && [ -x "$OLDEST" ] && [ "$(readlink -f "$OLDEST")" != "$(readlink -f "$OLDER")" ]; then HAVE_OLDEST=1; fi
   KEYS=(new); [ "$HAVE_OLD" = 1 ] && KEYS=(new old); [ "$HAVE_OLDER" = 1 ] && KEYS=(new old older)
+  [ "$HAVE_OLDEST" = 1 ] && KEYS+=(oldest)
   DESKTOPS=()
   if [ "$ONLY_WAYLAND" = 1 ]; then
     [ -n "${WAYLAND_DISPLAY:-}" ] || die "ONLY_WAYLAND=1 but no WAYLAND_DISPLAY"
@@ -674,7 +686,11 @@ warn_if_worse() {
 row() { # name formatter metric [key-suffix]
   local s=${4:-} n o r
   n=$(get "new$s" "$3")
-  if [ "$HAVE_OLDER" = 1 ]; then
+  if [ "$HAVE_OLDEST" = 1 ]; then
+    o=$(get "old$s" "$3"); r=$(get "older$s" "$3" 2>/dev/null || echo -1); local t
+    t=$(get "oldest$s" "$3" 2>/dev/null || echo -1)
+    echo "| $1 | $($2 "$n") | $($2 "$o") | $($2 "$r") | $($2 "$t") | $(change "$n" "$o") |"
+  elif [ "$HAVE_OLDER" = 1 ]; then
     o=$(get "old$s" "$3"); r=$(get "older$s" "$3" 2>/dev/null || echo -1)
     echo "| $1 | $($2 "$n") | $($2 "$o") | $($2 "$r") | $(change "$n" "$o") |"
   elif [ "$HAVE_OLD" = 1 ]; then o=$(get "old$s" "$3"); echo "| $1 | $($2 "$n") | $($2 "$o") | $(change "$n" "$o") |"
@@ -683,7 +699,9 @@ row() { # name formatter metric [key-suffix]
 }
 
 {
-  if [ "$HAVE_OLDER" = 1 ]; then
+  if [ "$HAVE_OLDEST" = 1 ]; then
+    echo "| $COLD cold starts, $RUNS warm runs | $NEW_LABEL | $OLD_LABEL | $OLDER_LABEL | $OLDEST_LABEL | change (vs $OLD_LABEL) |"; echo "|---|---|---|---|---|---|"
+  elif [ "$HAVE_OLDER" = 1 ]; then
     echo "| $COLD cold starts, $RUNS warm runs | $NEW_LABEL | $OLD_LABEL | $OLDER_LABEL | change (vs $OLD_LABEL) |"; echo "|---|---|---|---|---|"
   elif [ "$HAVE_OLD" = 1 ]; then
     echo "| $COLD cold starts, $RUNS warm runs | $NEW_LABEL | $OLD_LABEL | change |"; echo "|---|---|---|---|"
@@ -761,7 +779,7 @@ row() { # name formatter metric [key-suffix]
 
 # A build whose window never showed: say what it printed (missing library, no font, crash).
 FAILED=()
-for key in new old older; do
+for key in new old older oldest; do
   [ -f "$OUT/$key.window" ] && [ "$(get "$key" window_first)" -lt 0 ] && [ "$(get "$key" window)" -lt 0 ] || continue
   label=$(label_of "$key")
   if [ "$(get "$key" rss)" -lt 0 ]; then
@@ -790,6 +808,49 @@ if [ "$HAVE_OLD" = 1 ]; then
   fi
   warn_if_worse "4K Screen Ruler peak memory" "$(get new fourk_peak)" "$(get old fourk_peak)" 10 20480 "$(mb "$(get old fourk_peak)")" "$(mb "$(get new fourk_peak)")"
 fi
+# slow drift: each row can stay under its own limit while nearly all of them get worse
+# (v1.2.0 was +4 to +13% on almost every row and warned of nothing)
+declare -A DRIFT=([window_first]="cold start" [window]="warm start" [startup_first]="start CPU, cold"
+  [startup]="start CPU, warm" [read_first]="disk read" [rss]="memory" [pss]="memory (PSS)" [own]="own memory"
+  [peak]="peak while starting" [pick]="pick" [pick_peak]="pick peak" [pick_after]="memory after a pick"
+  [text]="Text Extractor" [text_peak]="Text Extractor peak" [resize_peak]="Image Resizer peak" [idle2_rss]="memory after 2 minutes")
+drift() { # drift old|older LABEL: more than half the measured rows, each 3% or more worse
+  local against=$1 worse=0 total=0 names=() k
+  for k in "${!DRIFT[@]}"; do
+    [ -f "$OUT/new.$k" ] && [ -f "$OUT/$against.$k" ] || continue
+    awk -v n="$(get new "$k")" -v o="$(get "$against" "$k")" 'BEGIN { exit !(n >= 0 && o > 0) }' || continue
+    total=$((total + 1))
+    if awk -v n="$(get new "$k")" -v o="$(get "$against" "$k")" 'BEGIN { exit !(n >= o * 1.03) }'; then
+      worse=$((worse + 1))
+      names+=("${DRIFT[$k]}")
+    fi
+  done
+  if [ "$total" -ge 6 ] && [ $((worse * 2)) -gt "$total" ]; then
+    local list
+    list=$(printf '%s, ' "${names[@]}")
+    WARNINGS+=("Slow drift against $2: $worse of $total time and memory rows are 3% or more worse (${list%, })")
+  fi
+}
+[ "$HAVE_OLD" = 1 ] && drift old "$OLD_LABEL"
+[ -f "$OUT/older.rss" ] && drift older "$OLDER_LABEL"
+[ -f "$OUT/oldest.rss" ] && drift oldest "$OLDEST_LABEL"
+# a steady climb: worse in every release (each step 1% or more) and 5% or more in all. One step at a
+# time stays under every limit, so only the releases side by side show it
+climb() {
+  local k v keys=(oldest older old new) vals rows=()
+  for k in "${!DRIFT[@]}"; do
+    vals=()
+    for v in "${keys[@]}"; do [ -f "$OUT/$v.$k" ] && vals+=("$(get "$v" "$k")"); done
+    [ ${#vals[@]} -ge 3 ] || continue
+    awk -v l="${vals[*]}" 'BEGIN { n = split(l, a, " "); for (i = 1; i <= n; i++) if (a[i] <= 0) exit 1
+      for (i = 2; i <= n; i++) if (a[i] < a[i - 1] * 1.01) exit 1; exit !(a[n] >= a[1] * 1.05) }' || continue
+    rows+=("${DRIFT[$k]} ($(echo "${vals[*]}" | sed 's/ / > /g'))")
+  done
+  [ ${#rows[@]} -eq 0 ] && return
+  local first=$OLDEST_LABEL; [ -f "$OUT/oldest.rss" ] || first=$OLDER_LABEL
+  WARNINGS+=("Climbing every release since $first: $(printf '%s, ' "${rows[@]}" | sed 's/, $//')")
+}
+climb
 # goal: under 100 MB while idle
 if [ "$(get new rss)" -gt 102400 ]; then
   WARNINGS+=("Memory (RSS) of $NEW_LABEL is $(mb "$(get new rss)"), above the 100 MB goal")
@@ -836,10 +897,10 @@ fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
     if [ ${#WARNINGS[@]} -eq 0 ]; then
-      echo "<details><summary>✅ Benchmark: $NEW_LABEL vs $OLD_LABEL$([ "$HAVE_OLDER" = 1 ] && echo " and $OLDER_LABEL"), no big changes (click to see the numbers)</summary>"
+      echo "<details><summary>✅ Benchmark: $NEW_LABEL vs $OLD_LABEL$([ "$HAVE_OLDER" = 1 ] && echo ", $OLDER_LABEL")$([ "$HAVE_OLDEST" = 1 ] && echo ", $OLDEST_LABEL"), no big changes (click to see the numbers)</summary>"
       echo; cat "$OUT/table.md"; echo; echo "</details>"
     else
-      echo "### ⚠️ Benchmark: $NEW_LABEL vs $OLD_LABEL$([ "$HAVE_OLDER" = 1 ] && echo " and $OLDER_LABEL")"
+      echo "### ⚠️ Benchmark: $NEW_LABEL vs $OLD_LABEL$([ "$HAVE_OLDER" = 1 ] && echo ", $OLDER_LABEL")$([ "$HAVE_OLDEST" = 1 ] && echo ", $OLDEST_LABEL")"
       echo; cat "$OUT/table.md"; echo
     fi
     for w in "${WARNINGS[@]}"; do echo "- ⚠️ $w"; done

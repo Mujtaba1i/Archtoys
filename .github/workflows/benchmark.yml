@@ -43,24 +43,25 @@ jobs:
             libgl1 libegl1 libwayland-client0 libwayland-egl1 libfontconfig1 fonts-dejavu-core libgl1-mesa-dri \
             xvfb xdotool tesseract-ocr time python3-xlib imagemagick >/dev/null   # tesseract, time: text extraction rows, imagemagick: Image Resizer rows, python3-xlib: leak test
 
-      - name: Download this release and the one before
+      - name: Download this release and the three before
         id: get
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          read -r prev older < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
+          read -r prev older oldest < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
             --json tagName -q '.[].tagName' | { cat; echo "$TAG"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { o = p; p = $0 } END { print p, o }')
+            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { q = o; o = p; p = $0 } END { print p, o, q }')
           if [ -z "$prev" ]; then
             echo "No earlier release to compare with." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          for t in "$TAG" "$prev" $older; do
+          for t in "$TAG" "$prev" $older $oldest; do
             mkdir -p "$RUNNER_TEMP/$t"
             gh release download "$t" --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -O - | tar xz -C "$RUNNER_TEMP/$t" archtoys
           done
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
           echo "older=$older" >> "$GITHUB_OUTPUT"
+          echo "oldest=$oldest" >> "$GITHUB_OUTPUT"
 
       - name: Benchmark (10 times each, the builds taking turns, then the leak test and 4K)
         if: steps.get.outputs.prev != ''
@@ -68,6 +69,7 @@ jobs:
           NEW_LABEL: ${{ inputs.tag }}
           OLD_LABEL: ${{ steps.get.outputs.prev }}
           OLDER_LABEL: ${{ steps.get.outputs.older }}
+          OLDEST_LABEL: ${{ steps.get.outputs.oldest }}
           COLD: 10
           RUNS: 10
           PICKS: 10
@@ -76,11 +78,11 @@ jobs:
           FOURK: 1
         run: |
           mkdir -p bench
-          printf 'NEW_LABEL=%q\nOLD_LABEL=%q\nOLDER_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" "$OLDER_LABEL" > bench/labels.env
+          printf 'NEW_LABEL=%q\nOLD_LABEL=%q\nOLDER_LABEL=%q\nOLDEST_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" "$OLDER_LABEL" "$OLDEST_LABEL" > bench/labels.env
           # this machine's table goes to its log, the summary gets both machines' table
           env -u GITHUB_STEP_SUMMARY SAVE="$PWD/bench" xvfb-run -a -s "-screen 0 1280x1024x24" \
             bash .github/scripts/bench.sh "$RUNNER_TEMP/$TAG/archtoys" "$RUNNER_TEMP/$OLD_LABEL/archtoys" \
-              ${OLDER_LABEL:+"$RUNNER_TEMP/$OLDER_LABEL/archtoys"}
+              ${OLDER_LABEL:+"$RUNNER_TEMP/$OLDER_LABEL/archtoys"} ${OLDEST_LABEL:+"$RUNNER_TEMP/$OLDEST_LABEL/archtoys"}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.get.outputs.prev != ''
@@ -103,42 +105,45 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download this release and the two before
+      - name: Download this release and the three before
         id: get
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          read -r prev older < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
+          read -r prev older oldest < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
             --json tagName -q '.[].tagName' | { cat; echo "$TAG"; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { o = p; p = $0 } END { print p, o }')
+            | sort -V -u | awk -v t="$TAG" '$0 == t { exit } { q = o; o = p; p = $0 } END { print p, o, q }')
           [ -n "$prev" ] || { echo "No earlier release to compare with."; exit 0; }
-          for t in "$TAG" "$prev" $older; do
+          for t in "$TAG" "$prev" $older $oldest; do
             mkdir -p "bench-bin/$t"
             gh release download "$t" --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -O - | tar xz -C "bench-bin/$t" archtoys
           done
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
           echo "older=$older" >> "$GITHUB_OUTPUT"
+          echo "oldest=$oldest" >> "$GITHUB_OUTPUT"
 
       - name: "GNOME (Wayland): measure"
         if: matrix.desktop == 'gnome' && steps.get.outputs.prev != ''
         env:
           PREV: ${{ steps.get.outputs.prev }}
           OLDER: ${{ steps.get.outputs.older }}
+          OLDEST: ${{ steps.get.outputs.oldest }}
         run: |
           docker run -d --name gnome -v "$PWD:/w" -w /w ubuntu:24.04 sleep infinity
           docker exec gnome bash .github/scripts/gnome-e2e.sh install
-          docker exec -e DESKTOP=gnome -e SAVE=/w/bench -e RUNS=10 -e NEW_LABEL="$TAG" -e OLD_LABEL="$PREV" -e OLDER_LABEL="$OLDER" \
+          docker exec -e DESKTOP=gnome -e SAVE=/w/bench -e RUNS=10 -e NEW_LABEL="$TAG" -e OLD_LABEL="$PREV" -e OLDER_LABEL="$OLDER" -e OLDEST_LABEL="$OLDEST" \
             -e E2E_SCRIPT=bench_desktop.py gnome bash .github/scripts/gnome-e2e.sh \
-            "bench-bin/$TAG/archtoys" "bench-bin/$PREV/archtoys" ${OLDER:+"bench-bin/$OLDER/archtoys"}
+            "bench-bin/$TAG/archtoys" "bench-bin/$PREV/archtoys" ${OLDER:+"bench-bin/$OLDER/archtoys"} ${OLDEST:+"bench-bin/$OLDEST/archtoys"}
 
       - name: "KDE Plasma 6 (Wayland, Fedora): measure"
         if: matrix.desktop == 'kde' && steps.get.outputs.prev != ''
         env:
           PREV: ${{ steps.get.outputs.prev }}
           OLDER: ${{ steps.get.outputs.older }}
+          OLDEST: ${{ steps.get.outputs.oldest }}
         run: |
           # privileged: KWin's binary has a file capability a plain container can't run
-          docker run --rm --privileged -v "$PWD:/w" -w /w -e TAG -e PREV -e OLDER fedora:latest bash -c '
+          docker run --rm --privileged -v "$PWD:/w" -w /w -e TAG -e PREV -e OLDER -e OLDEST fedora:latest bash -c '
             dnf install -y -q kwin qt6-qttools dbus-daemon dbus-tools fontconfig libX11 libxkbcommon libxkbcommon-x11 \
               gcc wayland-devel plasma-wayland-protocols-devel python3-pillow procps-ng >/dev/null
             xml=/usr/share/plasma-wayland-protocols/fake-input.xml
@@ -147,9 +152,9 @@ jobs:
             cc -O2 -o /usr/local/bin/wayland-input .github/scripts/wayland-input.c /tmp/fake-input.c -I/tmp -lwayland-client -lm
             export XDG_RUNTIME_DIR="$(mktemp -d)"
             chmod 700 "$XDG_RUNTIME_DIR"
-            DESKTOP=kde SAVE=/w/bench RUNS=10 NEW_LABEL="$TAG" OLD_LABEL="$PREV" OLDER_LABEL="$OLDER" \
+            DESKTOP=kde SAVE=/w/bench RUNS=10 NEW_LABEL="$TAG" OLD_LABEL="$PREV" OLDER_LABEL="$OLDER" OLDEST_LABEL="$OLDEST" \
               dbus-run-session -- python3 .github/scripts/bench_desktop.py \
-              "bench-bin/$TAG/archtoys" "bench-bin/$PREV/archtoys" ${OLDER:+"bench-bin/$OLDER/archtoys"}'
+              "bench-bin/$TAG/archtoys" "bench-bin/$PREV/archtoys" ${OLDER:+"bench-bin/$OLDER/archtoys"} ${OLDEST:+"bench-bin/$OLDEST/archtoys"}'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.get.outputs.prev != ''
@@ -220,7 +225,7 @@ jobs:
           set -o pipefail
           [ -f bench-1/labels.env ] || { echo "Nothing measured (no earlier release)."; exit 0; }
           source bench-1/labels.env
-          export NEW_LABEL OLD_LABEL OLDER_LABEL
+          export NEW_LABEL OLD_LABEL OLDER_LABEL OLDEST_LABEL
           FROM="$(ls -d "$PWD"/bench-*/ | sed 's:/$::' | paste -sd: -)"
           FROM="$FROM" WARN_FILE="$RUNNER_TEMP/warnings.txt" bash .github/scripts/bench.sh x y | tee "$RUNNER_TEMP/table.txt"
           [ -s "$RUNNER_TEMP/warnings.txt" ] && echo "warned=1" >> "$GITHUB_OUTPUT" || true
