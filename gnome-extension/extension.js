@@ -559,11 +559,18 @@ class Zones {
     // the drop says where the pointer ended (the last 40 ms step may not have been sent, so the
     // window went to the zone it had left), as KDE's drag script does. Archtoys before 1.1.0 has
     // only ZoneDrop.
+    // The key as it was when the button came up: GNOME reads input on its own thread, so a key let
+    // go right after the button can already be up when this runs (the drop missed its zone).
+    // grab-op-end comes while GNOME handles that release, so it is the current event.
     _stop() {
         if (!this._timer)
             return;
         this._stopTimer();
-        callApp('ZoneDropAt', new GLib.Variant('(saiaiiib)', this._now()), () => callApp('ZoneDrop'));
+        const now = this._now();
+        const ev = Clutter.get_current_event();
+        if (ev && ev.type() === Clutter.EventType.BUTTON_RELEASE)
+            now[5] = (ev.get_state() & this._mask) !== 0;
+        callApp('ZoneDropAt', new GLib.Variant('(saiaiiib)', now), () => callApp('ZoneDrop'));
     }
 
     _setArrows(on) {

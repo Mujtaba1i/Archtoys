@@ -360,6 +360,8 @@ mod tests {
         assert!(js.contains("'SaveGeometry'") && js.contains("'TrayAction'") && js.contains("'ZoneNumber'"));
         // v1.2.0: GNOME 46 has its own Super + Ctrl + 1 to 9, so the helper takes them over while on and gives them back
         assert!(js.contains("open-new-window-application-${n}") && js.contains("Main.wm._openNewApplicationWindow"));
+        // v1.2.1: the drop takes the key from the button's release, not from after it (GNOME's input thread)
+        assert!(js.contains("Clutter.get_current_event()") && js.contains("Clutter.EventType.BUTTON_RELEASE"));
         // the tile's actions are the ones main.rs handles for the tray, and the icon is the one written
         for action in ["'awake-start'", "'awake-stop'", "'caffeine'", "'awake-symbolic.svg'"] {
             assert!(js.contains(action), "{action}");
