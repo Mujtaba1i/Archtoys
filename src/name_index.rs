@@ -1,75 +1,34 @@
-//! The color names and search index, prebuilt and gzipped into the app (2.2 MB -> 1.5 MB).
-//! Unpacked on first use into ~/.cache/archtoys and reused until the index changes. Nothing is parsed at startup.
-//! Rebuild from `data/colornames.csv` and the CSS names: cargo test --locked write_name_index -- --ignored
+//! The color names and search index, prebuilt into the app. Read where they are, inside the binary:
+//! nothing is unpacked, parsed or copied at startup (v1.2.1: v1.2.0's gzipped copy unpacked into
+//! ~/.cache cost every start 2.2 MB read and copied). Rebuild from `data/colornames.csv` and the CSS
+//! names: cargo test --locked write_name_index -- --ignored
 
 use crate::color::Rgb;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-static BIN_GZ: &[u8] = include_bytes!("../data/names-index.bin.gz");
-static TEXT_GZ: &[u8] = include_bytes!("../data/names-index.txt.gz");
-static INDEX: OnceLock<(&'static [u8], &'static str)> = OnceLock::new();
+static BIN: &[u8] = include_bytes!("../data/names-index.bin");
+static TEXT: &str = include_str!("../data/names-index.txt");
 
-/// Unpacked once and kept for the app's life.
-fn index() -> &'static (&'static [u8], &'static str) {
-    INDEX.get_or_init(|| {
-        let dir = cache_dir();
-        let bin = unpacked(dir.as_deref(), "bin", BIN_GZ);
-        // a cached .txt that isn't UTF-8 can only be tampered with: use our own
-        let text = String::from_utf8(unpacked(dir.as_deref(), "txt", TEXT_GZ))
-            .or_else(|_| String::from_utf8(inflate(TEXT_GZ)))
-            .expect("names-index.txt.gz is UTF-8");
-        (Box::leak(bin.into_boxed_slice()), Box::leak(text.into_boxed_str()))
-    })
-}
 fn bin() -> &'static [u8] {
-    index().0
+    BIN
 }
 fn text() -> &'static str {
-    index().1
+    TEXT
 }
 
-/// None in tests, so they never touch the real cache, and when there's no usable home.
-fn cache_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("XDG_CACHE_HOME")
+/// v1.2.0 unpacked the index into ~/.cache/archtoys: its files go (called off the startup path).
+pub(crate) fn forget_unpacked() {
+    let Some(dir) = std::env::var_os("XDG_CACHE_HOME")
         .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".cache")))?;
-    (!cfg!(test) && dir.is_absolute()).then(|| dir.join("archtoys"))
-}
-
-fn inflate(gz: &[u8]) -> Vec<u8> {
-    let mut data = Vec::new();
-    flate2::read::GzDecoder::new(gz).read_to_end(&mut data).expect("the built-in names index unpacks");
-    data
-}
-
-/// Reuses the cache file named after the gzip trailer's CRC-32 and length while it still matches, else unpacks
-/// and caches it (memory only when `dir` can't be written). Cache files of an older index are removed.
-fn unpacked(dir: Option<&Path>, ext: &str, gz: &[u8]) -> Vec<u8> {
-    let le = |at: usize| u32::from_le_bytes(gz[at..at + 4].try_into().expect("4 bytes"));
-    let (crc, len) = (le(gz.len() - 8), le(gz.len() - 4));
-    let name = format!("names-index-{crc:08x}{len:08x}.{ext}");
-    if let Some(data) = dir.and_then(|d| std::fs::read(d.join(&name)).ok()) {
-        let mut sum = flate2::Crc::new();
-        sum.update(&data);
-        if data.len() == len as usize && sum.sum() == crc {
-            return data;
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| std::path::PathBuf::from(h).join(".cache")))
+    else {
+        return;
+    };
+    for old in std::fs::read_dir(dir.join("archtoys")).into_iter().flatten().flatten() {
+        if old.file_name().to_string_lossy().starts_with("names-index-") {
+            let _ = std::fs::remove_file(old.path());
         }
     }
-    let data = inflate(gz);
-    if let Some(dir) = dir {
-        if std::fs::create_dir_all(dir).is_ok() && crate::config::write_atomic(&dir.join(&name), &data).is_ok() {
-            for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let n = old.file_name().to_string_lossy().into_owned();
-                if n != name && n.starts_with("names-index-") && n.ends_with(&format!(".{ext}")) {
-                    let _ = std::fs::remove_file(old.path());
-                }
-            }
-        }
-    }
-    data
 }
 
 // .bin, little-endian: "ATNI", u32 counts (names, CSS names, items, words), then the records:
@@ -342,72 +301,26 @@ fn build() -> (Vec<u8>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn the_index_is_up_to_date() {
         let (bin, text) = build();
         assert!(
-            bin == inflate(BIN_GZ) && text.as_bytes() == inflate(TEXT_GZ),
-            "data/names-index.bin.gz/.txt.gz don't match data/colornames.csv and the CSS names (or how they're \
+            bin == BIN && text == TEXT,
+            "data/names-index.bin/.txt don't match data/colornames.csv and the CSS names (or how they're \
              made changed): cargo test --locked write_name_index -- --ignored"
         );
     }
 
-    fn gzip(data: &[u8]) -> Vec<u8> {
-        use std::io::Write;
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-        gz.write_all(data).unwrap();
-        gz.finish().unwrap()
-    }
-
-    /// Writes data/names-index.bin.gz and .txt.gz.
+    /// Writes data/names-index.bin and .txt.
     #[test]
     #[ignore]
     fn write_name_index() {
         let (bin, text) = build();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-        std::fs::write(dir.join("names-index.bin.gz"), gzip(&bin)).unwrap();
-        std::fs::write(dir.join("names-index.txt.gz"), gzip(text.as_bytes())).unwrap();
-    }
-
-    #[test]
-    fn the_cache_is_made_once_reused_and_replaced_when_wrong() {
-        let dir = std::env::temp_dir().join(format!("archtoys-names-cache-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let data = b"Red Green Blue ".repeat(1000);
-        let gz = gzip(&data);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("names-index-00000000deadbeef.bin"), "an older index").unwrap();
-        std::fs::write(dir.join("names-index-00000000deadbeef.txt"), "the other file").unwrap();
-
-        // first use: unpacked, cached, the older index's .bin removed
-        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
-        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
-        assert_eq!(files.len(), 2, "{files:?}");
-        let cached = files.iter().find(|p| p.extension().unwrap() == "bin").unwrap().clone();
-        assert_eq!(std::fs::read(&cached).unwrap(), data);
-
-        // later starts read the cache: the file is used as is, not written again
-        use std::os::unix::fs::MetadataExt;
-        let inode = std::fs::metadata(&cached).unwrap().ino();
-        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
-        assert_eq!(std::fs::metadata(&cached).unwrap().ino(), inode);
-
-        // a damaged or cut cache file is unpacked again and replaced
-        let mut bad = data.clone();
-        bad[7] ^= 1;
-        std::fs::write(&cached, &bad).unwrap();
-        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
-        assert_eq!(std::fs::read(&cached).unwrap(), data);
-        std::fs::write(&cached, &data[..100]).unwrap();
-        assert_eq!(unpacked(Some(&dir), "bin", &gz), data);
-        assert_eq!(std::fs::read(&cached).unwrap(), data);
-
-        // no cache folder that can be written: unpacked in memory every time
-        assert_eq!(unpacked(None, "bin", &gz), data);
-        std::fs::write(dir.join("a file"), "").unwrap();
-        assert_eq!(unpacked(Some(&dir.join("a file").join("x")), "bin", &gz), data);
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::write(dir.join("names-index.bin"), bin).unwrap();
+        std::fs::write(dir.join("names-index.txt"), text).unwrap();
     }
 
     #[test]

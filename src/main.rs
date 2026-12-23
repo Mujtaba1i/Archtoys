@@ -392,6 +392,8 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_search_names(ui_state::search_names().into());
+    // v1.2.0's unpacked index in ~/.cache: removed beside the start, never in its way
+    std::thread::spawn(name_index::forget_unpacked);
     if start_hidden {
         apply_hidden_startup_state(&ui);
     }
