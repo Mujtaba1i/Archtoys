@@ -88,7 +88,7 @@ jobs:
   # the release before must update itself with `archtoys --update` (the Update button's steps)
   # appimage-zsync updates through appimageupdatetool and the .zsync instead. Releases before 0.8.1 have no updater.
   update:
-    name: Update from the release before (${{ matrix.channel }})
+    name: Update from the release before (${{ matrix.label || matrix.channel }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -100,6 +100,9 @@ jobs:
           - { channel: appimage, image: "ubuntu:22.04" }
           - { channel: appimage-zsync, image: "ubuntu:22.04" }
           - { channel: aur-bin, image: "archlinux:latest" }
+          # v1.2.1: openSUSE through COPR (its packages start with 1.2.0)
+          - { channel: zypper, image: "opensuse/tumbleweed:latest", label: "openSUSE Tumbleweed" }
+          - { channel: zypper, image: "opensuse/leap:16.0", label: "openSUSE Leap 16" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

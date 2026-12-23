@@ -38,6 +38,8 @@ pkgs() {
     ubuntu|debian) mirror_try apt-get update -qq && DEBIAN_FRONTEND=noninteractive mirror_try apt-get install -y -qq "$@" >/dev/null ;;
     fedora) dnf install -y -q "$@" ;;
     arch) pacman -Syu --noconfirm --needed --quiet "$@" >/dev/null ;;
+    # capabilities, not package names: python3-python-xlib is python313-python-xlib today
+    opensuse-*) zyp install --no-recommends "$@" >/dev/null ;;
   esac
 }
 
@@ -116,6 +118,9 @@ zyp() {
 }
 
 zypper_install() {
+  # only what a desktop has (the container image has no awk, every desktop does): the app's own
+  # libraries must come from the package
+  pkgs xorg-x11-server-Xvfb xdotool Mesa-dri gawk
   # COPR names the repository after the release: opensuse-tumbleweed, opensuse-leap-16.0
   local rel="$ID"
   [ "$ID" = opensuse-tumbleweed ] || rel="$ID-$VERSION_ID"
@@ -125,7 +130,8 @@ zypper_install() {
   for i in $(seq 1 30); do
     zyp refresh > /tmp/zypper.log 2>&1 || { cat /tmp/zypper.log; fail_log /tmp/zypper.log "zypper refresh failed 3 times with COPR's repository added:"; }
     if zypper --non-interactive search --details --match-exact --type package archtoys | grep "| $VERSION-" > /dev/null; then
-      zyp install archtoys || fail "zypper could not install archtoys $VERSION"
+      # this version exactly: the update test installs the release before
+      zyp install "archtoys = $VERSION" || fail "zypper could not install archtoys $VERSION"
       [ "$(rpm -q --qf '%{VERSION}' archtoys)" = "$VERSION" ] || fail "zypper did not install archtoys $VERSION"
       return
     fi
@@ -185,15 +191,6 @@ install() {
 }
 
 start() {
-  # openSUSE: the installed package runs and is this version. The window checks
-  # below need a display and tools whose openSUSE names aren't checked yet.
-  if [ "$channel" = zypper ]; then
-    local out
-    out="$(archtoys --version 2>&1)" || fail "archtoys --version failed: $out"
-    echo "$out" | grep -x "archtoys $VERSION" > /dev/null || fail "archtoys --version says \"$out\", not archtoys $VERSION"
-    echo "archtoys --version: archtoys $VERSION: OK"
-    return
-  fi
   local app=(archtoys)
   if [ "$channel" = appimage ]; then
     export APPIMAGE_EXTRACT_AND_RUN=1  # containers have no FUSE
@@ -272,6 +269,7 @@ start() {
     ubuntu|debian) pkgs dbus python3-xlib ;;
     fedora) pkgs dbus-daemon python3-xlib ;;
     arch) pkgs dbus python-xlib ;;
+    opensuse-*) pkgs dbus-1-daemon python3 python3-python-xlib ;;
   esac
   # WM_DELETE_WINDOW like a close button (xdotool's windowclose destroys the window)
   cat > /tmp/close.py <<'PY'
@@ -349,6 +347,11 @@ appimage_zsync_update() {
 # PREV must update itself to VERSION with `archtoys --update`, reading this release from ARCHTOYS_UPDATE_API
 update() {
   : "${PREV:?}" "${ARCHTOYS_UPDATE_API:?}"
+  # openSUSE packages start with 1.2.0: no release before it to update from
+  if [ "$channel" = zypper ] && [ "$(printf '%s\n' "$PREV" 1.2.0 | sort -V | head -n 1)" != 1.2.0 ]; then
+    echo "$PREV had no openSUSE package: nothing to check."
+    return 0
+  fi
   local new="$VERSION"
   VERSION="$PREV" OLD_FROM_HISTORY=1 install
   VERSION="$new"
@@ -374,7 +377,7 @@ update() {
       ARCHTOYS_UPDATE_USER=builder archtoys --update 2>&1 | tee /tmp/update.log || fail_log /tmp/update.log "archtoys --update failed:"
       got="$(pacman -Q "archtoys${channel#aur}" | awk '{ print $2 }')"
       got="${got%-*}" ;;
-    rpm)
+    rpm|zypper)
       archtoys --update 2>&1 | tee /tmp/update.log || fail_log /tmp/update.log "archtoys --update failed:"
       got="$(rpm -q --qf '%{VERSION}' archtoys)" ;;
     *) fail "unknown channel $channel" ;;
