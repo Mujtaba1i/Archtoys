@@ -10,31 +10,28 @@ readme = "README.md"
 
 [features]
 default = ["cpu"]
-# How the window is drawn: on the CPU (the default: Slint's software renderer,
-# about a third of OpenGL's memory, same frame rate), or with OpenGL
-# (cargo build --release --no-default-features --features opengl). Both
-# together: OpenGL.
+# How the window is drawn: cpu (Slint's software renderer, about a third of OpenGL's memory,
+# same frame rate) or opengl (--no-default-features --features opengl). Both: OpenGL.
 opengl = ["slint/renderer-femtovg"]
 cpu = ["slint/renderer-software"]
 
 [dependencies]
 slint = { version = "1.15.0", default-features = false, features = ["backend-winit", "compat-1-2", "unstable-winit-030"] }
-# text, and pictures for the Screenshot to clipboard Micro-toy (v0.8.0): on
-# Linux image-data only adds the image crate, already built in for Slint.
-# wayland-data-control: Slint 1.18 turned it on for us, 1.19 no longer does,
-# and without it copying on Wayland goes to X11 and is lost (v1.0.1)
+# image-data (Screenshot to clipboard) only adds the image crate, already built for Slint.
+# wayland-data-control: Slint 1.19 no longer turns it on, and without it Wayland copies go
+# to X11 and are lost.
 arboard = { version = "3.2", default-features = false, features = ["image-data", "wayland-data-control"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ksni = { version = "0.3.3", default-features = false, features = ["blocking", "async-io"] }
 # the same version Slint uses, so it is compiled once
 image = { version = "0.25", default-features = false, features = ["png"] }
-# the font finder (v0.7.5): both already built in for Slint, same versions and features
+# the font finder: both already built for Slint, same versions and features
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 swash = { version = "0.2.10", default-features = false, features = ["render"] }
 x11rb = { version = "0.14.0", features = ["randr", "xinput"] }
-# KDE Plasma 6 (Wayland): whether Shift is held, from KWin's keystate (the
-# Snap Assistant, v1.0.2). Both already come with winit: no new crates
+# KDE Plasma 6 Wayland: whether Shift is held, from KWin's keystate (Snap Assistant).
+# Both already come with winit.
 wayland-client = "0.31"
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 zbus = "5.13.2"
@@ -42,32 +39,30 @@ zbus = "5.13.2"
 whatlang = "0.18"
 # local time for Awake (localtime_r, mktime); already built in for other crates
 libc = "0.2"
-# Text Extractor's history and pictures, encrypted on disk (v1.0.0)
+# Text Extractor's history and pictures, encrypted on disk
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
-# its key and nonces (v1.0.1); already built in for other crates
+# its key and nonces, already built for other crates
 getrandom = "0.4"
-# PowerRename's patterns (v1.1.0): the small engine from the regex crate's
-# authors, about 100 KB instead of 1 MB (its \d, \w and ignore case are ASCII;
-# plain-text search ignores case in any language itself). MIT or Apache-2.0
+# PowerRename's patterns: about 100 KB instead of regex's 1 MB (\d, \w and ignore case are
+# ASCII, plain-text search ignores case in any language itself). MIT or Apache-2.0
 regex-lite = "0.1"
 
 [profile.release]
-# No symbol tables in the binary: 28% smaller (27.6 MB -> 19.8 MB) at no build
-# cost.
+# No symbol tables: 28% smaller (27.6 MB -> 19.8 MB) at no build cost.
 strip = true
-# One code unit: the optimizer sees all of it, 12% smaller (v0.7.0: 27.2 MB ->
-# 24.1 MB) for about 5% more build time. Thin LTO made it bigger, full LTO
-# saves less and doubles the build time.
+# One code unit: 12% smaller (27.2 MB -> 24.1 MB) for about 5% more build time. Thin LTO
+# made it bigger, full LTO saves less and doubles the build time.
 codegen-units = 1
-# A panic ends the app instead of leaving it half working (v0.8.0): smaller
-# and slightly faster. The bug hunt's "survives" tests (src/hunt.rs) feed
-# every input from outside hostile data, so nothing reachable panics.
+# Smaller and slightly faster. src/hunt.rs's "survives" tests feed hostile input from outside,
+# so nothing reachable panics.
 panic = "abort"
+# No unwind tables: 4% smaller (30.03 MB -> 28.72 MB). Cargo has no profile key for it, so
+# release builds add RUSTFLAGS="-C force-unwind-tables=no" (release-build.sh, archtoys.spec,
+# PKGBUILD, Flatpak manifest, build-appimage.sh). Not for every build: tests unwind.
 
 
-# How the .deb is built (cargo-deb). Used by the optional "Build + test the .deb"
-# job of .github/workflows/release.yml. Keep "depends" in step with
-# .github/scripts/check-deb.sh.
+# cargo-deb, for release.yml's optional "Build + test the .deb" job. Keep "depends" in step
+# with .github/scripts/check-deb.sh.
 [package.metadata.deb]
 maintainer = "Mujtaba1i <Mujtaba1i@users.noreply.github.com>"
 copyright = "2026, Mujtaba1i"
@@ -81,12 +76,12 @@ priority = "optional"
 # $auto = the libraries the program links to; the rest are loaded while it runs.
 depends = "$auto, libx11-6, libxkbcommon0, libxkbcommon-x11-0, libxcursor1, libxi6, libxrender1, libgl1, libegl1, libwayland-client0, libwayland-egl1"
 recommends = "xdg-desktop-portal, hicolor-icon-theme"
-# Text Extractor (v0.7.0); Archtoys can also install it when it is turned on
+# Text Extractor, Archtoys can also install it when it is turned on
 suggests = "tesseract-ocr"
 assets = [
     ["target/release/archtoys", "usr/bin/archtoys", "755"],
     ["packaging/archtoys.desktop", "usr/share/applications/archtoys.desktop", "644"],
-    # what KDE Discover and GNOME Software show (v0.7.3)
+    # what KDE Discover and GNOME Software show
     ["packaging/io.github.Mujtaba1i.Archtoys.metainfo.xml", "usr/share/metainfo/io.github.Mujtaba1i.Archtoys.metainfo.xml", "644"],
     ["packaging/archtoys-16.png", "usr/share/icons/hicolor/16x16/apps/archtoys.png", "644"],
     ["packaging/archtoys-22.png", "usr/share/icons/hicolor/22x22/apps/archtoys.png", "644"],
