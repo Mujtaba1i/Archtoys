@@ -71,8 +71,24 @@ def median(values):
     return values[(len(values) - 1) // 2] if values else -1
 
 
+def grant_screenshot():
+    """GNOME's portal asks once whether an app may take screenshots and remembers the answer. A headless
+    test can't answer, so the portal declined and Archtoys fell back to the system picker: no frozen
+    screen, the row read "—". The answer is stored first, as a user's yes would be (an app outside
+    Flatpak has the app id "")."""
+    import subprocess
+    r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.impl.portal.PermissionStore",
+                        "--object-path", "/org/freedesktop/impl/portal/PermissionStore", "--method",
+                        "org.freedesktop.impl.portal.PermissionStore.SetPermission",
+                        "screenshot", "true", "screenshot", "", "['yes']"], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(f"screenshot permission not stored: {r.stderr.strip()[:200]}", flush=True)
+
+
 def main():
     e.wl = e.GnomeShell()
+    if not HELPER:
+        grant_screenshot()
     builds = [(NEW_LABEL, NEW)] + ([(OLD_LABEL, OLD)] if OLD and os.access(OLD, os.X_OK) else [])
     runs = {label: [] for label, _ in builds}
     try:
