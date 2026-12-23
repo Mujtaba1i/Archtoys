@@ -617,13 +617,13 @@ def dispatch_next(cfg, sha):
     gh(args)
 
 
-def start_publish(cfg):
+def start_publish(cfg, why="it goes public now"):
     """Every package is on the draft release now: publish.yml makes it public,
     updates the AUR, APT and Flathub, and starts the package check and the benchmark."""
     try:
         gh(["workflow", "run", PUBLISH_WORKFLOW, "--repo", cfg.repo, "--ref", os.environ.get("RELAY_REF", "main"),
             "-f", f"tag={cfg.tag}"])
-        summary(f"Started Publish release for {cfg.tag}: it goes public now.")
+        summary(f"Started Publish release for {cfg.tag}: {why}.")
     except GhError as err:
         summary(f"Could not start Publish release ({err}). Run **Actions, Publish release, Run workflow** "
                 f"with `{cfg.tag}`.")
@@ -632,6 +632,25 @@ def start_publish(cfg):
 def is_public(cfg):
     out = gh(["release", "view", cfg.tag, "--repo", cfg.repo, "--json", "isDraft", "--jq", ".isDraft"], check=False)
     return out.strip() == "false"
+
+
+def publish_ran(cfg, runs=None, created=None):
+    """publish.yml ran for this release: a run titled for the tag (v1.2.1), or an
+    untitled older one since the release was made. A draft published by hand has none."""
+    if runs is None:
+        out = gh(["run", "list", "--repo", cfg.repo, "--workflow", PUBLISH_WORKFLOW, "--limit", "100",
+                  "--json", "displayTitle,createdAt,conclusion"], check=False)
+        runs = json.loads(out or "[]")
+    if created is None:
+        created = gh(["release", "view", cfg.tag, "--repo", cfg.repo, "--json", "createdAt", "--jq", ".createdAt"],
+                     check=False).strip()
+    for r in runs:
+        if r.get("conclusion") in ("cancelled", "skipped"):
+            continue
+        title = r.get("displayTitle", "")
+        if title == f"Publish release {cfg.tag}" or (title == "Publish release" and created and r.get("createdAt", "") >= created):
+            return True
+    return False
 
 
 def refresh_sums(cfg):
@@ -650,6 +669,9 @@ def finish(cfg):
         summary(f"{cfg.tag} is public already, so it is not published again. "
                 + ("SHA256SUMS now lists the new RPMs." if ok else "Updating SHA256SUMS failed: run "
                    "**Actions, Publish release, Run workflow** with the tag to write it again."))
+        # made public by hand: the AUR, APT, Flathub and the checks still to do
+        if not publish_ran(cfg):
+            start_publish(cfg, "it was made public by hand, so the AUR, APT, Flathub and the checks follow now")
     else:
         start_publish(cfg)
 

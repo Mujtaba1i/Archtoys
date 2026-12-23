@@ -2,6 +2,8 @@
 # Started by the COPR watcher. If COPR fails, run it by hand to publish without the RPMs.
 
 name: Publish release
+# the tag in the title: the COPR watcher looks for this run when a draft was made public by hand
+run-name: Publish release ${{ inputs.tag }}
 
 on:
   workflow_dispatch:
@@ -195,6 +197,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # a draft made public by hand started it already (its release event), titled with the release's name
+          ran="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow flathub-update.yml --event release --limit 20 --json displayTitle -q '.[].displayTitle')"
+          if grep -Eq "(^| )${TAG//./\\.}$" <<< "$ran"; then
+            echo "Flathub update already ran for $TAG (the release was made public by hand)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           gh workflow run flathub-update.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
           echo "Flathub update started for $TAG (the Flathub update workflow): it opens a pull request on Flathub's repo." >> "$GITHUB_STEP_SUMMARY"
 

@@ -303,8 +303,9 @@ class Finish(unittest.TestCase):
     """v1.2.0: a draft is published (publish.yml writes SHA256SUMS); a public
     release only gets SHA256SUMS for RPMs attached later, never published again."""
 
-    def run_finish(self, public):
+    def run_finish(self, public, ran=True):
         with mock.patch.object(cw, "is_public", return_value=public), \
+             mock.patch.object(cw, "publish_ran", return_value=ran), \
              mock.patch.object(cw, "refresh_sums", return_value=True) as sums, \
              mock.patch.object(cw, "start_publish") as publish:
             quiet(cw.finish, CFG)
@@ -315,6 +316,22 @@ class Finish(unittest.TestCase):
 
     def test_a_public_release_only_gets_its_checksums(self):
         self.assertEqual(self.run_finish(public=True), (True, False))
+
+    def test_a_draft_published_by_hand_still_gets_publish(self):
+        # v1.2.0 was made public from the draft by hand: no AUR, APT or checks until Publish ran
+        self.assertEqual(self.run_finish(public=True, ran=False), (True, True))
+
+    def test_publish_ran_reads_the_runs(self):
+        created = "2026-12-23T13:36:00Z"
+        titled = [{"displayTitle": f"Publish release {CFG.tag}", "createdAt": "2026-12-23T14:00:00Z", "conclusion": "success"}]
+        old = [{"displayTitle": "Publish release", "createdAt": "2026-12-23T14:00:00Z", "conclusion": "success"}]
+        before = [{"displayTitle": "Publish release", "createdAt": "2026-12-01T10:00:00Z", "conclusion": "success"}]
+        cancelled = [dict(titled[0], conclusion="cancelled")]
+        other = [{"displayTitle": "Publish release v0.0.1", "createdAt": "2026-12-23T14:00:00Z", "conclusion": "success"}]
+        self.assertTrue(cw.publish_ran(CFG, titled, created))
+        self.assertTrue(cw.publish_ran(CFG, old, created))
+        for runs in (before, cancelled, other, []):
+            self.assertFalse(cw.publish_ran(CFG, runs, created), runs)
 
 
 class Attached(unittest.TestCase):
