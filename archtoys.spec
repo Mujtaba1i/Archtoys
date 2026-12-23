@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -186,6 +186,23 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Wed Dec 23 2026 Mujtaba1i <mujtaba1i@github> - 1.2.0-1
+- PowerRename: S.P.R fills in Search for with what the names share, pictures change format with ImageMagick, and the All tab lists everything
+- Image Resizer: rotate and flip in Custom, each picture its own turn or the same turn for all
+- FancyZones: Win + Ctrl + a number puts a window in a zone, Win + Ctrl + Page Down cycles the windows in a zone, and a new Snap Assistant strip
+- Awake: a GNOME Quick Settings tile, hidden when Caffeine has its own
+- Screen Ruler: measure in scaled pixels, as apps see them, instead of screen pixels
+- Color Picker: 32,007 color names from meodai/color-names v14.89.0, the index stored compressed and unpacked once
+- Size: Archtoys is 2.2 MB smaller, the licenses page is stored compressed
+- 28 bugs found by bug hunts and the end-to-end tests, each with a test so it can't come back
+- Packages: openSUSE Tumbleweed and Leap 16 RPMs through COPR, and AppImage update information for AppImageUpdate (issue #72)
+- CI: RPMs built and compared on Fedora and openSUSE, COPR packs the release's binary, pinned AppImage tools, zizmor and Scorecard, and end-to-end checks for every new feature
+- README redone, install commands for every channel, desktop support and places for screenshots
+- CI: the RPM check runs on Fedora again, and the build-tools pre-release no longer starts a Flathub update
+- Packages: the RPM packed from the release's binary builds on Fedora again
+- FancyZones: Win + Ctrl + a number works on GNOME, whose own Super + Ctrl + 1 to 9 the helper takes over while on
+- CI: the Text Extractor's Tesseract install is checked on openSUSE Leap 16 too
+
 * Fri Dec 18 2026 Mujtaba1i <mujtaba1i@github> - 1.1.0-1
 - CI: the benchmark can't hang any more: a second start that finds no running copy is ended after 10 s, and the leak test stops when the copy is gone
 - Text Extractor: openSUSE gets its own install and update check (zypper), and a Tesseract that's already installed is offered at once on any system
