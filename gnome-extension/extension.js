@@ -408,6 +408,8 @@ class Zones {
         this._end = global.display.connect('grab-op-end', () => this._stop());
         // Super + Ctrl keys: each grabbed accelerator's action and what it does
         this._grabs = new Map();
+        // GNOME's own key bindings taken over (setKeys)
+        this._taken = [];
         this._accel = global.display.connect('accelerator-activated', (d, action) => this._grabs.get(action)?.());
         // Archtoys quit or crashed: Super + arrows and the keys go back to GNOME
         // (they did nothing until it ran again). Its "hello" sends them again.
@@ -447,12 +449,21 @@ class Zones {
         const want = [];
         if (numbers) {
             for (let n = 1; n <= 9; n++)
-                want.push([`<Super><Control>${n}`, () => this._toZone(n)]);
+                want.push([`<Super><Control>${n}`, () => this._toZone(n), n]);
         }
         if (cycle)
             want.push(['<Super><Control>Page_Down', () => this._cycle()]);
-        for (const [accel, act] of want) {
+        for (const [accel, act, n] of want) {
             const action = global.display.grab_accelerator(accel, Meta.KeyBindingFlags.NONE);
+            // GNOME 46 has its own Super + Ctrl + 1 to 9 (a new window of the dock's Nth app): taken over while on, as Super + arrows are
+            if (action === Meta.KeyBindingAction.NONE && n && Main.wm.setCustomKeybindingHandler) {
+                const name = `open-new-window-application-${n}`;
+                if (Meta.keybindings_set_custom_handler(name, null)) {
+                    Main.wm.setCustomKeybindingHandler(name, Shell.ActionMode.NORMAL, act);
+                    this._taken.push(name);
+                    continue;
+                }
+            }
             if (action === Meta.KeyBindingAction.NONE) {
                 console.warn(`Archtoys helper: ${accel} is taken`);
                 continue;
@@ -468,6 +479,15 @@ class Zones {
             Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
         }
         this._grabs.clear();
+        // GNOME's own handler back (what windowManager.js gave it)
+        const own = Main.wm._openNewApplicationWindow?.bind(Main.wm);
+        for (const name of this._taken) {
+            if (own)
+                Main.wm.setCustomKeybindingHandler(name, Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW, own);
+            else
+                Meta.keybindings_set_custom_handler(name, null);
+        }
+        this._taken = [];
     }
 
     // Archtoys knows the zones: it answers with MoveWindow on the focused window

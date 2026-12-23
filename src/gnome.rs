@@ -358,6 +358,8 @@ mod tests {
         }
         // and the ones it calls back are on Archtoys' D-Bus name
         assert!(js.contains("'SaveGeometry'") && js.contains("'TrayAction'") && js.contains("'ZoneNumber'"));
+        // v1.2.0: GNOME 46 has its own Super + Ctrl + 1 to 9, so the helper takes them over while on and gives them back
+        assert!(js.contains("open-new-window-application-${n}") && js.contains("Main.wm._openNewApplicationWindow"));
         // the tile's actions are the ones main.rs handles for the tray, and the icon is the one written
         for action in ["'awake-start'", "'awake-stop'", "'caffeine'", "'awake-symbolic.svg'"] {
             assert!(js.contains(action), "{action}");
