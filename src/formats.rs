@@ -23,8 +23,7 @@ impl Default for FormatList {
 }
 
 impl FormatList {
-    /// From config.json. Unknown keys are ignored; formats added in a newer
-    /// version (missing from the file) are appended with their default state.
+    /// Unknown keys are ignored. Formats missing from the file are appended with their default state.
     pub fn from_saved(saved: &[FormatEntry]) -> Self {
         if saved.is_empty() {
             return Self::default();
@@ -53,18 +52,14 @@ impl FormatList {
         self.items.iter().map(|(f, on)| FormatEntry { key: f.label().to_string(), enabled: *on }).collect()
     }
 
-    /// All formats with their on/off state, in order.
     pub fn items(&self) -> &[(ColorField, bool)] {
         &self.items
     }
 
-    /// The enabled formats, in order.
     pub fn enabled(&self) -> Vec<ColorField> {
         self.items.iter().filter(|(_, on)| *on).map(|(f, _)| *f).collect()
     }
 
-    /// The first enabled format: shown big on the color card, and what Auto
-    /// Copy copies.
     pub fn auto_copy_field(&self) -> ColorField {
         self.enabled().first().copied().unwrap_or(ColorField::Hex)
     }
@@ -75,8 +70,7 @@ impl FormatList {
         }
     }
 
-    /// Turns a format on or off. At least one format must stay on, so there is
-    /// always something on the color card to copy.
+    /// At least one format stays on so the color card always has something to copy.
     pub fn set_enabled(&mut self, field: ColorField, on: bool) -> Result<(), &'static str> {
         let currently_on = self.items.iter().any(|(f, s)| *f == field && *s);
         if !on && currently_on && self.enabled().len() <= 1 {
@@ -86,8 +80,7 @@ impl FormatList {
         Ok(())
     }
 
-    /// Moves a format by `delta` places (up < 0, down > 0; a drag can move it
-    /// several). Returns whether it moved.
+    /// Negative `delta` moves up. Returns whether it moved.
     pub fn move_by(&mut self, field: ColorField, delta: i32) -> bool {
         let Some(index) = self.items.iter().position(|(f, _)| *f == field) else {
             return false;

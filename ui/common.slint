@@ -59,7 +59,7 @@ export global Skin {
         dark.mix(light, dark-t)
     }
 
-    // v1.0.0: graphite, the color picked last as the accent (the mockups' tokens)
+    // graphite, the color picked last as the accent (the mockups' tokens)
     out property <color> bg-color: pick(#121315, #f3f3f1);
     // the sidebar and the rail
     out property <color> nav-bg: pick(#17181b, #ebebe8);
@@ -85,7 +85,7 @@ export global Skin {
     out property <string> mono: "IBM Plex Mono";
     // how strong the aurora glow is
     out property <float> aurora-strength: 0.28 + 0.02 * dark-t;
-    // the aurora's color (the selected one), copied in by AppWindow (v0.8.1)
+    // the aurora's color (the selected one), copied in by AppWindow
     in-out property <color> aurora: #cbb6ac;
     // The aurora as an accent (switches, Home icons, the update bubble and
     // button): its hue, but always bright and colorful enough to see on the
@@ -113,14 +113,10 @@ export global Contrast {
     }
 }
 
-// The CPU stand-in for drop-shadow-blur, drawn the way OpenGL (femtovg) draws
-// it: a Gaussian blur of the shape, sigma = blur / 2 in physical pixels, that
-// samples only R = ceil(1.5 * min(sigma, 8)) - 1 pixels each way, so the glow
-// fades over R physical pixels on each side of the edge and stops there.
-// Every pixel is painted once (stacked translucent layers drift darker from
-// 8-bit rounding): the straight edges are 1px strips, each with its pixel's
-// opacity; the corners are radial gradients (thin curved rings leave a dotted
-// seam on the CPU); the middle is one plain fill.
+// The CPU stand-in for drop-shadow-blur, drawn like OpenGL (femtovg): a Gaussian blur, sigma =
+// blur / 2 physical px, sampling R = ceil(1.5 * min(sigma, 8)) - 1 px each way, so it fades over
+// R px past the edge. Each pixel is painted once (stacked layers drift darker from 8-bit rounding):
+// 1px edge strips, radial-gradient corners (thin rings leave a dotted seam), one plain middle.
 export global GlowMath {
     // normal distribution up to x >= 0 (erf by Abramowitz-Stegun 7.1.26)
     public pure function cdf(x: float) -> float {
@@ -239,12 +235,9 @@ export component RingGlow inherits Rectangle {
     }
 }
 
-// A rounded rectangle filled with an opaque gradient, for the CPU build (it
-// draws gradients square, ignoring the corners). The gradient is drawn whole
-// behind every piece, each piece cut out by a rectangle clip, so every pixel
-// has its exact color: three bands for the middle, and the corners pixel row
-// by pixel row (the fully covered pixels as one strip, each edge pixel on its
-// own with its share of coverage as opacity, like anti-aliasing).
+// A rounded rectangle with an opaque gradient, for the CPU build (it draws gradients square).
+// The whole gradient sits behind each piece, cut by a clip: three middle bands, and the corners
+// row by row (covered pixels as one strip, each edge pixel with its coverage as opacity).
 export component RoundGradient inherits Rectangle {
     in property <brush> fill;
     in property <length> radius;
@@ -398,8 +391,7 @@ export component PillButton inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// A toy's main action, with its icon: Pick, Extract text, Turn on. `primary`
-// is the page's main button: light on dark, dark on light (v1.0.0).
+// A toy's main action, with its icon. `primary`: the page's main button, light on dark, dark on light.
 export component ActionButton inherits Rectangle {
     in property <image> icon;
     in property <string> text;
@@ -483,7 +475,7 @@ export global Keys {
     pure callback split(string) -> [string];
 }
 
-// A hotkey as gray keycaps, one per key (Home, v0.8.0). "" shows "Not set".
+// A hotkey as gray keycaps, one per key. "" shows "Not set".
 export component Keycaps inherits HorizontalLayout {
     in property <string> hotkey;
     spacing: 4px;
@@ -616,9 +608,8 @@ export component SettingCard inherits Rectangle {
                 font-size: 15px;
             }
             if root.subtitle != "" : Text {
-                // the width it really gets (the row minus its padding, gap and controls):
-                // Slint 1.18 measures a wrapped text's height at a wider width, so two-line
-                // subtitles counted as one line and Settings couldn't scroll to its end
+                // the width it really gets: Slint 1.18 measured wrapped text at a wider width, so two-line
+                // subtitles counted as one and Settings couldn't scroll to its end
                 width: root.width - 18px - 18px - 14px - controls.preferred-width;
                 text: root.subtitle;
                 color: Skin.text-muted;

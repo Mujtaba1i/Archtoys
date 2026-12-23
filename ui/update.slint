@@ -1,15 +1,15 @@
-// Updates (v0.8.1): the sidebar's "Update available" (shell.slint) and its dialog. Rust
-// (src/update/) checks once a day after the start and fills `Updater`.
+// Updates: the sidebar's "Update available" (shell.slint) and its dialog. Rust (src/update/)
+// checks once a day after the start and fills `Updater`.
 import { Skin, CardButton } from "common.slint";
 import { ScrollView } from "std-widgets.slint";
 
-// One version's changes in the update dialog (v1.0.0, issue #53)
-// a line of a version's notes: a section's title (Features, Fixes...) or a change (v1.0.2)
+// a line of a version's notes: a section's title (Features, Fixes...) or a change
 export struct NoteLine {
     text: string,
     heading: bool,
 }
 
+// One version's changes in the update dialog (issue #53)
 export struct ReleaseNotes {
     version: string,
     items: [NoteLine],
@@ -235,7 +235,6 @@ export component UpdateDialog inherits Rectangle {
                 }
             }
 
-            // the buttons
             HorizontalLayout {
                 spacing: 10px;
                 if Updater.state == 1 : TextButton {

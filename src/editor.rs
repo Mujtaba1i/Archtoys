@@ -1,7 +1,5 @@
-//! The color editor (v0.6.0): the panel the pen on the middle shade opens.
-//! It edits a color, and with Compare on a second color shown on the top
-//! half of the card ("Editing" says which of the two the panel changes), and
-//! changes nothing until Use.
+//! The color editor, the panel the pen on the middle shade opens. With Compare on a second color
+//! shows on the card's top half ("Editing" picks which one changes). Nothing changes until Use.
 
 use crate::color::{contrast_ratio, format_bare, from_hsv, parse_color, to_hsv, wants_dark_text, ColorField, Rgb};
 use crate::config::{persist_config, HistoryStore};
@@ -12,8 +10,7 @@ use slint::{Color, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Hue in degrees, saturation and brightness 0 to 1. Kept like this (not as
-/// RGB) so dragging through grays doesn't lose the hue.
+/// Hue in degrees, saturation and brightness 0 to 1. Not RGB, so dragging through grays keeps the hue.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Hsv {
     h: f32,
@@ -33,8 +30,7 @@ impl Hsv {
 
 #[derive(Default)]
 struct Editor {
-    /// The edited color (the whole card while Compare is off). None: the
-    /// selected color, nothing edited yet.
+    /// The whole card while Compare is off. None: nothing edited yet.
     edit: Option<Hsv>,
     /// The selected color the edit started from.
     base: Rgb,
@@ -42,19 +38,18 @@ struct Editor {
     compare: Option<Hsv>,
     /// The next pick goes to the compare half (decided when the pick starts).
     picking: bool,
-    /// Opened from the page's Compare card (v1.0.1): which of its two colors
-    /// the panel changes, and that color. Use saves it there.
+    /// Opened from the page's Compare card: which of its two colors, and that color. Use saves it there.
     slot: Option<(i32, Hsv)>,
     revision: i32,
 }
 
 thread_local! {
     static EDITOR: RefCell<Editor> = RefCell::new(Editor::default());
-    /// The panel's format fields; kept (not recreated) so typing isn't interrupted.
+    /// The panel's format fields, kept (not recreated) so typing isn't interrupted.
     static FIELDS: RefCell<Option<Rc<VecModel<FieldRow>>>> = const { RefCell::new(None) };
 }
 
-/// The editor as saved in config.json ("Keep the edit after a restart").
+/// For "Keep the edit after a restart".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedEdit {
     pub edit: Option<[u8; 3]>,
@@ -117,8 +112,8 @@ fn set_target(ed: &mut Editor, compare_on: bool, hsv: Hsv) {
     }
 }
 
-/// Opens the panel. A remembered edit comes back, unless the selected color
-/// changed since and "Start fresh when the color changes" is on.
+/// A remembered edit comes back, unless the selected color changed since and
+/// "Start fresh when the color changes" is on.
 pub fn open(ui: &AppWindow) {
     EDITOR.with(|e| {
         let mut ed = e.borrow_mut();
@@ -147,7 +142,7 @@ pub fn close(ui: &AppWindow) {
     ui.set_editor_open(false);
 }
 
-/// Cancel: closes; forgets the edit unless "Cancel forgets the edit" is off.
+/// Forgets the edit unless "Cancel forgets the edit" is off.
 pub fn cancel(ui: &AppWindow, history: &HistoryStore) {
     if ui.get_editor_slot() < 0 && ui.get_setting_editor_cancel_forgets() {
         EDITOR.with(|e| e.borrow_mut().edit = None);
@@ -156,8 +151,7 @@ pub fn cancel(ui: &AppWindow, history: &HistoryStore) {
     close(ui);
 }
 
-/// Use: applies the color on show, adds it to history and closes. The edit is
-/// done, so it is forgotten; the compare color stays.
+/// The edit is done, so it is forgotten. The compare color stays.
 pub fn use_color(ui: &AppWindow, history: &HistoryStore) {
     if let Some((slot, hsv)) = EDITOR.with(|e| e.borrow_mut().slot.take()) {
         let c = color(hsv.rgb());
@@ -235,9 +229,7 @@ pub fn set_editing(ui: &AppWindow, compare: bool) {
     refresh(ui, None);
 }
 
-/// The Compare button. The first time, the second color starts as #1B1C1F
-/// (the dark gray the page's Compare card uses); the panel starts on the
-/// selected color.
+/// The second color first starts as #1B1C1F, the dark gray of the page's Compare card.
 pub fn toggle_compare(ui: &AppWindow, history: &HistoryStore) {
     let on = !ui.get_setting_editor_compare();
     EDITOR.with(|e| {
@@ -282,10 +274,8 @@ pub fn end_pick(ui: &AppWindow, picked: Option<Rgb>) {
     refresh(ui, None);
 }
 
-/// The selected color changed (a pick, history, search, Use): with "Start
-/// fresh when the color changes" on, an edit made on the old color goes.
-/// Ignored during a pick (its hover previews; a cancelled pick changes
-/// nothing); the picker calls `settle` once the pick lands.
+/// With "Start fresh when the color changes" on, an edit made on the old color goes. Ignored during
+/// a pick (hover previews, a cancel changes nothing): the picker calls `settle` once it lands.
 pub fn selected_changed(ui: &AppWindow, rgb: Rgb) {
     if crate::picker::PICKER_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
         return;
@@ -338,8 +328,7 @@ fn show_compare(ui: &AppWindow, c: Color, i: Color, n: slint::SharedString, valu
     ui.set_editor_compare_value(value);
 }
 
-/// Pushes the editor's state into the window. `typing_in` is the field the
-/// user is typing in: its text is left alone.
+/// The text of `typing_in`, the field the user is typing in, is left alone.
 pub fn refresh(ui: &AppWindow, typing_in: Option<ColorField>) {
     let compare_on = editing_compare(ui);
     let first = formats().auto_copy_field();

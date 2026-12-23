@@ -1,14 +1,6 @@
-//! Global hotkey through the desktop's GlobalShortcuts portal (Wayland).
-//!
-//! The desktop owns the shortcut: it asks the user once to confirm it, stores
-//! it, and the user changes it in the desktop's settings (on KDE: System
-//! Settings → Keyboard → Shortcuts). We show what the desktop reports and
-//! update when it changes. If the portal is missing or the user declines,
-//! we switch to the X11 hotkey, which Archtoys manages itself.
-//!
-//! The toys' shortcuts share one session. Each Micro-toy that's switched on
-//! has its own (v0.8.0): switched off, its session is closed and the desktop
-//! lets the keys go (a bound session can't be changed).
+//! Hotkeys through the GlobalShortcuts portal (Wayland). The desktop owns and stores them, so they
+//! change in its settings. Missing portal or declined: X11 hotkeys instead. The toys share one
+//! session, each Micro-toy that's on has its own, closed when it's off (a bound session can't change).
 
 use super::{to_portal_trigger, HotkeyService, HotkeyStatus, Shortcut, StatusCallback};
 use crate::portal::{self, Outcome};
@@ -26,16 +18,14 @@ type ShortcutList = Vec<(String, HashMap<String, OwnedValue>)>;
 enum Command {
     OpenSettings,
     Refresh,
-    /// a Micro-toy switched on or off
     Micro(usize, bool),
 }
 
-/// The Micro-toys' own sessions: shortcut index → session path.
+/// Shortcut index → session path.
 type MicroSessions = Arc<Mutex<HashMap<usize, String>>>;
 
 pub struct PortalShortcut {
     commands: Mutex<Sender<Command>>,
-    /// Set if we had to switch to the X11 hotkey.
     fallback: Arc<Mutex<Option<HotkeyService>>>,
 }
 
@@ -47,7 +37,6 @@ impl PortalShortcut {
         let thread_fallback = fallback.clone();
         thread::spawn(move || {
             if let Err(err) = run(&shortcuts, on_status.clone(), rx) {
-                // only the hotkeys fall back; the window stays on Wayland
                 eprintln!(
                     "hotkey: {err}; using X11 hotkeys instead (the window stays on Wayland; \
                      X11 hotkeys only work while an X11 app has the keyboard)"
@@ -61,7 +50,6 @@ impl PortalShortcut {
         Self { commands: Mutex::new(tx), fallback }
     }
 
-    /// Changing a hotkey from inside Archtoys only works with the X11 fallback.
     pub fn change(&self, index: usize, text: &str) -> Result<String, String> {
         if let Some(service) = self.fallback.lock().unwrap().as_ref() {
             return service.change(index, text);
@@ -69,7 +57,6 @@ impl PortalShortcut {
         Err("this shortcut is managed by your desktop. Change it in its settings".into())
     }
 
-    /// A Micro-toy switched on (its own session is bound) or off (closed).
     pub fn set_active(&self, index: usize, on: bool) {
         if let Some(service) = self.fallback.lock().unwrap().as_ref() {
             return service.set_active(index, on);
@@ -86,8 +73,7 @@ impl PortalShortcut {
     }
 }
 
-/// The description of each of our shortcuts in a portal shortcut list, e.g.
-/// "Ctrl+Alt+F" ("" for one the desktop doesn't list).
+/// e.g. "Ctrl+Alt+F", "" for one the desktop doesn't list.
 fn describe(list: &ShortcutList, ids: &[&str]) -> Vec<String> {
     ids.iter()
         .map(|wanted| {
@@ -108,10 +94,8 @@ fn list_from_results(results: &portal::Results) -> ShortcutList {
         .unwrap_or_default()
 }
 
-/// Creates a portal session and binds every shortcut in it (one dialog).
-/// Returns the session path and the desktop's description of each shortcut.
+/// One session, one dialog for all. Returns the session path and each shortcut's description.
 fn bind(conn: &Connection, shortcuts: &[Shortcut]) -> Result<(String, Vec<String>), String> {
-    // CreateSession
     let token = portal::new_token("archtoys_hk");
     let session_token = portal::new_token("archtoys_session");
     let mut options = portal::options(&token);
@@ -124,8 +108,7 @@ fn bind(conn: &Connection, shortcuts: &[Shortcut]) -> Result<(String, Vec<String
     };
     let session_path = OwnedObjectPath::try_from(session.clone()).map_err(|err| format!("GlobalShortcuts: bad session path: {err}"))?;
 
-    // BindShortcuts. `preferred_trigger` is only a suggestion: the first time,
-    // the desktop asks the user; after that it keeps its own setting.
+    // `preferred_trigger` is only a suggestion: after the first time the desktop keeps its own
     let ids: Vec<&str> = shortcuts.iter().map(|s| s.id).collect();
     let list: Vec<(&str, HashMap<&str, Value<'_>>)> = shortcuts
         .iter()
@@ -148,7 +131,6 @@ fn bind(conn: &Connection, shortcuts: &[Shortcut]) -> Result<(String, Vec<String
     Ok((session, descriptions))
 }
 
-/// Binds Micro-toy `index` in a session of its own and reports its keys.
 fn bind_micro(conn: &Connection, shortcuts: &[Shortcut], index: usize, sessions: &MicroSessions, on_status: &StatusCallback) {
     if sessions.lock().unwrap().contains_key(&index) {
         return;
@@ -163,12 +145,10 @@ fn bind_micro(conn: &Connection, shortcuts: &[Shortcut], index: usize, sessions:
     }
 }
 
-/// Which Micro-toy a session is (None: not a Micro-toy's).
 fn micro_index(sessions: &MicroSessions, path: &str) -> Option<usize> {
     sessions.lock().unwrap().iter().find(|(_, s)| s.as_str() == path).map(|(i, _)| *i)
 }
 
-/// Closes Micro-toy `index`'s session: the desktop lets its keys go.
 fn close_micro(conn: &Connection, index: usize, sessions: &MicroSessions) {
     let Some(session) = sessions.lock().unwrap().remove(&index) else { return };
     let closed = OwnedObjectPath::try_from(session)
@@ -190,7 +170,6 @@ fn list_shortcuts(conn: &Connection, session: &str, ids: &[&str]) -> Result<Vec<
     }
 }
 
-/// Opens the desktop's own keyboard-shortcut settings.
 pub(super) fn open_desktop_shortcut_settings() {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_uppercase();
     let attempts: &[&[&str]] = if desktop.contains("KDE") {
@@ -218,11 +197,10 @@ fn run(shortcuts: &[Shortcut], on_status: StatusCallback, commands: mpsc::Receiv
     let version: u32 = probe.get_property("version").map_err(|_| "this desktop has no GlobalShortcuts portal".to_string())?;
     eprintln!("hotkey: GlobalShortcuts portal version {version}");
 
-    // Listen before binding, so nothing is missed.
+    // listen before binding, so nothing is missed
     let activated = probe.receive_signal("Activated").map_err(|err| format!("GlobalShortcuts subscribe: {err}"))?;
     let changed = probe.receive_signal("ShortcutsChanged").map_err(|err| format!("GlobalShortcuts subscribe: {err}"))?;
 
-    // the toys together; each Micro-toy that's on in its own session
     let toys: Vec<Shortcut> = shortcuts.iter().filter(|s| !s.micro).cloned().collect();
     let ids: Vec<&'static str> = toys.iter().map(|s| s.id).collect();
     let (session, descriptions) = bind(&conn, &toys)?;
@@ -232,8 +210,6 @@ fn run(shortcuts: &[Shortcut], on_status: StatusCallback, commands: mpsc::Receiv
         bind_micro(&conn, shortcuts, index, &micro_sessions, &on_status);
     }
 
-    // The user changed a shortcut in the desktop's settings (a toy's, or a
-    // Micro-toy's in its own session: a second key added there shows too).
     {
         let session = session.clone();
         let on_status = on_status.clone();
@@ -254,7 +230,6 @@ fn run(shortcuts: &[Shortcut], on_status: StatusCallback, commands: mpsc::Receiv
         });
     }
 
-    // Requests from the UI.
     {
         let conn = conn.clone();
         let session = session.clone();
@@ -280,7 +255,7 @@ fn run(shortcuts: &[Shortcut], on_status: StatusCallback, commands: mpsc::Receiv
                         }
                     }
                     Command::OpenSettings => {
-                        // Portal version 2 can open the right settings page itself.
+                        // portal version 2 opens the right settings page itself
                         let opened = version >= 2
                             && OwnedObjectPath::try_from(session.clone()).ok().is_some_and(|path| {
                                 let options: HashMap<&str, Value<'_>> = HashMap::new();

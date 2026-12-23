@@ -1,11 +1,5 @@
-//! Text Extractor's capture: the frozen screen (`freeze.rs`) in text mode,
-//! where the user drags a rectangle over text. Reads the selection on a
-//! background thread, outlines the words, and the toolbar (Copy, Copy as one
-//! line, Open) or "Copy and close" ends it.
-//!
-//! The Screenshot to clipboard Micro-toy (v0.8.0) is the same capture in
-//! screenshot mode: the dragged area is copied as a picture, never saved,
-//! and that ends it.
+//! Text Extractor's capture on the frozen screen (`freeze.rs`): reads the dragged area off the UI thread.
+//! Screenshot to clipboard is the same capture in screenshot mode: the area is copied as a picture, never saved.
 
 use crate::freeze::{self, Session, Toy};
 use crate::picker::PICKER_ACTIVE;
@@ -16,26 +10,21 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
-/// How to put the main window back after a text capture: it is hidden (or
-/// made see-through on KDE) during the capture, so the text behind it can be read.
+/// The main window is hidden (see-through on KDE) during a capture so the text behind it can be read.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TextRestore {
     hidden: bool,
     faded: bool,
-    /// "Open" was clicked: bring the window to the front too
+    /// "Open" was clicked
     raise: bool,
 }
 
-/// One screenshot, shown frozen on every monitor, where the user drags a
-/// rectangle over text. UI thread only.
+/// UI thread only.
 pub(crate) fn start(ui: &AppWindow) {
     start_mode(ui, false);
 }
 
-/// The Screenshot to clipboard Micro-toy: the same frozen screen, and the
-/// dragged area goes to the clipboard as a picture. UI thread only. Its
-/// switch on Home only says whether its hotkey is bound (off, the keys are
-/// free for other apps): `archtoys --screenshot` always works.
+/// UI thread only. Its Home switch only binds the hotkey: `archtoys --screenshot` always works.
 pub(crate) fn start_screenshot(ui: &AppWindow) {
     start_mode(ui, true);
 }
@@ -46,7 +35,7 @@ fn start_mode(ui: &AppWindow, screenshot: bool) {
     }
     crate::diagnostics::set_picker(if screenshot { "screenshot" } else { "text capture" });
     let visible = ui.window().is_visible() && !ui.window().is_minimized();
-    // "Stay minimized" (Text Extractor's): out of the way now, and nothing to bring back afterwards
+    // "Stay minimized": nothing to bring back afterwards
     let minimize = visible && !screenshot && ui.get_setting_text_stay_minimized();
     if minimize {
         ui.window().set_minimized(true);
@@ -83,14 +72,12 @@ fn start_mode(ui: &AppWindow, screenshot: bool) {
     });
 }
 
-/// Ends a text capture: the windows and screenshot go, the main window comes
-/// back. Safe to call from any thread.
+/// Safe to call from any thread.
 fn end(ui_weak: slint::Weak<AppWindow>, restore: TextRestore) {
     let result = slint::invoke_from_event_loop(move || {
         freeze::release_window();
         CURRENT.with(|c| c.borrow_mut().take());
-        // Open on KDE's Wayland: KWin brings it forward (the app can't); it
-        // also undoes the fade, and un-minimizes it after "Stay minimized"
+        // KDE Wayland: only KWin can raise the window, and that also undoes the fade and "Stay minimized"
         let kwin_raise = restore.raise && crate::kwin::available();
         if restore.faded || kwin_raise {
             let result = if kwin_raise { crate::kwin::raise_main_window() } else { crate::kwin::set_main_window_opacity(1.0) };
@@ -116,12 +103,11 @@ fn end(ui_weak: slint::Weak<AppWindow>, restore: TextRestore) {
 }
 
 thread_local! {
-    /// The running capture's reading, for the reader thread to hand its result
-    /// to (UI thread only: what crosses threads can't hold it).
+    /// Where the reader thread's result lands (UI thread only: an Rc can't cross threads).
     static CURRENT: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
 }
 
-/// Shows the frozen screen for selecting text. UI thread only.
+/// UI thread only.
 fn show(ui_weak: slint::Weak<AppWindow>, shot: freeze::Screenshot, restore: TextRestore, screenshot: bool) {
     let weak = ui_weak.clone();
     let fallback = Box::new(move || {
@@ -136,31 +122,29 @@ fn show(ui_weak: slint::Weak<AppWindow>, shot: freeze::Screenshot, restore: Text
     freeze::show(ui_weak, toy, shot, fallback);
 }
 
-/// The last reading (with the text's height in screen pixels), and a counter
-/// so a reading of an older selection (the user dragged again meanwhile) is dropped.
+/// `generation` drops a reading of an older selection (the user dragged again meanwhile).
 #[derive(Default)]
 struct LastRead {
     generation: u64,
+    /// with the text's height in screen pixels
     reading: Option<(crate::ocr::Reading, u32)>,
-    /// the selection's pixels (RGBA) and size: Find font keeps a picture of it
+    /// RGBA, width, height
     crop: Option<(std::sync::Arc<Vec<u8>>, u32, u32)>,
 }
 
 #[derive(Default)]
 struct State {
     text: RefCell<LastRead>,
-    /// "Open" ended the capture: the main window comes to the front
     open_app: Cell<bool>,
 }
 
 struct TextCapture {
     restore: TextRestore,
     state: Rc<State>,
-    /// the Screenshot to clipboard Micro-toy, not Text Extractor
     screenshot: bool,
 }
 
-/// A selection's pixels (RGBA), their size, and where they start in the screenshot.
+/// RGBA pixels, and where they start in the screenshot.
 struct Crop {
     rgba: Vec<u8>,
     w: u32,
@@ -168,7 +152,6 @@ struct Crop {
     origin: (i32, i32),
 }
 
-/// The pixels of window `i`'s selection.
 fn crop(s: &Session, i: usize, x: f32, y: f32, w: f32, h: f32) -> Option<Crop> {
     let ((x0, y0), (x1, y1)) = s.pixel(i, x, y).zip(s.pixel(i, x + w, y + h))?;
     let (cw, ch) = ((x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32);
@@ -182,14 +165,13 @@ fn crop(s: &Session, i: usize, x: f32, y: f32, w: f32, h: f32) -> Option<Crop> {
 }
 
 impl State {
-    /// Ends the capture (once), putting the main window back.
     fn finish(&self, s: &Session, restore: TextRestore) {
         if s.end() {
             end(s.ui_weak.clone(), TextRestore { raise: self.open_app.get(), ..restore });
         }
     }
 
-    /// The text was read (UI thread).
+    /// UI thread.
     fn reading_done(
         &self,
         s: &Session,
@@ -231,7 +213,6 @@ impl State {
             });
         }
 
-        // outline the words, in the window's coordinates
         let layout = s.layout.borrow();
         if let Some(layout) = layout.as_ref() {
             let boxes: Vec<TextBox> = reading
@@ -245,19 +226,17 @@ impl State {
                 .collect();
             window.set_words(ModelRc::new(VecModel::from(boxes)));
         }
-        // the text's height on screen (the screenshot can have more pixels than the screen)
+        // the screenshot can have more pixels than the screen
         let step = layout.as_ref().and_then(|l| l.screens.get(i)).map(|s| s.step).unwrap_or(1).max(1) as f32;
         drop(layout);
         let size_px = (reading.size / step).round() as u32;
 
-        // Only what is copied or opened goes to the history: a selection that
-        // is dragged again, moved or cancelled is forgotten.
+        // only what is copied or opened goes to the history
         if ui.get_setting_text_tools() {
             window.set_tools_info(format!("{} · {}% sure", reading.language, reading.sure).into());
             window.set_tools(true);
             self.text.borrow_mut().reading = Some((reading, size_px));
         } else {
-            // copy and close at once
             crate::ocr::copy(&reading.text);
             let crop = self.text.borrow().crop.clone();
             crate::ocr::add_reading(&ui, &reading, size_px, crop.as_ref().map(|(p, w, h)| (p.as_slice(), *w, *h)));
@@ -271,12 +250,10 @@ impl Toy for TextCapture {
     fn window_created(&self, window: &FreezePickerWindow, _i: usize) {
         window.set_text_mode(true);
         if self.screenshot {
-            // letting go copies it: no moving the box, no toolbar
             window.set_quick_copy(true);
         }
     }
 
-    /// A new selection started (or the old one moved): forget what was read.
     fn region_started(&self, s: &Rc<Session>) {
         self.state.text.borrow_mut().generation += 1;
         self.state.text.borrow_mut().reading = None;
@@ -287,11 +264,9 @@ impl Toy for TextCapture {
         }
     }
 
-    /// The selection is done: read the text in it (on a background thread).
     fn region_done(&self, s: &Rc<Session>, i: usize, x: f32, y: f32, w: f32, h: f32) {
         let Some(Crop { rgba: crop, w: cw, h: ch, origin: (x0, y0) }) = crop(s, i, x, y, w, h) else { return };
         if self.screenshot {
-            // a picture on the clipboard, never saved, and that's all
             crate::ui_state::copy_image_async(crop, cw, ch);
             self.state.finish(s, self.restore);
             return;
@@ -319,7 +294,6 @@ impl Toy for TextCapture {
             };
             let _ = tx.send(crate::ocr::recognize(&crop, cw, ch, keep_lines, &status));
             let _ = slint::invoke_from_event_loop(move || {
-                // the capture still running (the generation drops a stale reading)
                 let state = CURRENT.with(|c| c.borrow().clone());
                 let (Some(session), Some(state), Ok(result)) = (freeze::active(), state, rx.recv()) else { return };
                 if session.running() {
@@ -329,11 +303,10 @@ impl Toy for TextCapture {
         });
     }
 
-    /// A toolbar button: "copy", "line" (as one line) or "open" (in the app).
+    /// `action`: "copy", "line", "font" or "open".
     fn tool(&self, s: &Rc<Session>, action: &str) {
         let Some((reading, size_px)) = self.state.text.borrow().reading.clone() else { return };
         if action == "font" {
-            // a font entry, with the selection's picture; the app opens on it and searches
             let crop = self.state.text.borrow().crop.clone();
             if let (Some(ui), Some((rgba, w, h))) = (s.ui_weak.upgrade(), crop) {
                 if crate::fontfind::page::offer(&reading).is_ok() {
@@ -356,7 +329,7 @@ impl Toy for TextCapture {
                     ui.invoke_go(2);
                     crate::ocr::open_entry(&ui, 0);
                 }
-                // shown and brought to the front once the capture has ended
+                // raised once the capture has ended
                 self.state.open_app.set(true);
             }
         }

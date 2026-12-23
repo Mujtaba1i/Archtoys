@@ -1,5 +1,4 @@
-//! The font finder in the app (v0.7.5): Find font in a capture, a font
-//! entry's search and answer on Text Extractor's page, and its settings.
+//! The font finder's UI on Text Extractor's page: the search, its answer and its settings.
 //! UI thread only, except the search itself (a background thread).
 
 use super::{find, matcher, render, Guess, Progress, Source};
@@ -14,17 +13,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// Find font is offered from this "sure" up (the text reading's): it draws
-/// the words that were read, so a wrong reading compares the wrong words.
+/// The reading's "sure" needed: a wrong reading compares the wrong words.
 pub(crate) const MIN_SURE: u8 = 70;
-/// Whether Find font can be offered for a reading, and if not, why (for the
-/// toolbar). It compares Latin letters only: its fonts are Latin fonts, and
-/// Arabic came back backwards with 0%.
+/// Err is the toolbar's reason. Latin only: its fonts are Latin, and Arabic came back backwards with 0%.
 pub(crate) fn offer(reading: &crate::ocr::Reading) -> Result<(), String> {
     offer_for(&reading.text, &reading.language, reading.sure)
 }
 
-/// The same for a history entry (its "Find the font" button, v1.0.0).
 pub(crate) fn offer_for(text: &str, language: &str, sure: u8) -> Result<(), String> {
     let letters: Vec<char> = text.chars().filter(|c| c.is_alphabetic()).collect();
     let latin = letters.iter().filter(|&&c| (c as u32) < 0x250).count();
@@ -37,8 +32,6 @@ pub(crate) fn offer_for(text: &str, language: &str, sure: u8) -> Result<(), Stri
     Ok(())
 }
 
-/// The font part of an entry read from `rgba`: its words, and the text and
-/// background colors (Find font on a capture, or on a history entry later).
 pub(crate) fn font_part(reading: &crate::ocr::Reading, rgba: &[u8]) -> FontFind {
     let (text_color, background) = colors(rgba);
     FontFind {
@@ -50,24 +43,20 @@ pub(crate) fn font_part(reading: &crate::ocr::Reading, rgba: &[u8]) -> FontFind 
     }
 }
 
-/// Archtoys blue: the font finder's accent before any calm pick.
 const BLUE: Rgb = (0x2F, 0x8F, 0xDD);
 
 thread_local! {
-    /// the search running: its entry's id, and its Stop
+    /// (entry id, its Stop)
     static RUNNING: RefCell<Option<(u64, Arc<AtomicBool>)>> = const { RefCell::new(None) };
-    /// the font entry open on the page
     static SHOWN: Cell<Option<u64>> = const { Cell::new(None) };
-    /// the guess shown (a chip), and the text typed to see in it
     static CHOSEN: Cell<usize> = const { Cell::new(0) };
     static SAMPLE: RefCell<String> = const { RefCell::new(String::new()) };
     static PICKS: RefCell<Option<HistoryStore>> = const { RefCell::new(None) };
     static SAVE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
-/// The accent (the easter egg): the newest CALM pick, a color that isn't loud
-/// (the ruler takes the bright ones, so one pick never changes both) and dark
-/// enough for white text on it; else Archtoys blue.
+/// The easter egg accent: the newest calm pick, else Archtoys blue. The ruler takes the bright
+/// ones, so one pick never changes both. Dark enough for white text.
 fn calm_accent(picks_newest_first: &[Rgb]) -> Rgb {
     picks_newest_first
         .iter()
@@ -79,7 +68,6 @@ fn calm_accent(picks_newest_first: &[Rgb]) -> Rgb {
         .unwrap_or(BLUE)
 }
 
-/// The accent, and its shades for text and lines on a dark and on a light background.
 fn set_accent(g: &FontFinder<'_>) {
     let accent = PICKS.with(|p| p.borrow().as_ref().map(|s| calm_accent(&s.lock().unwrap())).unwrap_or(BLUE));
     let color = |(r, g, b): Rgb| slint::Color::from_rgb_u8(r, g, b);
@@ -88,8 +76,7 @@ fn set_accent(g: &FontFinder<'_>) {
     g.set_ink_on_light(color(readable(accent, (255, 255, 255), (0, 0, 0))));
 }
 
-/// `c` mixed toward `toward` just enough to read on `bg` (4.5 : 1): a dark
-/// navy pick was dark text on the dark theme's cards.
+/// Mixed toward `toward` just enough for 4.5:1 on `bg`: a navy pick was unreadable on dark cards.
 fn readable(c: Rgb, bg: Rgb, toward: Rgb) -> Rgb {
     (0..=20)
         .map(|step| {
@@ -101,7 +88,7 @@ fn readable(c: Rgb, bg: Rgb, toward: Rgb) -> Rgb {
         .unwrap_or(toward)
 }
 
-/// WCAG contrast of two colors (1 to 21).
+/// WCAG contrast (1 to 21).
 fn contrast(a: Rgb, b: Rgb) -> f32 {
     let lum = |(r, g, b): Rgb| {
         let ch = |v: u8| {
@@ -118,8 +105,7 @@ fn contrast(a: Rgb, b: Rgb) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
-/// The selection's text and background colors: the background is the most
-/// common color, the text the average of the pixels farthest from it.
+/// (text, background): background is the most common color, text the average of the pixels farthest from it.
 fn colors(rgba: &[u8]) -> (Rgb, Rgb) {
     let mut counts = std::collections::HashMap::new();
     for p in rgba.as_chunks::<4>().0.iter() {
@@ -147,11 +133,9 @@ fn hex((r, g, b): Rgb) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
-/// A drawing (dark on white) as a white picture whose ink is opaque: Slint
-/// tints it with the theme's text color.
+/// White with opaque ink, so Slint can tint it with the theme's text color.
 fn ink_image(gray: &GrayImage) -> Image {
-    // cut to every pixel with any ink and 1 px more: matcher::ink_box's
-    // threshold would cut the soft edges off the last letter (shown bigger)
+    // not matcher::ink_box: its threshold cuts the soft edges off the last letter
     let mut b: Option<(u32, u32, u32, u32)> = None;
     for (x, y, _) in gray.enumerate_pixels().filter(|(_, _, p)| p.0[0] < 250) {
         b = Some(b.map_or((x, y, x, y), |(x0, y0, x1, y1)| (x0.min(x), y0.min(y), x1.max(x), y1.max(y))));
@@ -167,7 +151,6 @@ fn ink_image(gray: &GrayImage) -> Image {
     Image::from_rgba8(buffer)
 }
 
-/// The text to draw in a guess: what was typed, else the entry's first line.
 fn sample(entry: &Entry) -> String {
     let typed = SAMPLE.with(|s| s.borrow().clone());
     if !typed.trim().is_empty() {
@@ -193,7 +176,6 @@ fn label(g: &FontGuess) -> String {
     format!("{}{}", g.family, if g.bold { " Bold" } else { "" })
 }
 
-/// Settings' lines: the downloaded fonts and the saved pictures.
 fn settings_info(ui: &AppWindow) {
     let g = ui.global::<FontFinder>();
     let (fonts, bytes) = super::downloaded();
@@ -223,7 +205,6 @@ fn settings_info(ui: &AppWindow) {
     );
 }
 
-/// At startup: the callbacks, the settings' state. `save` saves the settings.
 pub(crate) fn wire(ui: &AppWindow, picks: &HistoryStore, save: impl Fn() + 'static) {
     PICKS.with(|p| *p.borrow_mut() = Some(picks.clone()));
     SAVE.with(|s| *s.borrow_mut() = Some(Box::new(save)));
@@ -304,20 +285,15 @@ pub(crate) fn wire(ui: &AppWindow, picks: &HistoryStore, save: impl Fn() + 'stat
     });
 }
 
-/// Find font in a capture: the selection's picture saved, a font entry made,
-/// the app opened on it, and the search started (or, the very first time,
-/// the question whether it may download fonts).
 pub(crate) fn find_from_capture(ui: &AppWindow, reading: &crate::ocr::Reading, size_px: u32, rgba: &[u8], width: u32, height: u32) {
     let font = font_part(reading, rgba);
-    // the picture is kept (encrypted) with the entry, and named in the font part too
     crate::ocr::add_entry(ui, reading, size_px, Some(font), Some((rgba, width, height)));
     SAMPLE.with(|s| s.borrow_mut().clear());
     ui.invoke_go(2);
-    // opening it (index 0) shows it: opened() starts the search
+    // opened() starts the search
     crate::ocr::open_entry(ui, 0);
 }
 
-/// An entry opened on Text Extractor's page: a font entry shows its part.
 fn opened(ui: &AppWindow, index: i32) {
     let id = crate::ocr::id_at(index);
     let font_entry = id.and_then(crate::ocr::entry).filter(|(_, e)| e.font.is_some());
@@ -327,7 +303,6 @@ fn opened(ui: &AppWindow, index: i32) {
     }
     SHOWN.with(|s| s.set(font_entry.as_ref().map(|(_, e)| e.time)));
     let Some((_, entry)) = font_entry else {
-        // a plain entry: its page shows the picture
         if let Some((_, e)) = id.and_then(crate::ocr::entry) {
             set_picture(&ui.global::<FontFinder>(), &e.picture);
         }
@@ -336,7 +311,7 @@ fn opened(ui: &AppWindow, index: i32) {
     let font = entry.font.clone().unwrap_or_default();
     let running = RUNNING.with(|r| r.borrow().as_ref().map(|(i, _)| *i)) == Some(entry.time);
     if !font.done && !running {
-        // a new entry (or one a quit cut short): search, once allowed
+        // new, or cut short by a quit: search once allowed
         if ui.global::<FontFinder>().get_asked() {
             start(ui, entry.time);
         } else {
@@ -348,15 +323,12 @@ fn opened(ui: &AppWindow, index: i32) {
     show(ui, &entry);
 }
 
-/// The entry open now, again (a chip chosen, text typed, files deleted).
 fn show_current(ui: &AppWindow) {
     if let Some((_, entry)) = SHOWN.with(Cell::get).and_then(crate::ocr::entry) {
         show(ui, &entry);
     }
 }
 
-/// The selection's picture of the entry open (any entry, v1.0.0: a plain
-/// entry's page shows it too).
 fn set_picture(g: &FontFinder, name: &str) {
     let picture = crate::ocr::pictures::load(name).map(|p| text_part(&p));
     g.set_picture_gone(picture.is_none());
@@ -367,8 +339,7 @@ fn set_picture(g: &FontFinder, name: &str) {
     );
 }
 
-/// The selection cut to its text and 1 px more, so it shows as big as the
-/// guesses' drawings (mockup 12): the pixels unlike the corner's color.
+/// Cut to the pixels unlike the corner's color, plus 1 px, so it shows as big as the guesses' drawings.
 fn text_part(p: &image::RgbaImage) -> image::RgbaImage {
     let bg = p.get_pixel(0, 0).0;
     let unlike = |c: [u8; 4]| (0..3).map(|i| (c[i] as i32 - bg[i] as i32).abs()).sum::<i32>() > 24;
@@ -382,13 +353,11 @@ fn text_part(p: &image::RgbaImage) -> image::RgbaImage {
     image::imageops::crop_imm(p, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
 }
 
-/// A font entry's part on the page: the search, or its answer.
 fn show(ui: &AppWindow, entry: &Entry) {
     let g = ui.global::<FontFinder>();
     let Some(font) = entry.font.as_ref() else { return };
     set_accent(&g);
     set_picture(&g, &font.picture);
-    // the selection's colors: its paper on every state (mockups 27, 27b)
     let (text, bg) =
         ((font.text_color[0], font.text_color[1], font.text_color[2]), (font.background[0], font.background[1], font.background[2]));
     g.set_text_color(slint::Color::from_rgb_u8(text.0, text.1, text.2));
@@ -410,7 +379,6 @@ fn show(ui: &AppWindow, entry: &Entry) {
     }
     let chosen = CHOSEN.with(Cell::get).min(font.guesses.len() - 1);
     let guess = &font.guesses[chosen];
-    // the guesses on the right (mockup 12): each name drawn in its own font
     let rows: Vec<FontGuessRow> = font
         .guesses
         .iter()
@@ -430,7 +398,7 @@ fn show(ui: &AppWindow, entry: &Entry) {
     g.set_size(format!("{} px", entry.size).into());
     g.set_pt(format!("{}", (entry.size as f32 * 0.75).round()).into());
     g.set_weight(if guess.bold { "700" } else { "400" }.into());
-    // italics are never matched (local.rs), so the guess is always upright (mockup 12)
+    // italics are never matched (local.rs)
     g.set_style("Upright".into());
     g.set_guess_image(draw(&file, &sample(entry), guess.bold, 44.0).map(|d| ink_image(&d)).unwrap_or_default());
     g.set_credit(
@@ -463,8 +431,6 @@ fn saved_guess(g: &Guess) -> FontGuess {
     }
 }
 
-/// Searches a font entry's picture (on a background thread), showing the
-/// progress while its entry is open, and saves the answer in the history.
 fn start(ui: &AppWindow, id: u64) {
     RUNNING.with(|r| {
         if let Some((_, stop)) = r.borrow_mut().take() {
@@ -504,7 +470,6 @@ fn start(ui: &AppWindow, id: u64) {
         let started = std::time::Instant::now();
         let last = std::sync::Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(1));
         let progress = |p: &Progress| {
-            // at most ten updates a second
             let mut last = last.lock().unwrap();
             if last.elapsed().as_millis() < 100 && p.done < p.total {
                 return;
@@ -532,7 +497,6 @@ fn start(ui: &AppWindow, id: u64) {
     });
 }
 
-/// The search view, while its entry is open.
 fn progress_shown(ui: &AppWindow, id: u64, p: &Progress, text: &str, elapsed: f32, reduce_motion: bool) {
     if SHOWN.with(Cell::get) != Some(id) {
         return;
@@ -547,7 +511,7 @@ fn progress_shown(ui: &AppWindow, id: u64, p: &Progress, text: &str, elapsed: f3
     if let Some((family, bold, score, _)) = &p.best {
         g.set_best(format!("{family}{}, {}%", if *bold { " Bold" } else { "" }, matcher::sure(*score)).into());
     }
-    // the text in the font being compared (Reduce motion: the best so far, not every font flashing past)
+    // Reduce motion: the best so far, not every font flashing past
     let shown = if reduce_motion { p.best.as_ref().map(|b| (b.3.clone(), b.1)) } else { p.comparing_file.clone().map(|f| (f, false)) };
     if let Some(img) = shown.and_then(|(f, b)| draw(&f, text, b, 44.0)).filter(|d| matcher::ink_box(d).is_some()) {
         g.set_comparing_image(ink_image(&img));
@@ -577,7 +541,6 @@ mod tests {
 
     #[test]
     fn colors_and_contrast_of_a_selection() {
-        // white paper, 3 dark pixels
         let mut rgba = vec![];
         for i in 0..100 {
             let v = if i < 3 { 34 } else { 253 };

@@ -1,9 +1,5 @@
-//! Text Extractor's history: the text of the last 500 extractions, saved
-//! until the user deletes an entry or clears it all. Since v1.0.0 it's
-//! encrypted (`text-history.atv`, with the keyring's key: vault.rs). The plain
-//! `text-history.json` of earlier versions is read once and sealed at the next
-//! save. Without a key it stays in memory, and a sealed history that can't be
-//! opened now (a locked keyring) is never written over.
+//! Text Extractor's history of the last 500 extractions, encrypted in `text-history.atv` (vault.rs).
+//! Without a key it stays in memory, and a sealed history this run can't open is never written over.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -17,33 +13,27 @@ pub(crate) struct Entry {
     pub text: String,
     /// "English"
     pub language: String,
-    /// how sure Tesseract was, 0-100
+    /// Tesseract's confidence, 0-100
     pub sure: u8,
     /// the text's height on screen, in pixels
     pub size: u32,
     pub words: u32,
-    /// seconds since 1970 (UTC)
+    /// Unix seconds
     pub time: u64,
-    /// a font entry (Find font, v0.7.5): what was found
     pub font: Option<FontFind>,
-    /// the selection's picture (pictures.rs, v1.0.0: every entry keeps one,
-    /// so Find the font can run on it later); "" once it's gone
+    /// pictures.rs name, "" once it's gone
     pub picture: String,
 }
 
-/// A font entry's search and answer. The selection's picture is a file in
-/// the cache (`picture`, "" once Saved pictures is deleted): only font
-/// entries keep one, so the search can run again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct FontFind {
     pub picture: String,
-    /// each word's box in the picture and its text (Search again compares them again)
+    /// kept so Search again can compare the words again
     pub boxes: Vec<(f32, f32, f32, f32)>,
     pub words: Vec<String>,
     /// surest first; empty while it searches or when nothing matched
     pub guesses: Vec<FontGuess>,
-    /// the search ended (with or without an answer)
     pub done: bool,
     pub text_color: [u8; 3],
     pub background: [u8; 3],
@@ -55,7 +45,7 @@ pub(crate) struct FontGuess {
     pub family: String,
     pub bold: bool,
     pub sure: u8,
-    /// the font file it was drawn from (to draw the name and the sample again)
+    /// kept to draw the name and the sample again
     pub file: String,
     pub local: bool,
     pub designer: String,
@@ -73,8 +63,7 @@ fn sealed_path() -> PathBuf {
     super::lang::app_data_dir().join("text-history.atv")
 }
 
-/// The history may be saved: it was read, or there was none. False when a
-/// sealed history exists that this run can't open.
+/// False when a sealed history exists that this run can't open.
 static WRITABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 pub(crate) fn load() -> Vec<Entry> {
@@ -110,7 +99,6 @@ pub(crate) fn save(entries: &[Entry]) {
     if !WRITABLE.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    // no key: memory only
     let Some(key) = crate::vault::key() else { return };
     if let Err(err) = save_to(&sealed_path(), &plain_path(), key, entries) {
         eprintln!("text history: couldn't save it: {err}");
@@ -120,25 +108,20 @@ pub(crate) fn save(entries: &[Entry]) {
 fn save_to(sealed: &std::path::Path, plain: &std::path::Path, key: &[u8; 32], entries: &[Entry]) -> Result<(), String> {
     let data = serde_json::to_vec(entries).map_err(|e| e.to_string())?;
     crate::vault::write_with(key, sealed, &data)?;
-    // the plain file of an earlier version is gone once it's sealed
     match std::fs::remove_file(plain) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("the old plain history stays: {e}")),
         _ => Ok(()),
     }
 }
 
-/// Adds the newest entry at the top, keeping the last 500.
 pub(crate) fn push(entries: &mut Vec<Entry>, entry: Entry) {
     entries.insert(0, entry);
     entries.truncate(MAX);
 }
 
-/// The system's clock: 12 hours ("2:20 PM") or 24 ("14:20"). Read once at
-/// startup, before any other thread runs (`init_clock`, main.rs).
 static TWELVE_HOURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Reads whether the system shows 12-hour times: the locale's time format
-/// (what KDE's Region settings set), and on GNOME its own clock setting.
+/// The locale's time format (KDE's Region settings), or GNOME's own clock setting.
 /// Call it first thing in main: setlocale isn't safe once threads run.
 pub(crate) fn init_clock() {
     #[cfg(target_env = "gnu")]
@@ -172,12 +155,10 @@ pub(crate) fn init_clock() {
     }
 }
 
-/// A strftime time format that shows AM/PM ("%r", "%I:%M %p")?
 fn twelve_hour_format(format: &str) -> bool {
     ["%r", "%I", "%l", "%p", "%P"].iter().any(|f| format.contains(f))
 }
 
-/// "14:20", or "2:20 PM" when the system uses 12-hour times.
 fn clock(hh: u32, mm: u32) -> String {
     clock_as(hh, mm, TWELVE_HOURS.load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -195,7 +176,7 @@ pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// (year, month 1-12, day, hour, minute) in the computer's local time.
+/// (year, month 1-12, day, hour, minute) in local time.
 fn local_parts(unix: u64) -> (i64, u32, u32, u32, u32) {
     #[cfg(target_env = "gnu")]
     {
@@ -228,7 +209,7 @@ fn local_parts(unix: u64) -> (i64, u32, u32, u32, u32) {
     utc_parts(unix)
 }
 
-/// The same in UTC (Howard Hinnant's days-to-civil).
+/// Howard Hinnant's days-to-civil.
 fn utc_parts(unix: u64) -> (i64, u32, u32, u32, u32) {
     let days = (unix / 86_400) as i64;
     let secs = unix % 86_400;
@@ -246,7 +227,7 @@ fn utc_parts(unix: u64) -> (i64, u32, u32, u32, u32) {
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// "Today 9:41", "Yesterday", "3 Nov", or "3 Nov 2025" in another year (mockup 11).
+/// "Today 9:41", "Yesterday", "3 Nov", or "3 Nov 2025" in another year.
 pub(crate) fn when_label(time: u64, now: u64) -> String {
     label_from(local_parts(time), local_parts(now), local_parts(now.saturating_sub(86_400)))
 }
@@ -285,18 +266,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (sealed, plain) = (dir.join("text-history.atv"), dir.join("text-history.json"));
         let key = crate::vault::random::<32>().unwrap();
-        // an earlier version's plain history is read
         std::fs::write(&plain, r#"[{"text": "from v0.9", "words": 2}]"#).unwrap();
         let (entries, writable) = load_from(&sealed, &plain, Some(&key));
         assert_eq!(entries[0].text, "from v0.9");
         assert!(writable);
-        // saved sealed: the text isn't in the file, and the plain one is gone
         save_to(&sealed, &plain, &key, &entries).unwrap();
         assert!(!plain.exists());
         let bytes = std::fs::read(&sealed).unwrap();
         assert!(!bytes.windows(4).any(|w| w == b"v0.9"));
         assert_eq!(load_from(&sealed, &plain, Some(&key)).0, entries);
-        // no key (a locked keyring): nothing shown, and it's never written over
+        // a locked keyring or a wrong key: nothing shown, never written over
         assert_eq!(load_from(&sealed, &plain, None), (vec![], false));
         assert_eq!(load_from(&sealed, &plain, Some(&crate::vault::random::<32>().unwrap())), (vec![], false));
         std::fs::remove_dir_all(&dir).ok();

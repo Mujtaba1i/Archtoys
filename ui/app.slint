@@ -1,5 +1,5 @@
 import { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, RingGlow } from "common.slint";
-// the new look's fonts (v1.0.0), built in: IBM Plex Sans and Mono, SIL Open Font License (ui/fonts/OFL.txt)
+// fonts, built in: IBM Plex Sans and Mono, SIL Open Font License (ui/fonts/OFL.txt)
 import "fonts/IBMPlexSans-Regular.ttf";
 import "fonts/IBMPlexSans-Medium.ttf";
 import "fonts/IBMPlexSans-SemiBold.ttf";
@@ -22,8 +22,8 @@ import { Desktop, GnomeCard } from "gnome.slint";
 export { Updater, ReleaseNotes, NoteLine } from "update.slint";
 export { Desktop } from "gnome.slint";
 export { Awake, AwakePanel } from "awake.slint";
-export { Resizer, ResizePanel, ResizeCustom, ResizeProgress } from "resize.slint";
-export { Renamer, RenameWindow, RenameDone, RenameRow, RenamePreset, RenameFailure } from "rename.slint";
+export { Resizer, ResizePanel, ResizeCustom, ResizeProgress, TurnPic } from "resize.slint";
+export { Renamer, RenameWindow, RenameDone, RenameRow, RenamePreset, RenameFailure, RenameFound } from "rename.slint";
 export { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, Keys } from "common.slint";
 export { TextEntry, FontFinder, FontGuessRow } from "text.slint";
 export { RulerBar, RulerLabel, RulerFrame, RulerEntry } from "ruler.slint";
@@ -33,7 +33,7 @@ export { PickerOverlay, PickerShieldWindow, FreezePickerWindow, TextBox } from "
 export component AppWindow inherits Window {
     title: "Archtoys";
     default-font-family: "IBM Plex Sans";
-    // GNOME on Wayland: no frame from winit, the bar has the window buttons (v1.0.0)
+    // GNOME on Wayland: winit draws no frame, so the bar has the window buttons
     in property <bool> own-frame;
     no-frame: root.own-frame;
     // During a freeze-frame pick with "Minimize on Pick" off, the window
@@ -43,29 +43,26 @@ export component AppWindow inherits Window {
     icon: @image-url("../packaging/archtoys-256.png");
     preferred-width: 1000px;
     preferred-height: 700px;
-    // the rail and a page beside it. `min-nudge`, a hair, changes each time the
-    // window comes back (ui_state::show_window): on Wayland a hidden window is
-    // destroyed, and Slint gives the new one its limits only when they change
+    // min-nudge changes a hair on each show (ui_state::show_window): Wayland destroys a hidden
+    // window, and Slint gives the new one its limits only when they change
     in property <length> min-nudge;
     min-width: 760px + root.min-nudge;
     min-height: 560px;
     background: Skin.bg-color;
 
-    // --- The frame (v1.0.0): the sidebar, and the page with its header ---
-    // 0 Home, 1 Color Picker, 2 Text Extractor, 3 Screen Ruler, 4 Awake (a first start opens Home)
+    // --- The frame: the sidebar, and the page with its header ---
+    // 0 Home, 1 Color Picker, 2 Text Extractor, 3 Screen Ruler, 4 Awake, 5 FancyZones
     in-out property <int> page: 0;
-    // all of the sidebar (Home), or only its icons (the toys, Settings). It
-    // slides over 150 ms and the page beside it takes the room that's left:
-    // the window keeps its width.
+    // the whole sidebar on Home, only its icons elsewhere. The page takes the room
+    // that's left, the window keeps its width.
     property <bool> nav-open: root.page == 0;
     changed page => { self.nav-open = self.page == 0; }
     property <length> rail-w: 64px;
     property <length> side-w: 232px;
     property <length> nav-w: root.nav-open ? root.side-w : root.rail-w;
     animate nav-w { duration: root.started ? 150ms : 0ms; easing: ease-out; }
-    // the mockups' main: padding 32 40, the 40 high header row, then 24
-    // (a page without a button: the 34 high title, then 28 on Home, 24 elsewhere)
-    // (an opened Text Extractor entry draws its own header: only the top margin here)
+    // mockup main: padding 32 40, 40 high header row, then 24 (no button: 34 high title, then
+    // 28 on Home, 24 elsewhere). An opened Text Extractor entry draws its own header.
     property <length> header-h: root.page == 2 && !root.settings-open && root.text-state == 2 && root.text-detail >= 0 ? 32px
         : root.page == 5 && !root.settings-open ? 113px
         : header.action != "" ? 96px : root.page == 0 && !root.settings-open ? 94px : 90px;
@@ -101,12 +98,12 @@ export component AppWindow inherits Window {
     in-out property <int> text-detail: -1;
     in-out property <string> setting-text-hotkey: "Ctrl+Super+T";
     in-out property <string> text-hotkey-display: "";
-    // --- The Screen Ruler (v0.7.4, ruler/ in Rust) ---
+    // --- The Screen Ruler (ruler/ in Rust) ---
     in-out property <string> setting-ruler-hotkey: "Ctrl+Super+M";
     in-out property <string> ruler-hotkey-display: "";
-    // --- Micro-toys (v0.8.0): Screenshot to clipboard, on or off, and its hotkey ---
+    // --- Micro-toys: Screenshot to clipboard, on or off, and its hotkey ---
     in-out property <bool> setting-micro-screenshot: false;
-    // Home shows what each toy does (v1.1.0, off at first: only the names)
+    // Home shows what each toy does (off: only the names)
     in-out property <bool> setting-show-descriptions: false;
     in-out property <string> setting-screenshot-hotkey: "Ctrl+Super+S";
     in-out property <string> screenshot-hotkey-display: "";
@@ -122,9 +119,11 @@ export component AppWindow inherits Window {
     in-out property <int> setting-ruler-units: 0;
     // a measure may go on past its screen's edge
     in-out property <bool> setting-ruler-cross: false;
-    // fewer moving things (v0.7.5): the font search shows its best guess instead of every font
+    // sizes in scaled pixels (as apps see them) instead of screen pixels
+    in-out property <bool> setting-ruler-logical: false;
+    // fewer moving things: the font search shows its best guess instead of every font
     in-out property <bool> setting-reduce-motion: false;
-    // the aurora glow in the top right corner (v1.0.0: off at first)
+    // the aurora glow in the top right corner
     in-out property <bool> setting-aurora: false;
     // more than one screen: Settings offers the one above
     in property <bool> several-screens;
@@ -217,8 +216,7 @@ export component AppWindow inherits Window {
     // the first two formats (one when only one is on)
     in property <[FieldRow]> editor-fields;
     callback editor-open-requested();
-    // the Compare card's two colors (v1.0.1), and the editor opened on one of
-    // them (-1: on the selected color)
+    // the Compare card's two colors, and the one the editor is open on (-1: the selected color)
     in-out property <color> compare-a: #ffffff;
     in-out property <color> compare-b: #000000;
     in-out property <int> editor-slot: -1;
@@ -271,8 +269,7 @@ export component AppWindow inherits Window {
     in-out property <bool> setting-show-name: true;
     in-out property <string> setting-hotkey: "Ctrl+Super+C";
     property <bool> setting-hotkey-recording: false;
-    // True when the desktop (e.g. KDE) owns the shortcut; it must be changed
-    // in the desktop's settings, and `hotkey-display` shows the real one.
+    // the desktop (e.g. KDE) owns the shortcut: change it there. hotkey-display shows the real one.
     in-out property <bool> hotkey-system-managed: false;
     in-out property <string> hotkey-display: "";
     // Shown briefly when a typed color can't be understood.
@@ -300,7 +297,7 @@ export component AppWindow inherits Window {
     callback open-hotkey-settings();
     callback clear-history();
     callback report-problem();
-    // "Buy me a coffee": opens the support page in the browser
+    // opens the support page in the browser
     callback buy-coffee();
 
     // --- Color search ---
@@ -310,7 +307,7 @@ export component AppWindow inherits Window {
     in property <string> search-note;
     // "5,351 colors · 0.84 ms"
     in property <string> search-summary;
-    // how many names the search knows: "31,917 names" (the real count)
+    // how many names the search knows: "32,007 names" (the real count)
     in property <string> search-names;
     // bumped by the app for every new search (the grid scrolls back to the top)
     in property <int> search-generation;
@@ -318,8 +315,7 @@ export component AppWindow inherits Window {
     property <int> search-highlight: -1;
     // true while the arrow keys move the highlight (then the grid follows it)
     property <bool> search-keyboard: false;
-    // 0 = closed, 1 = open; animated: the bar grows, the card slides down,
-    // the boxes and shades fade out
+    // 0 closed, 1 open, animated: the bar grows, the card slides down, the boxes and shades fade
     property <float> search-t: root.search-open ? 1 : 0;
     animate search-t { duration: 200ms; easing: ease-out; }
     // light <-> dark fades instead of jumping (see Skin.dark-t)
@@ -333,7 +329,7 @@ export component AppWindow inherits Window {
     callback search-closed();
     callback search-load-more();
 
-    // the page's margin, the header's too (v1.0.0)
+    // the page's margin, the header's too
     property <length> pad: 40px;
     // 0 = the picker, 1 = settings; animated
     property <float> settings-t: root.settings-open ? 1 : 0;
@@ -349,7 +345,6 @@ export component AppWindow inherits Window {
             root.toast-text = root.input-error;
         }
     }
-    // the aurora fades in and out with its switch
     property <float> aurora-t: root.setting-aurora ? 1 : 0;
     animate aurora-t { duration: root.started && !root.setting-reduce-motion ? 600ms : 0ms; easing: ease-in-out; }
     // the aurora follows the color smoothly
@@ -382,7 +377,6 @@ export component AppWindow inherits Window {
         search-bar.focus-input();
     }
 
-    // Ctrl+F opens the search, and closes it when it is open.
     function toggle-search() {
         if root.search-open {
             root.close-search();
@@ -443,7 +437,7 @@ export component AppWindow inherits Window {
         defocus-scope.focus();
     }
 
-    // Goes to a page: closes what belongs to the old one.
+    // closes what belongs to the old page
     public function go(page: int) {
         root.close-search();
         root.formats-open = false;
@@ -468,11 +462,9 @@ export component AppWindow inherits Window {
         background: Skin.bg-color;
         clip: true;
 
-        // The aurora (mockup 10): two soft glows in the selected color, one wide
-        // at the top right, a fainter one at the bottom left (under the see-through
-        // sidebar). Each is the mockup's elliptical radial gradient (fading out at
-        // 70%, blurred 30px), drawn from one soft mask stretched to the ellipse.
-        // The mask spans 0.8 of the ellipse's radius, so its size is 1.6 radii.
+        // The aurora (mockup 10): two glows in the selected color, top right and a fainter one bottom
+        // left. Each is the mockup's radial gradient (fades at 70%, blur 30px) from one soft mask
+        // spanning 0.8 of the radius, so its size is 1.6 radii.
         if root.aurora-t > 0.001 : Image {
             property <length> rx: 0.55 * (root.width + 120px);
             property <length> ry: 0.5 * (root.height + 120px);
@@ -659,12 +651,12 @@ export component AppWindow inherits Window {
                     micro-toggled(on) => { root.micro-toggled(on); }
                 }
 
-                // --- FancyZones (v1.0.0) ---
+                // --- FancyZones ---
                 if root.page == 5 && root.settings-t < 0.99 : ZonesPage {
                     opacity: 1 - root.settings-t;
                 }
 
-                // --- Awake (v0.9.0) ---
+                // --- Awake ---
                 if root.page == 4 && root.settings-t < 0.99 : AwakePage {
                     opacity: 1 - root.settings-t;
                 }
@@ -721,8 +713,7 @@ export component AppWindow inherits Window {
                     clear-history => { root.text-clear(); }
                 }
 
-                // --- Settings: the App's and those of the toy they were opened from
-                // (opened from Home: every toy's) ---
+                // --- Settings: the app's and the opening toy's (every toy's from Home) ---
                 if root.settings-t > 0.01 : SettingsPage {
                     x: (1 - root.settings-t) * 24px;
                     opacity: root.settings-t;
@@ -769,6 +760,7 @@ export component AppWindow inherits Window {
                     setting-ruler-buttons <=> root.setting-ruler-buttons;
                     setting-ruler-units <=> root.setting-ruler-units;
                     setting-ruler-cross <=> root.setting-ruler-cross;
+                    setting-ruler-logical <=> root.setting-ruler-logical;
                     several-screens: root.several-screens;
                     ruler-clear() => { root.ruler-clear(); }
                     text-delete-languages() => { root.text-delete-languages(); }
@@ -782,8 +774,7 @@ export component AppWindow inherits Window {
                 }
             } // defocus-scope
 
-            // Error message (e.g. a color that can't be read), at the bottom of the
-            // window: a pill like the format boxes, with a red outline.
+            // error message (e.g. an unreadable color): a pill like the format boxes, red outline
             if root.toast-t > 0.01 : Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: parent.height - self.height - 16px + (1 - root.toast-t) * 16px;
@@ -975,7 +966,7 @@ export component AppWindow inherits Window {
             start-move => { root.window-move(); }
         }
 
-        // Image Resizer's Turn on (v0.9.0)
+        // Image Resizer's Turn on
         if Resizer.dialog > 0 : ResizerTurnOn {
             x: 0;
             y: 0;
@@ -983,7 +974,7 @@ export component AppWindow inherits Window {
             height: parent.height;
         }
 
-        // GNOME's first start: the helper (v0.9.4)
+        // GNOME's first start: the helper
         if Desktop.card : GnomeCard {
             x: 0;
             y: 0;

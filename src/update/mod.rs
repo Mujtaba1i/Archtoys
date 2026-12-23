@@ -1,18 +1,11 @@
-//! Updates (v0.8.1): how Archtoys was installed (`installed.rs`), the daily
-//! check, and updating the way it was installed.
-//!
-//! The check asks GitHub for the list of releases (v1.0.0: one request, as
-//! before for the newest alone): the newest one's version and files, and the
-//! notes of every version newer than this one, once after the start and then
-//! once a day, on a background thread.
-//! No update, no network or any error: nothing is shown. Updating with a
-//! package manager or the .deb is one script run through pkexec, so the
-//! password is asked first; the AppImage replaces its own file (no password).
+//! Updates: the daily check of GitHub's releases on a background thread, and updating
+//! the way Archtoys was installed (`installed.rs`). No update or any error: nothing is shown.
 
 pub mod flatpak;
 pub mod installed;
 pub mod page;
 
+use crate::resize::menus::shell_quote;
 use installed::Installed;
 use std::io::Read;
 use std::path::PathBuf;
@@ -28,8 +21,7 @@ pub struct Release {
     pub version: String,
     pub page: String,
     pub notes: Vec<String>,
-    /// Every version newer than the running one, oldest first, with its notes
-    /// (issue #53: someone on 0.8.2 sees what 0.9.0, 0.9.1 and so on brought).
+    /// Every version newer than the running one, oldest first, with its notes (issue #53).
     pub changes: Vec<(String, Vec<String>)>,
     /// (file name, download link)
     pub assets: Vec<(String, String)>,
@@ -59,7 +51,6 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(v)
 }
 
-/// Is `latest` newer than `current`?
 pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!((parse_version(latest), parse_version(current)), (Some(l), Some(c)) if l > c)
 }
@@ -67,7 +58,8 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 /// GitHub's answer for the newest release.
 pub fn parse_release(json: &str) -> Option<Release> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    let tag = v["tag_name"].as_str()?;
+    // the version goes into file names and the update script: exactly what was checked
+    let tag = v["tag_name"].as_str()?.trim();
     parse_version(tag)?;
     let assets = v["assets"]
         .as_array()
@@ -84,9 +76,8 @@ pub fn parse_release(json: &str) -> Option<Release> {
     })
 }
 
-/// GitHub's list of releases (or one release, as a test hands in): the
-/// newest, with the notes of every version newer than `current`, oldest
-/// first. Drafts and pre-releases don't count.
+/// GitHub's list of releases (or one release, as tests hand in): the newest, with the notes
+/// of every version newer than `current`, oldest first. Drafts and pre-releases don't count.
 pub fn parse_releases(json: &str, current: &str) -> Option<Release> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let list: Vec<Release> = match &v {
@@ -105,9 +96,8 @@ pub fn parse_releases(json: &str, current: &str) -> Option<Release> {
     Some(newest)
 }
 
-/// A section's title among the notes ("## Fixes"), the lines after it are
-/// its own (v1.0.2: the release notes come in sections). Before v1.0.2 a
-/// release had none: all its lines, untitled.
+/// A section title in the notes ("## Fixes"): the lines after it are its own.
+/// Releases before v1.0.2 have no sections.
 pub const HEADING: &str = "## ";
 
 /// The release notes' changes, as plain text (no Markdown): the list before
@@ -160,9 +150,8 @@ fn sum_for(sums: &str, file: &str) -> Option<String> {
     })
 }
 
-/// Asks GitHub for the releases: the newest, and what each version since
-/// this one brought. Blocking: call it off the UI thread. ARCHTOYS_UPDATE_API
-/// replaces the address (tests: a file:// release, or a list of them).
+/// Blocking: call it off the UI thread. ARCHTOYS_UPDATE_API replaces the address
+/// (tests: a file:// release, or a list of them).
 pub fn latest() -> Result<Release, String> {
     let test = std::env::var("ARCHTOYS_UPDATE_API").ok();
     let url = test.clone().unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases?per_page=30"));
@@ -173,11 +162,8 @@ pub fn latest() -> Result<Release, String> {
     }
 }
 
-/// GitHub's API allows 60 asks an hour without an account (one network, all
-/// its computers): when it says no, the same answer from GitHub's web pages,
-/// which don't count. The newest release from where /releases/latest leads
-/// (it skips pre-releases), the notes from the releases' feed, and the files
-/// by their usual names (each download is still checked with SHA256SUMS).
+/// GitHub's API allows 60 asks an hour per network without an account. When it says no, the
+/// web pages (not counted) say the same: files by their usual names, still checked with SHA256SUMS.
 fn latest_from_web() -> Option<Release> {
     let out = Command::new("curl")
         .args(["-fsSL", "-o", "/dev/null", "-w", "%{url_effective}", "--connect-timeout", "10", "--max-time", "20"])
@@ -216,9 +202,8 @@ fn feed_notes(html: &str) -> Vec<String> {
     out
 }
 
-/// The release `version` with the notes of every version since `current` (up
-/// to it) from GitHub's releases feed (Atom: each entry's link names its tag,
-/// its notes are the list in its HTML, before a folded panel).
+/// The release `version` with the notes of every version since `current`, from GitHub's
+/// Atom feed (each entry's link names its tag, its notes are the list in its HTML).
 fn release_from_feed(feed: &str, version: &str, tag: &str, page: &str, current: &str) -> Release {
     let mut changes: Vec<(String, Vec<String>)> = feed
         .split("<entry>")
@@ -301,13 +286,8 @@ fn safe_user(name: &str) -> Option<&str> {
     ok.then_some(name)
 }
 
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
-
-/// The root script that updates a package install. `@@step N` lines move the
-/// dialog to step N; curl's progress bar ("###  45.3%") gives the percent.
-/// Exit 3: the package source doesn't have the new version yet.
+/// The root script for a package install. `@@step N` lines move the dialog to step N,
+/// curl's bar ("###  45.3%") gives the percent. Exit 3: the package source lacks the new version yet.
 pub fn script(how: &Installed, release: &Release, user: &str, deb_sum: Option<&str>) -> Result<String, String> {
     let v = &release.version;
     match how {
@@ -338,13 +318,7 @@ pacman -U --noconfirm $(ls ./*.pkg.tar.* | grep -v -- '-debug-')
 "#
             ))
         }
-        Installed::Rpm => Ok(format!(
-            r#"set -e
-echo "@@step 0"
-dnf upgrade -y --refresh archtoys
-[ "$(rpm -q --qf '%{{VERSION}}' archtoys)" = {v} ] || exit 3
-"#
-        )),
+        Installed::Rpm => Ok(rpm_script(v, installed::on_suse())),
         Installed::Deb => {
             let file = format!("archtoys_{v}_amd64.deb");
             let url = release.asset(&file).ok_or("the release has no .deb")?;
@@ -361,7 +335,7 @@ echo "@@step 2"
 chmod 644 "$f"
 DEBIAN_FRONTEND=noninteractive apt-get install -y "$f"
 "#,
-                url = quote(url)
+                url = shell_quote(url)
             ))
         }
         // the APT repository: apt checks its signature and the package's hash itself
@@ -377,6 +351,24 @@ apt-get install -y --only-upgrade archtoys
         )),
         _ => Err("Archtoys can't update this install itself".into()),
     }
+}
+
+/// The RPM's update: dnf on Fedora, zypper on openSUSE (v1.2.0). zypper
+/// refreshes first: a repository added the way the README says isn't
+/// refreshed by itself.
+fn rpm_script(v: &str, suse: bool) -> String {
+    let update = if suse {
+        "zypper --non-interactive refresh\nzypper --non-interactive update archtoys"
+    } else {
+        "dnf upgrade -y --refresh archtoys"
+    };
+    format!(
+        r#"set -e
+echo "@@step 0"
+{update}
+[ "$(rpm -q --qf '%{{VERSION}}' archtoys)" = {v} ] || exit 3
+"#
+    )
 }
 
 /// Progress from one line of the script's output.
@@ -399,8 +391,7 @@ pub fn parse_line(line: &str) -> Option<Event> {
     pct.parse::<f32>().ok().filter(|p| (0.0..=100.0).contains(p)).map(|p| Event::Percent(p / 100.0))
 }
 
-/// Updates this install. Blocking: call it on a background thread.
-/// `on_event` gets each step and percent (on that thread).
+/// Blocking: call it on a background thread. `on_event` gets each step and percent (on that thread).
 pub fn run(how: &Installed, release: &Release, on_event: &dyn Fn(Event)) -> Result<(), String> {
     if let Installed::AppImage(file) = how {
         return replace_appimage(file, release, on_event);
@@ -587,7 +578,7 @@ mod tests {
 
     #[test]
     fn the_notes_keep_their_sections_from_github_and_from_the_feed() {
-        // v1.0.2: "### Fixes" (GitHub's API) and <h3> (the releases feed) become titles
+        // "### Fixes" (GitHub's API) and <h3> (the releases feed) become titles
         let body =
             "## Changes since v1.0.1\n\n### Features\n\n- **New** toy\n\n### Fixes\n\n- No freeze\n\n<details>\n- Bump x\n</details>";
         assert_eq!(notes(body), vec!["## Features", "New toy", "## Fixes", "No freeze"]);
@@ -608,6 +599,13 @@ mod tests {
         assert_eq!(r.asset("SHA256SUMS"), Some("https://x/SHA256SUMS"));
         assert_eq!(parse_release(r#"{"tag_name":"latest"}"#), None);
         assert_eq!(parse_release("not json"), None);
+    }
+
+    #[test]
+    fn a_release_tag_with_spaces_no_longer_breaks_the_update_script() {
+        let r = parse_release(r#"{"tag_name": " v1.2.3\n", "assets": []}"#).unwrap();
+        assert_eq!(r.version, "1.2.3");
+        assert!(script(&Installed::Rpm, &r, "me", None).unwrap().contains("archtoys)\" = 1.2.3 ] || exit 3"));
     }
 
     #[test]
@@ -683,8 +681,18 @@ mod tests {
 
     #[test]
     fn rpm_checks_it_got_the_new_version() {
-        let s = script(&Installed::Rpm, &release(), "me", None).unwrap();
+        let s = rpm_script("0.8.1", false);
         assert!(s.contains("dnf upgrade -y --refresh archtoys"));
+        assert!(s.contains("= 0.8.1 ] || exit 3"));
+        assert!(script(&Installed::Rpm, &release(), "me", None).unwrap().contains("= 0.8.1 ] || exit 3"));
+    }
+
+    #[test]
+    fn rpm_on_opensuse_updates_with_zypper() {
+        let s = rpm_script("0.8.1", true);
+        assert!(!s.contains("dnf"), "{s}");
+        let refresh = s.find("zypper --non-interactive refresh\n").unwrap();
+        assert!(refresh < s.find("zypper --non-interactive update archtoys\n").unwrap());
         assert!(s.contains("= 0.8.1 ] || exit 3"));
     }
 
@@ -722,6 +730,10 @@ mod script_syntax {
             let out = Command::new("sh").args(["-n", "-c", &text]).output().unwrap();
             assert!(out.status.success(), "{how:?}: {}", String::from_utf8_lossy(&out.stderr));
         }
+        for suse in [false, true] {
+            let out = Command::new("sh").args(["-n", "-c", &rpm_script("0.8.1", suse)]).output().unwrap();
+            assert!(out.status.success(), "suse {suse}: {}", String::from_utf8_lossy(&out.stderr));
+        }
     }
 
     #[test]
@@ -749,5 +761,76 @@ mod script_syntax {
 
     fn tests_release() -> Release {
         Release { version: "0.8.1".into(), page: String::new(), notes: vec![], changes: vec![], assets: vec![] }
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+    use crate::hunt;
+
+    /// What the root script may hold of a version: what parse_version took.
+    fn plain_version(v: &str) -> bool {
+        !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '+')
+    }
+
+    #[test]
+    fn garbage_from_github_never_panics_or_reaches_the_update_script() {
+        let texts = hunt::texts();
+        let mut answers: Vec<String> = hunt::json_values();
+        for t in texts.iter().take(300) {
+            let s = serde_json::to_string(t).unwrap();
+            answers.push(format!(
+                r#"{{"tag_name": {s}, "html_url": {s}, "body": {s}, "assets": [{{"name": {s}, "browser_download_url": {s}}}, 5, null]}}"#
+            ));
+            answers.push(format!(
+                r#"[{{"tag_name": {s}}}, {{"tag_name": "v1.2.3", "draft": {s}, "body": {s}}}, {{"tag_name": "99999999999999999999.0.0"}}]"#
+            ));
+        }
+        for v in hunt::json_values() {
+            answers.push(format!(r#"{{"tag_name": {v}, "assets": {v}, "body": {v}}}"#));
+            answers.push(format!(r#"[{v}, {{"tag_name": "1.0.0", "prerelease": {v}}}]"#));
+        }
+        let hows = [
+            Installed::Aur("archtoys".into()),
+            Installed::AurBin,
+            Installed::Rpm,
+            Installed::Deb,
+            Installed::Apt,
+            Installed::Flatpak,
+            Installed::Other,
+        ];
+        for json in &answers {
+            for current in ["1.1.1", "", "x", "18446744073709551615.0.0"] {
+                let Some(r) = parse_releases(json, current) else { continue };
+                assert!(plain_version(&r.version), "{:?}", r.version);
+                for how in &hows {
+                    let _ = (script(how, &r, "me", Some("ab")), steps(how), can_install(how));
+                }
+            }
+        }
+        for t in &texts {
+            let _ = (
+                parse_version(t),
+                is_newer(t, "1.0.0"),
+                parse_line(t),
+                notes(t),
+                strip_markdown(t),
+                feed_notes(t),
+                sum_for(t, t),
+                safe_user(t),
+                shell_quote(t),
+            );
+            let r = release_from_feed(t, "1.2.3", "v1.2.3", t, "1.0.0");
+            assert!(r.changes.iter().all(|(v, _)| is_newer(v, "1.0.0")));
+            let _ = feed_notes(&format!("<h3{t}<li>{t}</h3></li><li><h3>"));
+            let _ =
+                release_from_feed(&format!("<entry>/releases/tag/{t}\"<content type=\"html\">{t}</content><entry>"), "1.2.3", t, t, "0");
+        }
+        // a curl bar line at every edge
+        for line in ["#", "# %", "####  NaN%", "### inf%", "### -0%", "### 100.0001%", "@@step 99999999999999999999", "@@step -1"] {
+            let p = parse_line(line);
+            assert!(!matches!(p, Some(Event::Percent(f)) if !(0.0..=1.0).contains(&f)), "{line}");
+        }
     }
 }

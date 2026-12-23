@@ -1,10 +1,5 @@
-//! One copy at a time.
-//!
-//! The first launch holds a lock file in the user's runtime folder (the
-//! kernel releases it if the app crashes, so it can never get stuck) and
-//! answers on D-Bus. A second launch asks it to show itself, or to start a
-//! pick with `--pick`, then exits. Two copies would otherwise save the config
-//! at the same moment and register the hotkey and tray icon twice.
+//! One copy at a time: a lock file the kernel frees on a crash, plus a D-Bus name a second launch asks to act.
+//! Two copies would save the config at once and register the hotkey and tray icon twice.
 
 use crate::hotkey::Trigger;
 use std::fs::{File, TryLockError};
@@ -17,11 +12,10 @@ const BUS_NAME: &str = "io.github.Mujtaba1i.Archtoys";
 const OBJECT_PATH: &str = "/io/github/Mujtaba1i/Archtoys";
 
 pub enum Lock {
-    /// We are the only copy. Keep this alive until the app exits.
+    /// Keep this alive until the app exits.
     Held(#[allow(dead_code)] File),
-    /// Another copy is running.
     TakenByAnother,
-    /// The lock file couldn't be used; run anyway rather than not at all.
+    /// The lock file couldn't be used. Run anyway rather than not at all.
     Unavailable,
 }
 
@@ -37,8 +31,7 @@ fn lock_path() -> PathBuf {
     }
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(dir) => PathBuf::from(dir).join("archtoys.lock"),
-        // No private runtime folder: /tmp is shared by every user, so the
-        // user id is part of the name and users never lock each other out.
+        // /tmp is shared by every user: the user id keeps them from locking each other out
         None => std::env::temp_dir().join(format!("archtoys-{}.lock", user_id())),
     }
 }
@@ -65,13 +58,10 @@ fn acquire_at(path: &Path) -> Lock {
     }
 }
 
-/// Asks the running copy to show itself (`"Show"`), start a pick (`"Pick"`)
-/// start a text capture (`"Extract"`), open the Screen Ruler (`"Measure"`) or
-/// take a Screenshot to clipboard (`"Screenshot"`, when that Micro-toy is on).
+/// `method`: "Show", "Pick", "Extract", "Measure" or "Screenshot".
 pub fn send(method: &str) -> Result<(), String> {
     let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
-    // Right after its own start, the first copy holds the lock but may not
-    // have its D-Bus name yet.
+    // right after its start, the first copy holds the lock but may not have its D-Bus name yet
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         match conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(BUS_NAME), method, &()) {
@@ -160,10 +150,8 @@ impl Remote {
         (self.resize)(action.to_string(), files);
     }
 
-    /// The GNOME helper's tray icon (gnome.rs): "open", "extract",
-    /// "awake-start" (the length's number), "awake-add" (minutes),
-    /// "awake-stop", "awake-screen" (1 on, 0 off), "quit", and "hello" when it
-    /// sees Archtoys start (the icon and the window's place are sent again).
+    /// The GNOME helper's tray: "open", "extract", "awake-start" (length's number), "awake-add" (minutes), "awake-stop",
+    /// "awake-screen" (1 on, 0 off), "quit", and "hello" when it sees Archtoys start (icon and window place are resent).
     fn tray_action(&self, action: &str, value: i32) {
         (self.tray)(action.to_string(), value);
     }
@@ -178,6 +166,9 @@ impl Remote {
     /// (its geometry and work area), the pointer at (x, y), the key held or not.
     fn zone_drag(&self, connector: &str, monitor: Vec<i32>, work: Vec<i32>, x: i32, y: i32, held: bool) {
         let (Ok(m), Ok(w)) = (<[i32; 4]>::try_from(monitor), <[i32; 4]>::try_from(work)) else { return };
+        if !crate::zones::on_screen(m[0], m[1], m[2], m[3]) || !crate::zones::on_screen(w[0], w[1], w[2], w[3]) {
+            return;
+        }
         let connector = connector.to_string();
         let _ = slint::invoke_from_event_loop(move || crate::zones::gnome_dragged(&connector, m.into(), w.into(), x, y, held));
     }
@@ -187,14 +178,16 @@ impl Remote {
         let _ = slint::invoke_from_event_loop(crate::zones::gnome_dropped);
     }
 
-    /// The GNOME helper (v1.1.0): the drag ended with the pointer here (as
-    /// ZoneDrag says it), so the window goes to the zone it was dropped on
-    /// even when the last step before the drop wasn't sent.
+    /// The GNOME helper: the drag ended here, so the window lands in that zone even if the last ZoneDrag was lost.
     fn zone_drop_at(&self, connector: &str, monitor: Vec<i32>, work: Vec<i32>, x: i32, y: i32, held: bool) {
         let (Ok(m), Ok(w)) = (<[i32; 4]>::try_from(monitor), <[i32; 4]>::try_from(work)) else {
             let _ = slint::invoke_from_event_loop(crate::zones::gnome_dropped);
             return;
         };
+        if !crate::zones::on_screen(m[0], m[1], m[2], m[3]) || !crate::zones::on_screen(w[0], w[1], w[2], w[3]) {
+            let _ = slint::invoke_from_event_loop(crate::zones::gnome_dropped);
+            return;
+        }
         let connector = connector.to_string();
         let _ = slint::invoke_from_event_loop(move || {
             crate::zones::gnome_dragged(&connector, m.into(), w.into(), x, y, held);
@@ -202,10 +195,8 @@ impl Remote {
         });
     }
 
-    /// FancyZones' drag script on KDE Plasma (zones/kde.rs): a step of a
-    /// window move, "DP-1;x,y,w,h;x,y,w,h;x,y" (the screen, its work area, the
-    /// pointer). The answer: where the window would go and where Archtoys' small window
-    /// go, "x,y,w,h;x,y,w,h" (see zones::kde_dragged).
+    /// FancyZones' KDE drag script (zones/kde.rs): "DP-1;x,y,w,h;x,y,w,h;x,y" (screen, work area, pointer).
+    /// Answers where the window and Archtoys' small window would go, "x,y,w,h;x,y,w,h" (see zones::kde_dragged).
     fn kde_zone_drag(&self, step: &str) -> String {
         let Some(drag) = crate::zones::kde_drag(step) else { return String::new() };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -215,8 +206,7 @@ impl Remote {
         rx.recv_timeout(std::time::Duration::from_millis(200)).unwrap_or_default()
     }
 
-    /// The drag script: the window was dropped, at `step` (its last place, as
-    /// KdeZoneDrag says it). Where it goes, "x,y,w,h" ("" nowhere).
+    /// The drag script: dropped at `step` (as KdeZoneDrag says it). Answers where it goes, "x,y,w,h" ("" nowhere).
     fn kde_zone_drop(&self, step: &str) -> String {
         let drag = crate::zones::kde_drag(step);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -233,6 +223,13 @@ impl Remote {
         let Some(dir) = crate::zones::layout::Dir::parse(dir) else { return };
         let connector = connector.to_string();
         let _ = slint::invoke_from_event_loop(move || crate::zones::gnome_arrow(&connector, dir, f.into(), w.into()));
+    }
+
+    /// The GNOME helper: Win + Ctrl + a number (1 to 9) on the focused window on monitor `connector`.
+    fn zone_number(&self, connector: &str, n: i32, work: Vec<i32>) {
+        let Ok(w) = <[i32; 4]>::try_from(work) else { return };
+        let (connector, n) = (connector.to_string(), n.max(0) as usize);
+        let _ = slint::invoke_from_event_loop(move || crate::zones::gnome_zone(&connector, n, w.into()));
     }
 
     /// The KWin script (kwin.rs) or the GNOME helper: where the main window was, "x,y,w,h".

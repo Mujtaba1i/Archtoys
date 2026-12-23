@@ -1,5 +1,4 @@
-//! Pure color math: formatting, parsing and shades. No UI code here, so
-//! everything in this file is covered by the unit tests at the bottom.
+//! Pure color math: formatting, parsing and shades. No UI code, so all of it is unit-tested.
 
 pub type Rgb = (u8, u8, u8);
 
@@ -40,12 +39,11 @@ impl ColorField {
         Self::ALL.into_iter().find(|f| f.label() == label)
     }
 
-    /// Enabled until the user changes it.
     pub fn on_by_default(self) -> bool {
         matches!(self, Self::Hex | Self::Rgb | Self::Hsl | Self::Cmyk)
     }
 
-    /// An example of the format, for error messages.
+    /// for error messages
     pub fn example(self) -> &'static str {
         match self {
             Self::Hex => "#FF46A2",
@@ -71,9 +69,8 @@ pub fn format_rgb(r: u8, g: u8, b: u8) -> String {
 
 // ------------------------------------------------- color space conversions
 
-// The arithmetic below follows the `palette` crate step by step (the app used it
-// until v0.4.0), so every value on screen stays exactly what it was: checked on
-// all 16.7 million colors.
+// Follows the `palette` crate (used until v0.4.0) step by step, so every shown value
+// stays the same: checked on all 16.7 million colors.
 
 /// The hue in degrees (0 for grays), the largest and the smallest channel (0–1),
 /// shared by HSL and HSV.
@@ -137,8 +134,7 @@ fn from_linear(x: f32) -> f32 {
     }
 }
 
-/// OKLab as [L, a, b] (used for formatting and for finding color names).
-/// Matrices from Björn Ottosson's definition of OKLab.
+/// [L, a, b]. Matrices from Björn Ottosson's definition of OKLab.
 pub fn rgb_to_oklab(rgb: Rgb) -> [f32; 3] {
     let (r, g, b) = (to_linear(rgb.0), to_linear(rgb.1), to_linear(rgb.2));
     let l = (c(0.4122214708) * r + c(0.5363325363) * g + c(0.0514459929) * b).cbrt();
@@ -264,10 +260,8 @@ pub fn copy_text(field: ColorField, rgb: Rgb) -> String {
     format_canonical(field, rgb)
 }
 
-/// What the card, the boxes and the shades show: the value without its
-/// wrapper, e.g. "255, 70, 162" for rgb(255,70,162) and "330°, 100%, 64%" for
-/// hsl(330,100%,64%). Copying still gives the full form (`copy_text`), and
-/// every bare form can be typed back in.
+/// The value without its wrapper ("255, 70, 162", "330°, 100%, 64%"). Copying gives the
+/// full form (`copy_text`), and every bare form can be typed back in.
 pub fn format_bare(field: ColorField, rgb: Rgb) -> String {
     let full = format_canonical(field, rgb);
     let inner = full.find('(').map_or(full.as_str(), |open| &full[open + 1..full.len() - 1]);
@@ -292,8 +286,7 @@ fn luminance(rgb: Rgb) -> f32 {
     0.2126 * to_linear(rgb.0) + 0.7152 * to_linear(rgb.1) + 0.0722 * to_linear(rgb.2)
 }
 
-/// Whether text on this color reads better dark than white (WCAG contrast:
-/// dark text when the color's relative luminance is above about 0.18).
+/// WCAG contrast: dark text when relative luminance is above about 0.18.
 pub fn wants_dark_text(rgb: Rgb) -> bool {
     luminance(rgb) > 0.179
 }
@@ -318,8 +311,7 @@ pub fn from_hsv(h: f32, s: f32, v: f32) -> Rgb {
     from_hue(h, v - v * s, v * s)
 }
 
-/// Multiplies each channel by `factor`, clamped to 0..=255.
-/// A shade (v1.0.0): `step` < 0 mixes toward black by that much, > 0 toward white.
+/// `step` < 0 mixes toward black by that much, > 0 toward white.
 pub fn shade_rgb(rgb: Rgb, step: f32) -> Rgb {
     let step = if step.is_finite() { step.clamp(-1.0, 1.0) } else { 0.0 };
     let to = if step < 0.0 { 0.0 } else { 255.0 };
@@ -513,11 +505,8 @@ pub fn parse_hwb_permissive(value: &str) -> Option<Rgb> {
     Some(from_hue(h, w, 1.0 - b - w))
 }
 
-/// Reads a typed color. Colors are 8-bit RGB, so the closest one doesn't
-/// always show the same numbers back: hsl(50, 60%, 70%) is closest to #E0D185,
-/// which shows as 59%. Then a color one step away that does show what was
-/// typed is used (#E0D184 here), so the value stays as typed when any color
-/// can show it.
+/// 8-bit RGB can't always show typed numbers back: hsl(50, 60%, 70%) is closest to #E0D185 (59%).
+/// Then a color one step away that shows what was typed is used (#E0D184).
 pub fn parse_color(field: ColorField, value: &str) -> Option<Rgb> {
     let rgb = parse_nearest(field, value)?;
     if matches!(field, ColorField::Hex | ColorField::Rgb) {

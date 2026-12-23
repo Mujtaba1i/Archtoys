@@ -1,16 +1,5 @@
-//! "Turn on": installs (or updates) Tesseract from the system's own packages.
-//!
-//! The distro comes from /etc/os-release (Arch, Fedora, Debian/Ubuntu,
-//! openSUSE and their families). The install runs through `pkexec`, so the desktop asks for
-//! the password in its own dialog and Archtoys never sees it. It runs even
-//! when Tesseract is already installed: then it updates it from the system's
-//! packages, so the version is one Archtoys works with. Read-only systems
-//! (Fedora Silverblue/Kinoite, SteamOS) and unknown ones get a message instead.
-//!
-//! Progress (size, speed, time left) is read from the package manager's own
-//! output: apt's machine-readable status lines, zypper's "Retrieving (3/52)"
-//! lines, and pacman's and dnf's progress
-//! bars (run under `script`, which makes them think they write to a terminal).
+//! Installs or updates Tesseract from the system's packages through `pkexec`, so Archtoys never sees
+//! the password. Progress is read from the package manager's own output.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -23,7 +12,6 @@ pub(crate) enum Distro {
     Arch(String),
     Fedora(String),
     Debian(String),
-    /// openSUSE Tumbleweed and Leap, SUSE (v1.1.0)
     Suse(String),
     /// Archtoys can't install software here: the name, and why.
     Other(String, String),
@@ -47,7 +35,6 @@ impl Distro {
     }
 }
 
-/// Reads /etc/os-release.
 pub(crate) fn detect() -> Distro {
     let text = std::fs::read_to_string("/etc/os-release").or_else(|_| std::fs::read_to_string("/usr/lib/os-release")).unwrap_or_default();
     detect_from(&text, std::path::Path::new("/run/ostree-booted").exists())
@@ -73,7 +60,7 @@ pub(crate) fn detect_from(os_release: &str, ostree: bool) -> Distro {
     let read_only = ostree
         || matches!(variant.as_str(), "silverblue" | "kinoite" | "sericea" | "onyx" | "cosmic-atomic")
         || matches!(id.as_str(), "steamos" | "bazzite" | "nixos")
-        // openSUSE MicroOS, Aeon and Kalpa: transactional, read-only
+        // openSUSE MicroOS, Aeon, Kalpa are transactional
         || matches!(variant.as_str(), "aeon" | "kalpa")
         || ids.iter().any(|i| i.contains("microos"));
     if read_only {
@@ -101,9 +88,8 @@ pub(crate) fn detect_from(os_release: &str, ostree: bool) -> Distro {
     }
 }
 
-/// What runs as administrator. pacman refreshes nothing first: refreshing the
-/// package lists without a full upgrade is a partial upgrade, which Arch warns
-/// can break the system, so it installs the version in the current lists.
+/// Runs as administrator. No `pacman -Sy`: refreshing without a full upgrade is a partial upgrade,
+/// which Arch warns can break the system.
 pub(crate) fn script_for(distro: &Distro) -> Option<String> {
     // pacman's and dnf's progress bars only show on a terminal: `script` gives them one
     let tty = |cmd: &str| format!("if command -v script >/dev/null 2>&1; then script -qfec '{cmd}' /dev/null; else {cmd}; fi");
@@ -115,7 +101,6 @@ pub(crate) fn script_for(distro: &Distro) -> Option<String> {
         Distro::Debian(_) => Some(
             "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y -o APT::Status-Fd=1 tesseract-ocr".to_string(),
         ),
-        // install also updates it
         Distro::Suse(_) => {
             Some("zypper --non-interactive install tesseract-ocr tesseract-ocr-traineddata-eng tesseract-ocr-traineddata-osd".to_string())
         }
@@ -123,10 +108,9 @@ pub(crate) fn script_for(distro: &Distro) -> Option<String> {
     }
 }
 
-/// What the installing card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Progress {
-    /// 0-1, or None while the size isn't known
+    /// None while the size isn't known
     pub fraction: Option<f32>,
     /// "9.3 of 15.0 MB · 2.1 MB/s · about 3 s left"
     pub stats: String,
@@ -134,9 +118,10 @@ pub(crate) struct Progress {
     pub stage: String,
 }
 
-/// "12.3 MiB", "2,345 kB", "12 M" → bytes.
+/// "12.3 MiB", "2,345 kB", "12 M" to bytes.
 fn parse_size(number: &str, unit: &str) -> Option<f64> {
-    let value: f64 = number.replace(',', "").parse().ok()?;
+    // "nan" and "inf" parse as numbers and would show as "NaN MB"
+    let value: f64 = number.replace(',', "").parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0)?;
     let factor = match unit.trim_end_matches(['.', ',']) {
         "B" => 1.0,
         "KiB" | "k" | "K" => 1024.0,
@@ -150,26 +135,23 @@ fn parse_size(number: &str, unit: &str) -> Option<f64> {
     Some(value * factor)
 }
 
-/// The first "<number> <unit>" after `marker` in `line`.
 fn size_after(line: &str, marker: &str) -> Option<f64> {
     let rest = &line[line.find(marker)? + marker.len()..];
     let mut tokens = rest.split_whitespace();
     let number = tokens.next()?;
-    // "12MiB" (no space) or "12 MiB"
     if let Some(split) = number.find(|c: char| c.is_ascii_alphabetic()) {
         return parse_size(&number[..split], &number[split..]);
     }
     parse_size(number, tokens.next()?)
 }
 
-/// Drops terminal color and cursor codes.
 fn strip_ansi(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\u{1b}' {
             match chars.peek() {
-                // CSI: ESC [ ... letter (colors, cursor moves)
+                // CSI: ESC [ ... letter
                 Some('[') => {
                     chars.next();
                     for c in chars.by_ref() {
@@ -200,20 +182,22 @@ fn strip_ansi(line: &str) -> String {
     out
 }
 
-/// zypper's "(3/52)" as 3/52.
 fn zypper_count(line: &str) -> Option<f32> {
     let inner = &line[line.rfind('(')? + 1..];
     let (done, all) = inner[..inner.find(')')?].split_once('/')?;
     let (done, all): (f32, f32) = (done.trim().parse().ok()?, all.trim().parse().ok()?);
-    (all > 0.0).then(|| (done / all).clamp(0.0, 1.0))
+    share(done / all).filter(|_| all > 0.0)
 }
 
-/// Turns the package manager's output, line by line, into progress.
+/// NaN stays NaN through a clamp (the card once showed "NaN of 12.0 MB").
+fn share(fraction: f32) -> Option<f32> {
+    fraction.is_finite().then(|| fraction.clamp(0.0, 1.0))
+}
+
 pub(crate) struct Parser {
     manager: &'static str,
     total: Option<f64>,
-    /// pacman and dnf print an overall "Total" line with several packages:
-    /// once seen, only those count (the per-package bars restart at 0%)
+    /// once a "Total" line is seen only those count, since per-package bars restart at 0%
     overall_lines: bool,
     stage: String,
     fraction: Option<f32>,
@@ -234,7 +218,7 @@ impl Parser {
         }
     }
 
-    /// One line of output, `at` seconds after the start. Some when the card changes.
+    /// `at`: seconds since the start. Some when the card changes.
     pub(crate) fn feed(&mut self, raw: &str, at: f64) -> Option<Progress> {
         let line = strip_ansi(raw);
         let line = line.trim();
@@ -243,7 +227,6 @@ impl Parser {
         }
         let before = (self.fraction, self.stage.clone());
 
-        // the download size
         for marker in ["Total Download Size:", "Total download size:", "Need to download", "Need to get", "Package download size:"] {
             if let Some(size) = size_after(line, marker) {
                 self.total = Some(size);
@@ -252,8 +235,8 @@ impl Parser {
 
         if let Some(rest) = line.strip_prefix("dlstatus:") {
             // apt: dlstatus:<n>:<percent>:<what>
-            if let Some(p) = rest.split(':').nth(1).and_then(|p| p.parse::<f32>().ok()) {
-                self.fraction = Some((p / 100.0).clamp(0.0, 1.0));
+            if let Some(p) = rest.split(':').nth(1).and_then(|p| p.parse::<f32>().ok()).and_then(|p| share(p / 100.0)) {
+                self.fraction = Some(p);
                 self.stage = "Downloading with apt".into();
             }
         } else if let Some(rest) = line.strip_prefix("pmstatus:") {
@@ -269,13 +252,14 @@ impl Parser {
         } else if line.contains("installing") || line.contains("Installing") || line.contains("Running transaction") {
             self.fraction = None;
             self.stage = format!("Installing ({})", self.manager);
-        } else if let Some(percent) = line.split_whitespace().rev().find_map(|t| t.strip_suffix('%')?.parse::<f32>().ok()) {
+        } else if let Some(fraction) = line.split_whitespace().rev().find_map(|t| share(t.strip_suffix('%')?.parse::<f32>().ok()? / 100.0))
+        {
             let overall = line.contains("Total");
             if overall {
                 self.overall_lines = true;
             }
             if overall || !self.overall_lines {
-                self.fraction = Some((percent / 100.0).clamp(0.0, 1.0));
+                self.fraction = Some(fraction);
                 self.stage = format!("Downloading with {}", self.manager);
             }
         }
@@ -314,14 +298,13 @@ impl Parser {
     }
 }
 
-/// Installs Tesseract. Blocking: call it on a background thread. `cancel`
-/// stops it; `on_progress` gets the card's text (on that thread).
+/// Blocking: call it on a background thread, where `on_progress` runs too.
 pub(crate) fn run(distro: &Distro, cancel: Arc<AtomicBool>, on_progress: impl Fn(Progress) + Send + 'static) -> Result<(), String> {
     let script = script_for(distro).ok_or_else(|| "Archtoys can't install software here".to_string())?;
     run_script(distro, &script, cancel, on_progress)
 }
 
-/// What installs ImageMagick (Image Resizer, v0.9.0). It's left alone when it's there.
+/// For Image Resizer.
 pub(crate) fn imagemagick_script(distro: &Distro) -> Option<String> {
     let tty = |cmd: &str| format!("if command -v script >/dev/null 2>&1; then script -qfec '{cmd}' /dev/null; else {cmd}; fi");
     match distro {
@@ -335,8 +318,6 @@ pub(crate) fn imagemagick_script(distro: &Distro) -> Option<String> {
     }
 }
 
-/// Runs an install script as administrator (the desktop asks for the password),
-/// reporting the package manager's progress.
 pub(crate) fn run_script(
     distro: &Distro,
     script: &str,
@@ -413,10 +394,8 @@ pub(crate) fn run_script(
     }
 }
 
-/// The newer Tesseract the system's packages offer ("5.5.1"), if there is
-/// one. Asks the package manager as the user (no password): pacman and apt
-/// answer from the package lists as they were last refreshed, dnf refreshes
-/// them itself. Blocking: call it on a background thread.
+/// Asks as the user (no password), so most managers answer from the lists as last refreshed.
+/// Blocking: call it on a background thread.
 pub(crate) fn update_available(distro: &Distro) -> Result<Option<String>, String> {
     let run = |cmd: &str, args: &[&str]| {
         Command::new(cmd)
@@ -431,15 +410,13 @@ pub(crate) fn update_available(distro: &Distro) -> Result<Option<String>, String
         Distro::Arch(_) => run("checkupdates", &[]).or_else(|_| run("pacman", &["-Qu", "tesseract"]))?,
         Distro::Fedora(_) => run("dnf", &["-q", "list", "--upgrades", "tesseract"])?,
         Distro::Debian(_) => run("apt", &["list", "--upgradable", "tesseract-ocr"])?,
-        // the lists as last refreshed (refreshing needs the password)
         Distro::Suse(_) => run("zypper", &["--non-interactive", "--no-refresh", "--quiet", "list-updates"])?,
         Distro::Other(..) => return Ok(None),
     };
     Ok(parse_update(distro.manager(), &output))
 }
 
-/// The new version in the package manager's list of updates, without the
-/// epoch and the package release ("1:5.5.1-1.fc43" -> "5.5.1").
+/// Without the epoch and the package release: "1:5.5.1-1.fc43" gives "5.5.1".
 fn parse_update(manager: &str, output: &str) -> Option<String> {
     let version = output.lines().find_map(|line| {
         if manager == "zypper" {
@@ -465,6 +442,26 @@ fn parse_update(manager: &str, output: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nan_percent_no_longer_shows_as_progress() {
+        for manager in ["pacman", "apt", "zypper"] {
+            let mut p = Parser::new(manager);
+            let _ = p.feed("Total Download Size: 12.00 MiB", 0.0);
+            for line in [
+                "dlstatus:1:nan:x",
+                "Retrieving: x (nan/5), 1 MiB",
+                "Retrieving: x (3/0), 1 MiB",
+                "foo nan%",
+                "Total Download Size: nan MiB",
+            ] {
+                if let Some(progress) = p.feed(line, 1.0) {
+                    assert!(progress.fraction.is_none_or(|f| (0.0..=1.0).contains(&f)), "{line:?}: {:?}", progress.fraction);
+                    assert!(!progress.stats.contains("NaN"), "{line:?}: {}", progress.stats);
+                }
+            }
+        }
+    }
 
     #[test]
     fn updates_are_read_from_each_package_manager() {
@@ -498,12 +495,11 @@ mod tests {
         assert_eq!(detect_from(mint, false), Distro::Debian("Linux Mint".into()));
         let silverblue = "NAME=\"Fedora Linux\"\nID=fedora\nVARIANT_ID=silverblue\n";
         assert!(matches!(detect_from(silverblue, false), Distro::Other(..)));
-        // the os-release of openSUSE Tumbleweed (the Reddit report, v1.1.0) and Leap
         let tumbleweed = "NAME=\"openSUSE Tumbleweed\"\nID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n";
         assert_eq!(detect_from(tumbleweed, false), Distro::Suse("openSUSE Tumbleweed".into()));
         let leap = "NAME=\"openSUSE Leap\"\nID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n";
         assert!(matches!(detect_from(leap, false), Distro::Suse(_)));
-        // MicroOS / Aeon are read-only (transactional): no install from the app
+        // MicroOS and Aeon are transactional
         let aeon =
             "NAME=\"openSUSE Aeon\"\nID=\"opensuse-microos\"\nID_LIKE=\"suse opensuse opensuse-tumbleweed microos\"\nVARIANT_ID=\"aeon\"\n";
         assert!(matches!(detect_from(aeon, false), Distro::Other(..)));
@@ -525,8 +521,7 @@ mod tests {
         assert_eq!(script_for(&Distro::Other("x".into(), "y".into())), None);
     }
 
-    /// CI runs these files in clean Arch, Fedora and Ubuntu containers
-    /// (.github/scripts/tesseract-install-test.sh): they must be what the app runs.
+    /// CI runs these files in clean containers (tesseract-install-test.sh), so they must match the app.
     #[test]
     fn the_ci_install_scripts_are_the_apps() {
         let file = |name: &str| {
@@ -559,7 +554,7 @@ mod tests {
         assert_eq!(one.fraction, Some(0.4));
         let total = p.feed("\u{1b}[1m Total (1/3)   4.0 MiB  2.0 MiB/s 00:03 [####--]  36%\u{1b}[0m", 1.0).unwrap();
         assert_eq!(total.fraction, Some(0.36));
-        // a package's own bar after the overall one doesn't move the bar back
+        // a package's own bar after the overall one doesn't move it back
         assert_eq!(p.feed(" leptonica-1.84.1-1-x86_64  0.2 MiB  1.0 MiB/s 00:01 [#-----]  10%", 1.2), None);
         let installing = p.feed("(3/3) installing tesseract", 2.0).unwrap();
         assert_eq!(installing.stage, "Installing (pacman)");
@@ -593,5 +588,41 @@ mod tests {
         assert_eq!(size_after("Total download size: 12 M", "Total download size:"), Some(12.0 * 1024.0 * 1024.0));
         assert_eq!(size_after("Need to download 2.5MiB.", "Need to download"), Some(2.5 * 1024.0 * 1024.0));
         assert_eq!(size_after("Need to get 1,234 kB of archives.", "Need to get"), Some(1_234_000.0));
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+    use crate::hunt;
+
+    #[test]
+    fn package_manager_output_and_os_release_survive_garbage() {
+        let texts = hunt::texts();
+        for manager in ["pacman", "dnf", "apt", "zypper", "rpm-ostree"] {
+            let mut p = Parser::new(manager);
+            for (i, t) in texts.iter().enumerate() {
+                let at = [0.0, i as f64, -1.0, 1e300, f64::NAN][i % 5];
+                for line in [
+                    t.clone(),
+                    format!("dlstatus:1:{t}:x"),
+                    format!("pmstatus:{t}"),
+                    format!("Retrieving: x ({t}/{t}), {t}"),
+                    format!("Total Download Size: {t}"),
+                    format!("{t} 45.3%"),
+                ] {
+                    if let Some(progress) = p.feed(&line, at) {
+                        assert!(progress.fraction.is_none_or(|f| (0.0..=1.0).contains(&f)), "{line:?}");
+                        assert!(!progress.stats.contains("NaN") && !progress.stats.contains("inf"), "{line:?}: {}", progress.stats);
+                    }
+                }
+            }
+            for t in &texts {
+                let _ = parse_update(manager, t);
+            }
+        }
+        for t in &texts {
+            let _ = (detect_from(t, false), detect_from(&format!("ID={t}\nID_LIKE=\"{t}\"\nVERSION_ID={t}"), true));
+        }
     }
 }

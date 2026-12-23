@@ -1,8 +1,6 @@
-// The Color Picker's page (v0.7.4: moved out of app.slint; v1.0.0: the
-// mockups' layout): the color card at the left, and at its right the other
-// formats, the shades, Compare and the history; color search, the color
-// editor and the formats panel. What they show and change belongs to
-// AppWindow, which binds it in.
+// The Color Picker's page: the color card, and at its right the other formats, the shades,
+// Compare and the history, plus color search, the editor and the formats panel.
+// AppWindow binds in what they show and change.
 import { ScrollView } from "std-widgets.slint";
 import { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, RingGlow, RoundGradient, CopyIcon, SectionLabel, Contrast } from "common.slint";
 
@@ -129,10 +127,8 @@ export component ColorCard inherits Rectangle {
         border-top-right-radius: 16px;
         background: root.shown;
     }
-    // Gradient (Settings): the top 30% fades toward the edge, darker in dark
-    // mode and lighter in light mode (v1.0.1: always darker before). The CPU
-    // renderer draws gradients square, so RoundGradient rounds it; it runs 16px
-    // under the caption and is cut there, so only the top corners are round.
+    // Gradient (Settings): the top 30% fades toward the edge, darker in dark mode, lighter in light.
+    // The CPU draws gradients square, so RoundGradient rounds it, 16px under the caption, cut there.
     property <color> edge: Skin.pick(#000000, #ffffff);
     if root.gradient : Rectangle {
         y: 0;
@@ -145,7 +141,6 @@ export component ColorCard inherits Rectangle {
             fill: @linear-gradient(180deg, root.shown.mix(root.edge, 0.58) 0%, root.shown.mix(root.edge, 0.7083) 5%, root.shown.mix(root.edge, 0.8133) 10%, root.shown.mix(root.edge, 0.895) 15%, root.shown.mix(root.edge, 0.9533) 20%, root.shown.mix(root.edge, 0.9883) 25%, root.shown 30%, root.shown 100%);
         }
     }
-    // the caption, under the color
     Rectangle {
         y: root.caption-y;
         height: root.caption-h;
@@ -491,9 +486,8 @@ component CompareLine inherits Rectangle {
     }
 }
 
-// Compare (mockup 03): the color beside the two it is checked against, white
-// and black at first (v1.0.1: one dark gray before), how readable it is on
-// each (WCAG contrast). A click on one of the two opens the editor to change it.
+// Compare (mockup 03): the color beside the two it is checked against (white and black at
+// first), how readable it is on each (WCAG). A click on one of the two opens the editor.
 export component CompareCard inherits Rectangle {
     in property <color> swatch;
     in property <color> compare-a;
@@ -648,7 +642,6 @@ export component FormatsPanel inherits Rectangle {
                     height: 1px;
                     background: Skin.pick(#ecedf00f, #16171a0f);
                 }
-                // the handle
                 Image {
                     x: 14px;
                     y: (parent.height - self.height) / 2;
@@ -1457,7 +1450,7 @@ export component ColorEditor inherits Rectangle {
 export component SearchBar inherits Rectangle {
     // the results' columns: Up and Down move a row
     in property <int> cols: 4;
-    // "31,917 names" (the real count)
+    // "32,007 names" (the real count)
     in property <string> names;
     callback apply-search(int);
     callback close-search();

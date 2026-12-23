@@ -1,13 +1,10 @@
-//! Running Tesseract (the `tesseract` program, installed from the system's
-//! packages) and reading what it found. Archtoys never links Tesseract: it
-//! starts it for each capture, so its memory is gone when it ends, a crash in
-//! it can't take the app down, and Archtoys starts fine without it.
+//! Runs the system's `tesseract` program and reads its output. Never linked: a run per capture frees
+//! its memory when done, a crash can't take the app down, and Archtoys starts fine without it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The oldest Tesseract Archtoys works with: Ubuntu 22.04 (the oldest system
-/// the releases support) ships 4.1.1.
+/// Ubuntu 22.04, the oldest supported system, ships 4.1.1.
 pub(crate) const MIN_VERSION: (u32, u32) = (4, 1);
 
 /// "tesseract 5.3.4", "tesseract v4.1.1-rc2" ... → (5, 3, 4).
@@ -29,7 +26,6 @@ fn output_text(out: &std::process::Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// The installed Tesseract's version, or None when there is none.
 pub(crate) fn installed_version() -> Option<(u32, u32, u32)> {
     let out = Command::new("tesseract").arg("--version").output().ok()?;
     parse_version(&output_text(&out))
@@ -42,7 +38,6 @@ fn parse_list_dir(text: &str) -> Option<PathBuf> {
     Some(PathBuf::from(&text[start..end]))
 }
 
-/// The folder the system's Tesseract keeps its languages in.
 pub(crate) fn system_tessdata() -> Option<PathBuf> {
     if let Some(dir) = Command::new("tesseract")
         .arg("--list-langs")
@@ -64,8 +59,7 @@ pub(crate) fn system_tessdata() -> Option<PathBuf> {
     .find(|dir| dir.is_dir())
 }
 
-/// One word Tesseract found: its box (in the image it read), how sure it is
-/// (0-100) and which block, paragraph and line it belongs to.
+/// Box in the image Tesseract read, confidence 0-100.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Word {
     pub x: i32,
@@ -79,7 +73,6 @@ pub(crate) struct Word {
     pub line: u32,
 }
 
-/// Reads Tesseract's TSV output (`tesseract image stdout tsv`): the words.
 pub(crate) fn parse_tsv(tsv: &str) -> Vec<Word> {
     let mut words = Vec::new();
     for row in tsv.lines().skip(1) {
@@ -87,7 +80,7 @@ pub(crate) fn parse_tsv(tsv: &str) -> Vec<Word> {
         if cols.len() < 12 || cols[0] != "5" {
             continue; // level 5 = a word
         }
-        // without the invisible direction marks Tesseract puts in Arabic text
+        // drops the invisible direction marks Tesseract puts in Arabic text
         let text = cols[11].trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}'));
         if text.is_empty() {
             continue;
@@ -108,9 +101,7 @@ pub(crate) fn parse_tsv(tsv: &str) -> Vec<Word> {
     words
 }
 
-/// The text: words joined by spaces, lines by line breaks (or joined into
-/// sentences), paragraphs by a blank line. A word broken at the end of a line
-/// ("exam-" + "ple") is put back together when lines are joined.
+/// Paragraphs split by a blank line. When lines are joined, "exam-" + "ple" becomes "example".
 pub(crate) fn text_from_words(words: &[Word], keep_lines: bool) -> String {
     let mut paragraphs: Vec<Vec<String>> = Vec::new();
     let mut last_par: Option<(u32, u32)> = None;
@@ -155,9 +146,8 @@ pub(crate) fn text_from_words(words: &[Word], keep_lines: bool) -> String {
         .join("\n\n")
 }
 
-/// Chinese, Japanese, Thai, Lao, Khmer and Burmese don't put spaces between
-/// words; Tesseract hands each character (or cluster) over as a word. Which
-/// of the two families a character is in (0: one written with spaces).
+/// CJK and Thai-like scripts have no spaces between words, and Tesseract makes each character a word.
+/// 0 for a script written with spaces.
 fn unspaced(c: char) -> u8 {
     match c as u32 {
         0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF => 1, // Thai, Lao, Myanmar, Khmer
@@ -172,8 +162,6 @@ fn unspaced(c: char) -> u8 {
     }
 }
 
-/// A space between two pieces of text, except at the start and between two
-/// characters of the same script written without spaces.
 fn needs_space(before: Option<char>, after: Option<char>) -> bool {
     match (before, after) {
         (None, _) => false,
@@ -182,19 +170,16 @@ fn needs_space(before: Option<char>, after: Option<char>) -> bool {
     }
 }
 
-/// Runs Tesseract on a PNG with the given languages ("eng+deu"); returns its
-/// TSV. `psm` 3 finds the layout itself, 6 reads one block (better for a line
-/// or a word, where 3 sometimes finds nothing).
+/// `langs` like "eng+deu". `psm` 3 finds the layout, 6 reads one block (3 sometimes misses a lone line or word).
 pub(crate) fn run(png: &Path, langs: &str, tessdata: &Path, psm: u8) -> Result<String, String> {
     let out = Command::new("tesseract")
         .arg(png)
         .arg("stdout")
         .args(["-l", langs, "--psm", &psm.to_string(), "--tessdata-dir"])
         .arg(tessdata)
-        // TSV out, as settings: the `tsv` config file lives in the system's
-        // tessdata folder, not in Archtoys' own one given above
+        // as settings: the `tsv` config file is in the system's tessdata, not ours
         .args(["-c", "tessedit_create_tsv=1", "-c", "tessedit_create_txt=0"])
-        // one thread: faster for a screen-sized crop, and it doesn't take every core
+        // faster for a screen-sized crop, and it leaves the other cores free
         .env("OMP_THREAD_LIMIT", "1")
         .output()
         .map_err(|err| format!("couldn't start tesseract: {err}"))?;
@@ -205,8 +190,7 @@ pub(crate) fn run(png: &Path, langs: &str, tessdata: &Path, psm: u8) -> Result<S
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Screen text made easy to read: gray, dark text on a light background
-/// (a dark theme or a terminal is flipped).
+/// Dark text on light, so a dark theme or a terminal is flipped.
 pub(crate) fn gray(rgba: &[u8], width: u32, height: u32) -> image::GrayImage {
     let mut gray = image::GrayImage::new(width, height);
     let mut sum: u64 = 0;
@@ -225,11 +209,8 @@ pub(crate) fn gray(rgba: &[u8], width: u32, height: u32) -> image::GrayImage {
     gray
 }
 
-/// Faint text (gray on gray, a dimmed label) stretched to dark on white: the
-/// darkest 1% becomes black, the lightest 1% white. Without it the white
-/// margin around the image was whiter than its background, and Tesseract's
-/// black-or-white split took the whole background for ink (v0.7.5: faint
-/// English came back as Thai). Crisp text is left as it is.
+/// Faint text stretched so the darkest 1% is black and the lightest 1% white. Without it the white
+/// margin made Tesseract take the whole background for ink (faint English came back as Thai).
 fn stretch(gray: &mut image::GrayImage) {
     let mut hist = [0usize; 256];
     for p in gray.pixels() {
@@ -254,17 +235,14 @@ fn stretch(gray: &mut image::GrayImage) {
     }
 }
 
-/// The white margin around the image Tesseract reads (it misses text touching the edge).
+/// White margin: Tesseract misses text touching the edge.
 pub(crate) const PAD: u32 = 20;
 
-/// The image resized so its text lines are about `target` pixels tall
-/// (0.25x-4x), with a white margin of `PAD`: Tesseract reads lines of 20-40
-/// px best (it's trained on print), and its Arabic reads nothing in much
-/// bigger letters. Returns the image and the scale.
+/// Resized so lines are about `target` px tall, plus `PAD`. Tesseract reads 20-40 px lines best,
+/// and its Arabic reads nothing in much bigger letters. Returns the image and the scale.
 pub(crate) fn normalize(gray: &image::GrayImage, target: f32) -> (image::GrayImage, f32) {
     let (w, h) = gray.dimensions();
     let line = line_height(gray).unwrap_or(20.0);
-    // keep the image a sensible size
     let scale = (target / line).clamp(0.25, 4.0).min(8000.0 / w.max(h).max(1) as f32);
     let (sw, sh) = (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1));
     let resized = if (scale - 1.0).abs() < 0.01 {
@@ -277,9 +255,7 @@ pub(crate) fn normalize(gray: &image::GrayImage, target: f32) -> (image::GrayIma
     (out, scale)
 }
 
-/// How tall the text lines in a prepared image are (in its pixels): the
-/// median height of the runs of rows with ink in them, ink being darker than
-/// Otsu's threshold. None when there is no ink (a blank image).
+/// Median height of the runs of rows with ink (darker than Otsu's threshold). None when blank.
 pub(crate) fn line_height(img: &image::GrayImage) -> Option<f32> {
     let (w, h) = img.dimensions();
     let threshold = otsu(img);
@@ -304,7 +280,6 @@ pub(crate) fn line_height(img: &image::GrayImage) -> Option<f32> {
     runs.get(runs.len() / 2).map(|&r| r as f32)
 }
 
-/// Otsu's threshold: the gray level that best splits the image in two.
 fn otsu(img: &image::GrayImage) -> u8 {
     let mut hist = [0u64; 256];
     for p in img.pixels() {
@@ -394,7 +369,7 @@ mod tests {
 
     #[test]
     fn faint_text_is_stretched_to_dark_on_white() {
-        // a light gray line on a mid-gray background (the background is most of it)
+        // light gray on mid gray, the background being most of it
         let mut rgba = vec![];
         for i in 0..400 {
             let v = if (150..250).contains(&i) { 136 } else { 102 };
@@ -416,7 +391,7 @@ mod tests {
 
     #[test]
     fn line_height_is_measured_from_the_ink() {
-        // white, with two "lines" of black 12 and 14 rows tall, and one of 30
+        // lines 12, 14 and 30 rows tall: the median is 14
         let mut img = image::GrayImage::from_pixel(200, 120, image::Luma([250]));
         for (top, height) in [(10, 12), (40, 14), (70, 30)] {
             for y in top..top + height {
@@ -431,10 +406,9 @@ mod tests {
 
     #[test]
     fn dark_screen_text_is_flipped_and_sized_to_its_lines() {
-        // 2x1 image: near-black pixels -> inverted to near-white
         let g = gray(&[10, 10, 10, 255, 20, 20, 20, 255], 2, 1);
         assert!(g.get_pixel(0, 0).0[0] > 200);
-        // one "line" of ink 10 rows tall: read with lines 32 px tall
+        // a 10-row line scaled to 32 px
         let mut img = image::GrayImage::from_pixel(100, 30, image::Luma([255]));
         for y in 10..20 {
             for x in 10..90 {
@@ -459,12 +433,11 @@ mod hunt_tests {
             let _ = parse_version(&text);
             let words = parse_tsv(&text);
             let _ = text_from_words(&words, true);
-            // a TSV line built from it: wrong column counts, bad numbers
+            // wrong column counts, bad numbers
             let line = format!("level\tpage\n5\t1\t1\t1\t1\t1\t{text}\t{text}\t-5\t-5\t{text}\t{text}");
             let words = parse_tsv(&line);
             let _ = (text_from_words(&words, true), text_from_words(&words, false));
         }
-        // images of every odd size, including nothing at all
         for (w, h) in [(0, 0), (1, 1), (0, 10), (10, 0), (1, 500), (500, 1), (3, 3), (64, 9)] {
             let rgba = rng.bytes((w * h * 4) as usize);
             let g = gray(&rgba, w, h);

@@ -1,32 +1,28 @@
-//! Downloads for the font finder (the index and font files), with curl like
-//! the language data: its progress (bytes, speed) for the search view, and
-//! Stop. Through a temporary file that becomes the real one only when it
-//! hashes to what was expected (v0.8.0, `verify.rs`), so a cut-off, changed
-//! or swapped download leaves nothing.
+//! Font finder downloads (index and font files) with curl, with progress and Stop.
+//! A temporary file becomes the real one only when its hash matches (`verify.rs`),
+//! so a cut-off, changed or swapped download leaves nothing.
 
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// A small text file (latest.json).
 pub(crate) fn text(url: &str) -> Result<String, String> {
     let out =
         Command::new("curl").args(["-fsSL", "--connect-timeout", "10", "--max-time", "20"]).arg(url).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        // -S: "curl: (22) The requested URL returned error: 403"
+        // -S gives "curl: (22) The requested URL returned error: 403", read by rate_limited
         Err(format!("couldn't download {url} ({})", String::from_utf8_lossy(&out.stderr).trim()))
     }
 }
 
-/// GitHub's API said no because this network asked too often (60 an hour without an account).
+/// GitHub's API allows 60 calls an hour without an account.
 pub(crate) fn rate_limited(err: &str) -> bool {
     err.contains("error: 403") || err.contains("error: 429")
 }
 
-/// The file's size from the server, when it says.
 fn size(url: &str) -> Option<u64> {
     let out = Command::new("curl").args(["-sIL", "--connect-timeout", "10", "--max-time", "15"]).arg(url).output().ok()?;
     String::from_utf8_lossy(&out.stdout)
@@ -35,9 +31,7 @@ fn size(url: &str) -> Option<u64> {
         .next_back()
 }
 
-/// Downloads `url` to `dest`, telling `progress` (bytes so far, the size when
-/// known, bytes per second) about every 100 ms. `stop` cancels it. The file
-/// must hash to `expected`, else it's thrown away.
+/// `progress` gets (bytes so far, size when known, bytes per second) about every 100 ms.
 pub(crate) fn download(
     url: &str,
     dest: &Path,
@@ -81,7 +75,7 @@ pub(crate) fn download(
     }
 }
 
-/// A path in github.com/google/fonts as a download link of its newest version ([ and ] escaped).
+/// A github.com/google/fonts path as a download link of its newest version.
 pub(crate) fn google_url(path: &str) -> String {
     format!("https://raw.githubusercontent.com/google/fonts/main/{}", path.replace('[', "%5B").replace(']', "%5D").replace(' ', "%20"))
 }

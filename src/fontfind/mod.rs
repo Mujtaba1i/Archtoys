@@ -1,11 +1,6 @@
-//! The font finder (v0.7.5): which font a selection of text is in. The words
-//! Text Extractor read are drawn in candidate fonts the way a screen draws
-//! them, and compared with the selection word by word. The fonts on this
-//! computer are compared every time; with "Find fonts online" on, the Google
-//! Fonts index picks a short list, only those are downloaded (and kept), and
-//! compared the same way. Nothing about the selection leaves the computer.
-//! It's a best guess: screens draw text with different scaling, smoothing
-//! and hinting, and the first-time card says so.
+//! The font finder: draws the words Text Extractor read in candidate fonts and compares them
+//! with the selection. Local fonts always, plus a Google Fonts shortlist when online is on.
+//! Nothing about the selection leaves the computer. A best guess, as screens draw text differently.
 
 pub(crate) mod index;
 pub(crate) mod local;
@@ -18,55 +13,50 @@ use image::GrayImage;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-/// How many Google families the index's short list downloads and compares
-/// (a longer one, 24 or 40, found no more right answers in the tests).
+/// 24 or 40 found no more right answers in the tests.
 const SHORTLIST: usize = 12;
-/// The most words compared (the longest ones): enough to tell, quick to draw.
+/// The longest words only: enough to tell, quick to draw.
 const MAX_WORDS: usize = 6;
 
-/// Where a guess's font is from.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Source {
     Local,
     Google { path: String, designer: String, licence: u8, category: u8 },
 }
 
-/// One font the selection may be in.
 #[derive(Clone, Debug)]
 pub(crate) struct Guess {
     pub family: String,
     pub bold: bool,
-    /// 0 to 1, how alike (matcher::sure makes it a percentage)
+    /// 0 to 1 (matcher::sure makes it a percentage)
     pub score: f32,
     pub file: PathBuf,
     pub source: Source,
 }
 
-/// A word's box in the selection (x, y, width, height) and its text.
+/// (x, y, width, height) in the selection, and the word.
 pub(crate) type WordBox = ((f32, f32, f32, f32), String);
 
-/// What the search view shows while it works.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Progress {
     pub done: usize,
     pub total: usize,
     pub comparing: String,
-    /// a download: bytes so far, its size when known, bytes per second
+    /// download bytes so far, size when known, bytes per second
     pub got: u64,
     pub size: Option<u64>,
     pub speed: f64,
-    /// the font file being compared (when it's on disk), to draw the text in it
+    /// to draw the text in the font being compared
     pub comparing_file: Option<PathBuf>,
-    /// the surest so far: family, Bold, score, its file
+    /// surest so far: family, Bold, score, file
     pub best: Option<(String, bool, f32, PathBuf)>,
 }
 
-/// Downloaded fonts live here (deleted from Settings).
 pub(crate) fn fonts_dir() -> PathBuf {
     crate::ocr::lang::app_data_dir().join("fonts")
 }
 
-/// The downloaded fonts: how many, and their size in bytes (licence files included).
+/// (font count, bytes with licence files)
 pub(crate) fn downloaded() -> (usize, u64) {
     let Ok(entries) = std::fs::read_dir(fonts_dir()) else { return (0, 0) };
     let files: Vec<_> = entries.flatten().filter_map(|e| Some((e.path(), e.metadata().ok()?.len()))).collect();
@@ -78,17 +68,20 @@ pub(crate) fn delete_downloaded() {
     let _ = std::fs::remove_dir_all(fonts_dir());
 }
 
-/// The words to compare: each cut from the selection to its ink, with its text.
 fn cut_words(selection: &GrayImage, words: &[WordBox]) -> Vec<(GrayImage, String)> {
     let (w, h) = selection.dimensions();
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
     let mut cut: Vec<(GrayImage, String)> = words
         .iter()
         .filter(|(_, text)| text.chars().any(|c| c.is_alphanumeric()))
         .filter_map(|&((x, y, bw, bh), ref text)| {
-            let x0 = (x.floor() as i64 - 1).clamp(0, w as i64 - 1) as u32;
-            let y0 = (y.floor() as i64 - 1).clamp(0, h as i64 - 1) as u32;
-            let x1 = ((x + bw).ceil() as i64 + 1).clamp(x0 as i64 + 1, w as i64) as u32;
-            let y1 = ((y + bh).ceil() as i64 + 1).clamp(y0 as i64 + 1, h as i64) as u32;
+            // boxes come from the history file, so inf, NaN or huge ones are clamped
+            let x0 = (x.floor() as i64).saturating_sub(1).clamp(0, w as i64 - 1) as u32;
+            let y0 = (y.floor() as i64).saturating_sub(1).clamp(0, h as i64 - 1) as u32;
+            let x1 = ((x + bw).ceil() as i64).saturating_add(1).clamp(x0 as i64 + 1, w as i64) as u32;
+            let y1 = ((y + bh).ceil() as i64).saturating_add(1).clamp(y0 as i64 + 1, h as i64) as u32;
             let part = image::imageops::crop_imm(selection, x0, y0, x1 - x0, y1 - y0).to_image();
             Some((matcher::ink_box(&part)?, text.clone()))
         })
@@ -98,8 +91,7 @@ fn cut_words(selection: &GrayImage, words: &[WordBox]) -> Vec<(GrayImage, String
     cut
 }
 
-/// How alike a font's drawing of the words is with the selection's: drawn
-/// big (4x) and shrunk smoothly, compared at twice the selection's size.
+/// Drawn big (4x) and shrunk smoothly, so half-pixel offsets don't count as a different shape.
 fn exact(face: &render::Face, words: &[(GrayImage, String)], bold: bool) -> f32 {
     let (sel, word) = &words[0];
     let Some(at64) = face.draw(word, 64.0, bold).and_then(|d| matcher::ink_box(&d)) else { return 0.0 };
@@ -118,14 +110,10 @@ fn exact(face: &render::Face, words: &[(GrayImage, String)], bold: bool) -> f32 
     }
 }
 
-/// How many of the surest guesses are downloaded (Google ones), to draw
-/// their names and the sample in them.
+/// Top Google guesses downloaded to draw their names and the sample in them.
 const SHOWN: usize = 3;
 
-/// The selection (dark text on light, Text Extractor's prepared gray) and
-/// its words with their boxes → the guesses, surest first (one per family).
-/// The fonts on this computer are all compared; for Google Fonts the index
-/// picks a short list, which is downloaded (once) and compared the same way.
+/// `selection` is Text Extractor's prepared gray (dark on light). Guesses come surest first, one per family.
 pub(crate) fn find(
     selection: &GrayImage,
     words: &[WordBox],
@@ -148,7 +136,7 @@ pub(crate) fn find(
         guesses.push(g);
     };
 
-    // 1. the fonts on this computer: Regular, and Bold (its own file, or its weight axis)
+    // local fonts: Regular, and Bold from its own file or its weight axis
     for font in &locals {
         if stopped() {
             break;
@@ -173,7 +161,6 @@ pub(crate) fn find(
         state.done += 1;
     }
 
-    // 2. Google Fonts, through the index
     if online && !stopped() {
         state.comparing = "the Google Fonts list".into();
         progress(&state);
@@ -208,10 +195,9 @@ pub(crate) fn find(
                             Err(err) => eprintln!("font finder: {err}"),
                         }
                     }
-                    // not downloaded (offline, stopped): the index's own measure
-                    // shown as it's compared (once downloaded)
                     state.comparing_file = file.exists().then(|| file.clone());
                     progress(&state);
+                    // not downloaded (offline, stopped): the index's thumbnail score
                     let score = render::Face::open(&file).map_or(thumb, |face| exact(&face, &words, bold && face.has_weight_axis()));
                     let source =
                         Source::Google { path: family.path, designer: family.designer, licence: family.licence, category: family.category };
@@ -224,13 +210,11 @@ pub(crate) fn find(
         state.done += 1;
     }
 
-    // one guess per family (its best weight), surest first
     guesses.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut seen = std::collections::HashSet::new();
     guesses.retain(|g| seen.insert(g.family.to_lowercase()));
     guesses.truncate(5);
 
-    // 3. the surest Google fonts downloaded (once), to draw their names and the sample in them
     for g in guesses.iter().take(SHOWN) {
         let Source::Google { path, licence, .. } = &g.source else { continue };
         if g.file.exists() || stopped() {
@@ -254,13 +238,11 @@ pub(crate) fn find(
     Ok(guesses)
 }
 
-/// Downloads a file of google/fonts (its newest version): kept only if it
-/// opens as a font (see `Expected::Font`).
+/// Kept only if it opens as a font (`Expected::Font`).
 fn google_download(path: &str, dest: &Path, progress: &dyn Fn(u64, Option<u64>, f64), stop: &AtomicBool) -> Result<(), String> {
     net::download(&net::google_url(path), dest, &crate::verify::Expected::Font, progress, stop)
 }
 
-/// A downloaded font's licence, next to it (OFL.txt, LICENSE.txt or UFL.txt in its folder in google/fonts).
 fn licence_file(path: &str, licence: u8) {
     let Some((folder, _)) = path.rsplit_once('/') else { return };
     let name = match licence {
@@ -274,9 +256,7 @@ fn licence_file(path: &str, licence: u8) {
     }
 }
 
-/// `archtoys --find-font IMAGE`: reads the text, finds its font, prints the
-/// guesses (the CI test and the benchmark use it). Online unless
-/// ARCHTOYS_FONTS_OFFLINE is set.
+/// `archtoys --find-font IMAGE`, for the CI test and the benchmark. Online unless ARCHTOYS_FONTS_OFFLINE is set.
 pub(crate) fn run_on_file(path: &str) -> i32 {
     let img = match image::open(path) {
         Ok(img) => img.into_rgba8(),
@@ -313,6 +293,27 @@ pub(crate) fn run_on_file(path: &str) -> i32 {
         Err(err) => {
             eprintln!("{err}");
             1
+        }
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+
+    #[test]
+    fn words_cut_from_garbage_boxes_survive() {
+        let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1e30, -1.0, 0.0, 0.5, 3.0, 1e30];
+        for (w, h) in [(0u32, 0u32), (0, 5), (1, 1), (7, 3)] {
+            let selection = GrayImage::from_fn(w, h, |x, _| image::Luma([if x % 2 == 0 { 0 } else { 255 }]));
+            let mut words = Vec::new();
+            for a in odd {
+                for b in odd {
+                    words.push(((a, b, b, a), "Ab1".to_string()));
+                }
+            }
+            words.push(((0.0, 0.0, 1.0, 1.0), String::new()));
+            let _ = cut_words(&selection, &words);
         }
     }
 }

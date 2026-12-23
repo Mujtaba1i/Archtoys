@@ -1,16 +1,12 @@
 //! The main window: its size limits, and its own frame on GNOME (Wayland).
-//! Since v1.0.0 the sidebar slides inside the window: its width never changes.
+//! The sidebar slides inside the window, so its width never changes.
 
 use crate::AppWindow;
 use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::ComponentHandle;
 
-/// The bar at the top is being dragged: the desktop moves the window (and
-/// still snaps it).
-/// GNOME on Wayland draws no title bar for apps, so winit drew its own above
-/// Archtoys' bar (two bars). There Archtoys asks for no frame and its bar gets
-/// the window buttons (v1.0.0). KDE keeps KWin's bar, like every KDE app, and
-/// GNOME on X11 keeps the frame GNOME draws.
+/// GNOME on Wayland draws no title bar for apps and winit's own made two bars, so Archtoys' bar gets the buttons.
+/// KDE keeps KWin's bar and GNOME on X11 keeps GNOME's frame.
 pub(crate) fn own_frame() -> bool {
     crate::picker::on_wayland() && crate::gnome::on_gnome()
 }
@@ -61,10 +57,8 @@ pub(crate) fn start_move(ui: &AppWindow) {
             eprintln!("window: can't move it: {err}");
         }
     });
-    // The desktop takes the mouse for the move, so Archtoys never hears the
-    // button go up: the bar would keep the mouse and treat the next press
-    // anywhere in the window as a drag of the bar. Let go of it (after this
-    // event, as Slint is still handling it).
+    // the desktop takes the mouse, so the button-up never arrives and the next press would drag the bar.
+    // Let go after this event, which Slint is still handling
     let ui = ui.as_weak();
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
         if let Some(ui) = ui.upgrade() {
@@ -79,8 +73,7 @@ pub(crate) fn screen_count(ui: &AppWindow) -> usize {
     crate::freeze::one_per_place(monitors, |m| (m.position(), m.size())).len().max(1)
 }
 
-/// A small panel (Awake's, Image Resizer's) closes when the user clicks
-/// elsewhere: when its window loses the focus it had.
+/// A small panel (Awake's, Image Resizer's) closes on a click elsewhere: when its window loses the focus it had.
 pub(crate) fn close_when_unfocused(window: &slint::Window, close: std::rc::Rc<dyn Fn()>) {
     let mut had_focus = false;
     window.on_winit_window_event(move |_, event| {

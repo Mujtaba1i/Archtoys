@@ -1,7 +1,5 @@
-//! System tray icon (StatusNotifierItem) with Open / Quit and Awake's
-//! choices. Its dot takes the selected color. A click opens Awake's panel.
-//! On GNOME without an AppIndicator host, the Archtoys helper shows the same
-//! icon and menu (gnome.rs): it gets the icon as a file, and the menu's state.
+//! The tray icon (StatusNotifierItem), its dot in the selected color. A click opens Awake's panel.
+//! On GNOME without an AppIndicator host the Archtoys helper shows it (gnome.rs).
 
 use crate::color::Rgb;
 use crate::AppWindow;
@@ -12,8 +10,7 @@ use ksni::{Icon, MenuItem, Tray};
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
-/// The tray icon without its dot (blue brackets, the A with the ring cut
-/// around where the dot goes), 64 x 64. Made from packaging/archtoys-tray.svg.
+/// The icon without its dot, 64 x 64, made from packaging/archtoys-tray.svg.
 const BASE_PNG: &[u8] = include_bytes!("../packaging/archtoys-tray-base-64.png");
 /// Where the dot goes on that image, in pixels: centre and radius.
 const DOT: (f32, f32, f32) = (40.54, 40.83, 2.8);
@@ -31,8 +28,7 @@ thread_local! {
     static GNOME_SEND: slint::Timer = slint::Timer::default();
 }
 
-/// Sends the GNOME helper what the tray shows, when it runs: once it rests
-/// for a moment (a pick changes the dot with every pixel the mouse is over).
+/// Debounced, because a pick changes the dot with every pixel under the mouse.
 fn to_gnome(change: impl FnOnce(&mut (Rgb, Option<String>, bool))) {
     GNOME.with(|g| change(&mut g.borrow_mut()));
     if crate::gnome::active() {
@@ -65,7 +61,6 @@ pub fn resend() {
     crate::gnome::set_tray(path, awake.unwrap_or_default(), screen);
 }
 
-/// Keeps the tray's handle so `set_dot` can reach it.
 pub fn install(handle: Handle<AppTray>) {
     HANDLE.with(|h| *h.borrow_mut() = Some(handle));
 }
@@ -90,7 +85,6 @@ pub fn set_awake_screen(on: bool) {
     to_gnome(|g| g.2 = on);
 }
 
-/// Gives the tray dot the selected color.
 pub fn set_dot(rgb: Rgb) {
     HANDLE.with(|h| {
         if let Some(handle) = h.borrow().as_ref() {
@@ -132,7 +126,7 @@ fn dotted(dot: Rgb) -> Option<(u32, u32, Vec<u8>)> {
     for y in 0..*height {
         for x in 0..*width {
             let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-            // coverage of the whole disc (dot + outline), and of the dot alone; 1 px soft edge
+            // coverage of the whole disc (dot + outline) and of the dot alone, 1 px soft edge
             let disc = (r + OUTLINE + 0.5 - d).clamp(0.0, 1.0);
             if disc <= 0.0 {
                 continue;
@@ -156,7 +150,6 @@ fn dotted(dot: Rgb) -> Option<(u32, u32, Vec<u8>)> {
 
 pub struct AppTray {
     pub ui: slint::Weak<AppWindow>,
-    /// The selected color, shown as the dot.
     pub dot: Rgb,
     /// Awake's time left while it runs ("1:25 left").
     pub awake: Option<String>,
@@ -173,8 +166,7 @@ impl Tray for AppTray {
         "Archtoys Color Picker".into()
     }
 
-    // No themed icon name: the panel would draw the installed icon and never the
-    // colored dot.
+    // a themed icon name would make the panel draw the installed icon, never the colored dot
     fn icon_name(&self) -> String {
         String::new()
     }
@@ -232,7 +224,6 @@ impl Tray for AppTray {
     }
 }
 
-/// Runs `f` on the UI thread.
 fn on_ui(this: &AppTray, f: impl FnOnce() + Send + 'static) {
     let _ = this.ui.upgrade_in_event_loop(move |_ui: AppWindow| f());
 }

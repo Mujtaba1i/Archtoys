@@ -1,9 +1,5 @@
-//! Small helper for xdg-desktop-portal calls (Screenshot, PickColor,
-//! GlobalShortcuts) using zbus's blocking API.
-//!
-//! Portal methods answer through a separate `Response` signal on a "request"
-//! object. We subscribe to that signal *before* making the call, otherwise a
-//! fast answer can arrive before we listen and we would wait forever.
+//! xdg-desktop-portal calls with zbus's blocking API. A portal answers with a `Response` signal on a
+//! request object, so we subscribe before calling, or a fast answer could arrive first and we'd wait forever.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -26,7 +22,7 @@ pub enum Outcome {
     Cancelled,
 }
 
-/// A desktop notification (org.freedesktop.Notifications). Blocking, but short.
+/// A desktop notification. Blocking, but short.
 pub fn notify(summary: &str, body: &str) {
     let Ok(conn) = Connection::session() else { return };
     let hints: HashMap<&str, Value> = HashMap::new();
@@ -54,15 +50,13 @@ fn predicted_request_path(conn: &Connection, token: &str) -> Option<String> {
     Some(format!("/org/freedesktop/portal/desktop/request/{unique}/{token}"))
 }
 
-/// Calls `interface.method(body)` and waits for the portal's Response.
-/// `body` must already contain `handle_token` = `token` in its options.
+/// `body` must already hold `handle_token` = `token` in its options.
 pub fn call<B>(conn: &Connection, interface: &str, method: &str, body: &B, token: &str) -> Result<Outcome, String>
 where
     B: serde::Serialize + DynamicType,
 {
     let tag = format!("portal {interface}.{method}");
 
-    // 1. Listen first.
     let mut early = match predicted_request_path(conn, token) {
         Some(path) => {
             let proxy = Proxy::new(conn, DESTINATION, path, "org.freedesktop.portal.Request")
@@ -73,7 +67,6 @@ where
         None => None,
     };
 
-    // 2. Call.
     let portal = Proxy::new(conn, DESTINATION, PATH, interface).map_err(|err| format!("{tag}: proxy failed: {err}"))?;
     let reply = portal.call_method(method, body).map_err(|err| format!("{tag}: call failed: {err}"))?;
     let (handle,): (OwnedObjectPath,) = reply.body().deserialize().map_err(|err| format!("{tag}: reply decode failed: {err}"))?;
@@ -86,7 +79,6 @@ where
         early = Some(proxy.receive_signal("Response").map_err(|err| format!("{tag}: subscribe failed: {err}"))?);
     }
 
-    // 3. Wait for the answer.
     let message = early.as_mut().and_then(|signals| signals.next()).ok_or_else(|| format!("{tag}: response stream ended"))?;
     let (code, results): (u32, Results) = message.body().deserialize().map_err(|err| format!("{tag}: response decode failed: {err}"))?;
 
@@ -97,15 +89,13 @@ where
     }
 }
 
-/// Options dictionary with `handle_token` already filled in.
 pub fn options(token: &str) -> HashMap<&'static str, Value<'static>> {
     let mut options = HashMap::new();
     options.insert("handle_token", Value::from(token.to_string()));
     options
 }
 
-/// Tells the portal which app we are (newer portals; harmless if missing).
-/// Must be the first portal call on this connection.
+/// Newer portals only, harmless if missing. Must be the first portal call on this connection.
 pub fn register_host_app(conn: &Connection, app_id: &str) {
     let result = Proxy::new(conn, DESTINATION, PATH, "org.freedesktop.host.portal.Registry").and_then(|registry| {
         let options: HashMap<&str, Value<'_>> = HashMap::new();
@@ -114,7 +104,7 @@ pub fn register_host_app(conn: &Connection, app_id: &str) {
     if let Err(err) = result {
         eprintln!("portal: host app registration not available ({err})");
         if err.to_string().contains("App info not found") {
-            // the desktop knows apps by their .desktop file; packages install it
+            // the desktop knows apps by their .desktop file, which packages install
             eprintln!(
                 "portal: {app_id}.desktop isn't installed, so the desktop doesn't know this app: \
                  no global shortcut through the desktop and no app icon. Running from source? \
@@ -124,7 +114,7 @@ pub fn register_host_app(conn: &Connection, app_id: &str) {
     }
 }
 
-/// Reads a string-ish value (`s` or `o`) out of a results dictionary.
+/// An `s` or `o` value.
 pub fn result_string(results: &Results, key: &str) -> Option<String> {
     let value = results.get(key)?;
     if let Ok(s) = <String>::try_from(value.clone()) {
@@ -136,7 +126,7 @@ pub fn result_string(results: &Results, key: &str) -> Option<String> {
     None
 }
 
-/// `%41` → `A`; None if a `%` isn't followed by two hex digits.
+/// `%41` → `A`. None if a `%` isn't followed by two hex digits.
 pub fn percent_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -154,8 +144,7 @@ pub fn percent_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The path of a local `file://` URI, as the Screenshot portal returns it
-/// (`file:///home/me/Screenshot%20from%202026.png`). None for anything else.
+/// As the Screenshot portal returns it (`file:///home/me/Screenshot%20from%202026.png`). None if not local.
 pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);

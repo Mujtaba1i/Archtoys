@@ -1,20 +1,10 @@
-//! Color search: type a name, a word, a typo or a color code, get named colors.
-//!
-//! * A color word ("red", "dark red") chooses colors by their real color, measured
-//!   in OKLCH, not by the word in their name: Maroon is found for "red", and
-//!   Old Gungeon Red (which is blue) is not.
-//! * Any other word ("sky", "blue sky") matches names; every word must match.
-//! * A color code ("#FF46A2", "rgb(255,70,162)") shows the nearest named colors.
-//! * A typo is corrected only when nothing matches, and the result says so.
-//!
-//! Everything comes from the names built into the app. The index is prebuilt
-//! too (`name_index.rs`): nothing is set up at startup, and the first search is
-//! instant.
+//! Color search over the built-in names (index prebuilt in `name_index.rs`). A color word ("dark red")
+//! chooses by real OKLCH color, not the name (Old Gungeon Red is blue). Other words must all match,
+//! a code shows the nearest names, and a typo is corrected only when nothing matches.
 
 use crate::color::{parse_color, parse_hex_flexible, rgb_to_oklab, ColorField, Rgb};
 use crate::name_index::{is_word, item, items, words, Item};
 
-/// What a search found.
 #[derive(Debug, Default, PartialEq)]
 pub struct Results {
     /// Best first. Indexes for `entry`.
@@ -23,7 +13,6 @@ pub struct Results {
     pub note: Option<String>,
 }
 
-/// Name and color of a search hit.
 pub fn entry(index: u32) -> (&'static str, Rgb) {
     let item = item(index as usize);
     (item.name(), item.rgb())
@@ -50,18 +39,16 @@ pub fn search(query: &str) -> Results {
         return Results { hits, note: None };
     }
 
-    // Nothing matched. 1: a typo correction.
+    // nothing matched: a typo fix, then a color word anywhere, then a hint
     if let Some(corrected) = correct(&text) {
         let hits = matches(&corrected);
         if !hits.is_empty() {
             return Results { hits, note: Some(format!("Showing results for {corrected}")) };
         }
     }
-    // 2: a color word anywhere in the text.
     if let Some(word) = text.split(' ').find(|w| family(w).is_some()) {
         return Results { hits: matches(word), note: Some(format!("Showing results for {word}")) };
     }
-    // 3: a hint.
     Results {
         hits: vec![],
         note: Some(format!("No color matches '{query}'. Try a name like 'sky', a code like #FF46A2, or pick a color from your screen.")),
@@ -95,9 +82,8 @@ fn fold(ch: char) -> Option<&'static str> {
     })
 }
 
-/// Lowercase, no accents, punctuation as spaces, and one spelling for words
-/// with two ("grey" is "gray", "colour" is "color"). Used for both what you type
-/// and the names, so "a l orange" finds "À l’Orange".
+/// Lowercase, no accents, punctuation as spaces, one spelling ("grey" is "gray"). Used for the
+/// query and the names alike, so "a l orange" finds "À l’Orange".
 pub fn normalize(text: &str) -> String {
     let mut spaced = String::with_capacity(text.len());
     for ch in text.chars().flat_map(char::to_lowercase) {
@@ -128,9 +114,8 @@ pub fn normalize(text: &str) -> String {
 
 // ------------------------------------------------------------ color codes
 
-/// `Some(Ok(rgb))` for a color code, `Some(Err(example))` for a code that isn't
-/// finished yet, None for plain text. Hex needs the '#', so words like "cafe"
-/// stay words.
+/// `Some(Err(example))` for an unfinished code, None for plain text.
+/// Hex needs the '#', so words like "cafe" stay words.
 fn color_code(query: &str) -> Option<Result<Rgb, &'static str>> {
     if query.starts_with('#') {
         return Some(parse_hex_flexible(query).ok_or(ColorField::Hex.example()));
@@ -238,11 +223,8 @@ fn brown_fit([l, c, h]: [f32; 3]) -> f32 {
     hue_band(h, 40.0, 80.0, 20.0, 20.0) * ramp(c, 0.02, 0.05) * ramp(l, 0.62, 0.50) * ramp(l, 0.12, 0.22)
 }
 
-/// How well a color belongs to a family, from 0 to 1. At 0.6 or more it is
-/// shown, from 0.2 it sits at the bottom of the list, below 0.2 it is hidden.
-/// Eight families are hues; pink is a light red or magenta, brown a dark
-/// orange, and gray, black and white have little color, so lightness decides.
-/// The constants were tuned by eye on the real list.
+/// 0 to 1: from 0.6 shown, from 0.2 at the bottom, below hidden. Pink is a light red or magenta,
+/// brown a dark orange, gray, black and white go by lightness. Constants tuned by eye on the real list.
 fn fit(family: Family, lch: [f32; 3]) -> f32 {
     let [l, c, h] = lch;
     let hue = |lo, hi, fade_lo, fade_hi| hue_band(h, lo, hi, fade_lo, fade_hi) * ramp(c, 0.03, 0.08) * ramp(l, 0.12, 0.25);
@@ -303,9 +285,8 @@ fn word_fit(item: &Item, needle: &str) -> u8 {
     }
 }
 
-/// Name points: the name starts with the text 30, a word of it does 24, it
-/// contains the text 12. With several words, every word must match (in any
-/// order) and the weakest one counts, unless the whole text does better.
+/// Name starts with the text 30, a word does 24, contains it 12. Several words must all match
+/// (any order) and the weakest counts, unless the whole text does better.
 fn name_fit(item: &Item, text: &str, words: &[&str]) -> u8 {
     if item.norm.starts_with(text) {
         return 30;
@@ -323,7 +304,7 @@ fn name_fit(item: &Item, text: &str, words: &[&str]) -> u8 {
     weakest.max(word_fit(item, text))
 }
 
-/// Normal matching, with no typo correction. `text` is already normalized.
+/// No typo correction. `text` is already normalized.
 fn matches(text: &str) -> Vec<u32> {
     let mut words: Vec<&str> = text.split(' ').collect();
     let families: Vec<Family> = words.iter().filter_map(|w| family(w)).collect();
@@ -370,18 +351,15 @@ fn matches(text: &str) -> Vec<u32> {
 
 // ----------------------------------------------------------------- typos
 
-/// Edits between two words, where a swapped pair of letters counts as one
-/// ("pnik" is one slip from "pink"): optimal string alignment distance, on
-/// bytes (normalized names are plain letters). Stops early once the answer
-/// is sure to be more than `limit`, and then returns `limit + 1`.
+/// Optimal string alignment distance on bytes: a swapped pair counts as one ("pnik", "pink").
+/// Returns `limit + 1` early once the answer must exceed `limit`.
 fn edit_distance(a: &str, b: &str, limit: usize) -> usize {
     const MAX: usize = 63; // longer than any word in the names
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len().abs_diff(b.len()) > limit || a.len() > MAX || b.len() > MAX {
         return limit + 1;
     }
-    // three rows on the stack (this runs for thousands of words per keystroke):
-    // two back (for swaps), the previous one, the current one
+    // rows on the stack (thousands of words per keystroke): two back (for swaps), previous, current
     let mut back = [0usize; MAX + 1];
     let mut prev = [0usize; MAX + 1];
     let mut cur = [0usize; MAX + 1];
@@ -444,13 +422,11 @@ fn correct(text: &str) -> Option<String> {
     changed.then(|| out.join(" "))
 }
 
-/// Each keystroke must answer within this (v0.8.3: 5 ms, timed on the real build).
+/// Per keystroke, timed on the real build.
 pub const SPEED_BUDGET_MS: f64 = 5.0;
 
-/// Times every keystroke of a few typical searches: each one 7 times, the
-/// median counts, so one hiccup of a busy machine doesn't decide. Returns the
-/// slowest in ms and a line per keystroke ("   0.412 ms    60 hits  \"red\"").
-/// `archtoys --search-speed` prints it, the CI Speed job runs that.
+/// Median of 7 runs per keystroke, so one hiccup of a busy machine doesn't decide.
+/// `archtoys --search-speed` prints it for the CI Speed job.
 pub fn speed_report() -> (f64, Vec<String>) {
     search("warm up"); // the first touch of the index pages it in
     let mut worst = 0.0f64;

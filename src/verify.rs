@@ -1,12 +1,6 @@
-//! Every download is checked before it's used (v0.8.0): a file that was
-//! changed, swapped or cut off on the way is thrown away.
-//!
-//! Files from a GitHub repository (Text Extractor's languages, Google Fonts)
-//! are downloaded from its newest version, and checked against the hash
-//! GitHub's API gives for that file: git's own ID of its content, the SHA-1
-//! of "blob SIZE\0" + the bytes. (GitHub publishes no SHA-256 for files in a
-//! repository; git's SHA-1 is hardened against the known collision attacks.)
-//! The font index carries its own SHA-256 (in latest.json).
+//! Every download is checked before use: a file changed, swapped or cut off on the way is thrown away.
+//! GitHub files are checked against the git blob ID from GitHub's API (no SHA-256 is published for repo files,
+//! and git's SHA-1 is hardened against known collisions). The font index carries its own SHA-256 (latest.json).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -17,19 +11,16 @@ use std::sync::Mutex;
 /// What a downloaded file must hash to.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Expected {
-    /// its SHA-256 (the font index)
+    /// the font index
     Sha256(String),
-    /// git's ID of its content (a file in a GitHub repository)
+    /// a file in a GitHub repository
     GitBlob(String),
-    /// a Google font, over HTTPS from GitHub: it must open as a font. Its
-    /// checksum would come from GitHub's API, which allows 60 asks an hour
-    /// without an account, and one search needs up to 15 (then the fonts
-    /// weren't downloaded and the update check failed too).
+    /// a Google font: it must open as a font. A checksum would need GitHub's API, which allows
+    /// 60 asks an hour without an account, and one search needs up to 15.
     Font,
 }
 
 impl Expected {
-    /// The file's content hashes to what was expected.
     pub(crate) fn matches(&self, path: &Path) -> bool {
         match self {
             Expected::Sha256(sha) => sha256(path).as_deref() == Some(sha.as_str()),
@@ -39,14 +30,13 @@ impl Expected {
     }
 }
 
-/// A file's SHA-256 (sha256sum is in every distribution's coreutils).
+/// sha256sum is in every distribution's coreutils.
 pub(crate) fn sha256(path: &Path) -> Option<String> {
     let out = Command::new("sha256sum").arg(path).output().ok()?;
     String::from_utf8_lossy(&out.stdout).split_whitespace().next().map(str::to_string)
 }
 
-/// git's ID of a file's content (what `git hash-object` prints), with
-/// sha1sum from coreutils: git itself may not be installed.
+/// What `git hash-object` prints, via coreutils' sha1sum because git may not be installed.
 pub(crate) fn git_blob_id(path: &Path) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
@@ -67,13 +57,10 @@ pub(crate) fn git_blob_id(path: &Path) -> Option<String> {
     String::from_utf8_lossy(&out.stdout).split_whitespace().next().map(str::to_string)
 }
 
-/// The hashes GitHub gives for the files of a folder, asked once per folder
-/// while the app runs (one request lists them all, and GitHub allows an app
-/// without an account 60 requests an hour).
+/// GitHub's hashes per folder, asked once per run: one request lists them all, and GitHub allows 60 an hour.
 static LISTINGS: Mutex<Option<HashMap<String, HashMap<String, String>>>> = Mutex::new(None);
 
-/// What `file` in folder `dir` of `repo` ("tesseract-ocr/tessdata_fast", "",
-/// "eng.traineddata") must hash to, from GitHub's API.
+/// e.g. ("tesseract-ocr/tessdata_fast", "", "eng.traineddata"), from GitHub's API.
 pub(crate) fn github_file(repo: &str, dir: &str, file: &str) -> Result<Expected, String> {
     let key = format!("{repo}/{dir}");
     let cached = LISTINGS.lock().ok().and_then(|l| l.as_ref().and_then(|l| l.get(&key).cloned()));

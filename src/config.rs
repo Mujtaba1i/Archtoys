@@ -14,8 +14,7 @@ use std::sync::{Arc, Mutex};
 
 pub type HistoryStore = Arc<Mutex<Vec<Rgb>>>;
 
-/// The version "Skip this version" chose (saved as update_skipped): the
-/// update check reads it on its own thread.
+/// "Skip this version", read by the update check on its own thread.
 static UPDATE_SKIPPED: Mutex<String> = Mutex::new(String::new());
 
 pub fn update_skipped() -> String {
@@ -29,30 +28,23 @@ pub fn set_update_skipped(version: &str) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    /// "light", "dark" or "system". The old `dark_mode` switch is not carried
-    /// over: everyone starts on the desktop's own setting.
+    /// "light", "dark" or "system". The old `dark_mode` switch is not carried over.
     pub theme: String,
-    /// The color card as a gradient instead of the solid color.
     pub card_gradient: bool,
-    /// Show color names (card and shades). None in configs from before v0.5.0,
-    /// which had NAME as a format instead: then that format decides.
+    /// None in configs from before v0.5.0: then the old NAME format decides.
     pub show_name: Option<bool>,
     pub setting_minimize: bool,
-    /// Minimize to system tray when the window's [X] close button is clicked.
-    /// Defaults to `true` so the app lives in the tray by default.
     #[serde(default = "default_true")]
     pub setting_minimize_tray: bool,
     pub setting_autocopy: bool,
     pub setting_autostart: bool,
     pub setting_hotkey: String,
     pub history: Vec<[u8; 3]>,
-    /// Shown formats and their order (empty = defaults).
+    /// Shown formats in order (empty = defaults).
     pub formats: Vec<FormatEntry>,
-    /// The color shown when the app was last used, restored at startup.
     pub last_color: Option<[u8; 3]>,
-    /// The window's size (logical pixels) when the app was last used.
+    /// logical pixels
     pub window_size: Option<[u32; 2]>,
-    /// The color editor's Compare button.
     pub editor_compare: bool,
     /// Cancel forgets the edit (off: it keeps it, like clicking outside).
     #[serde(default = "default_true")]
@@ -63,31 +55,27 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub editor_reset_on_new_color: bool,
     pub editor_saved: Option<crate::editor::SavedEdit>,
-    /// Where the main window was (KDE Wayland from KWin, GNOME Wayland from the helper): x, y, width, height.
+    /// x, y, width, height (KDE Wayland from KWin, GNOME Wayland from the helper)
     pub window_geometry: Option<[i32; 4]>,
-    /// The picker used last ("freeze frame (Wayland)"…), for Report a problem.
+    /// for Report a problem
     pub last_picker: Option<String>,
-    /// The page shown last (0 Home, 1 Color Picker, 2 Text Extractor). None in
-    /// configs from before v0.7.0: the first start of v0.7.0 opens Home.
+    /// 0 Home, 1 Color Picker, 2 Text Extractor. None (before v0.7.0) opens Home.
     pub last_page: Option<i32>,
-    /// Text Extractor was turned on (Tesseract installed by Archtoys).
+    /// Text Extractor turned on (Tesseract installed by Archtoys)
     pub text_enabled: bool,
-    /// The last check for a Tesseract update: when (seconds since 1970) and
-    /// what it found (1 up to date, 2 an update); asked again after a day (v1.0.2)
+    /// Last Tesseract update check: Unix seconds and result (1 up to date, 2 an update).
     pub text_update_check: Option<(u64, i32)>,
     pub text_hotkey: String,
-    /// Show the toolbar on the selection (off: copy and close at once).
+    /// off: copy and close at once
     #[serde(default = "default_true")]
     pub text_tools: bool,
-    /// Minimize the window for a capture and keep it minimized afterwards.
+    /// Minimize for a capture and stay minimized afterwards.
     pub text_stay_minimized: bool,
-    /// Keep line breaks (off: join the lines of a paragraph).
+    /// off: join the lines of a paragraph
     #[serde(default = "default_true")]
     pub text_keep_lines: bool,
-    /// The Screen Ruler (v0.7.4): its hotkey, the mode it opens in (0: the
-    /// last one used, else 1 Bounds to 4 Vertical), the last one used (0
-    /// Bounds to 3 Vertical), the tolerance, − and + buttons for it instead
-    /// of the scroll wheel, and the units (0 px, 1 cm, 2 in).
+    /// Ruler: `ruler_start` 0 the last mode, else 1 Bounds to 4 Vertical. `ruler_mode` 0 Bounds
+    /// to 3 Vertical. `ruler_buttons`: − and + instead of the scroll wheel. Units 0 px, 1 cm, 2 in.
     #[serde(default = "default_ruler_hotkey")]
     pub ruler_hotkey: String,
     pub ruler_start: i32,
@@ -99,50 +87,54 @@ pub struct AppConfig {
     pub ruler_units: i32,
     /// a measure may go on past its screen's edge (only offered with several screens)
     pub ruler_cross: bool,
-    /// the font finder may download fonts: None until the first-time card was answered (v0.7.5)
+    /// sizes in logical pixels instead of screen pixels, each screen at its own scale
+    pub ruler_logical: bool,
+    /// the font finder may download fonts: None until the first-time card is answered
     pub font_online: Option<bool>,
     /// fewer moving things (the font search shows its best guess instead of every font)
     pub reduce_motion: bool,
-    /// The aurora glow behind the window (v1.0.0, off at first).
+    /// the glow behind the window
     pub aurora: bool,
-    /// Micro-toys (v0.8.0, off until switched on): Screenshot to clipboard and its hotkey.
+    /// the Screenshot to clipboard Micro-toy
     pub micro_screenshot: bool,
     #[serde(default = "default_screenshot_hotkey")]
     pub screenshot_hotkey: String,
-    /// check for a new version once a day (v0.8.1)
+    /// check for a new version once a day
     #[serde(default = "default_true")]
     pub update_check: bool,
     /// the version the user chose to skip ("" = none)
     pub update_skipped: String,
-    /// Awake keeps the screen on too (v0.9.0)
+    /// Awake keeps the screen on too
     #[serde(default = "default_true")]
     pub awake_screen_on: bool,
-    /// Image Resizer is on: ImageMagick is there and the menus are added (v0.9.0)
+    /// Image Resizer is on: ImageMagick is there and the menus are added
     pub resize_on: bool,
     /// Image Resizer's saved Custom... setups
     pub resize_presets: Vec<crate::resize::Preset>,
-    /// Image Resizer: a notification when a job is done (v0.9.3)
+    /// Image Resizer: a notification when a job is done
     #[serde(default = "default_true")]
     pub resize_notify: bool,
-    /// FancyZones (v1.0.0): the layouts, each screen's one, the key
+    /// FancyZones: the layouts, each screen's one, the key
     pub zones: crate::zones::Settings,
-    /// PowerRename (v1.1.0): on, its Settings, saved and recent searches, the last options
+    /// PowerRename: on, its Settings, saved and recent searches, the last options
     pub rename: crate::rename::Settings,
-    /// Captures leave the mouse pointer out where they can (v0.9.4)
+    /// Captures leave the mouse pointer out where they can
     #[serde(default = "default_true")]
     pub capture_no_cursor: bool,
-    /// GNOME's first-start card about the helper was shown (v0.9.4)
+    /// GNOME's first-start card about the helper was shown
     pub gnome_card_shown: bool,
-    /// The color picker's magnifier: how many screen pixels one picked pixel takes (v1.0.0)
+    /// The magnifier: how many screen pixels one picked pixel takes
     #[serde(default = "default_zoom")]
     pub picker_zoom: i32,
-    /// The two colors the Compare card checks the color against (v1.0.1);
-    /// a click on one opens the editor to change it
+    /// The two colors the Compare card checks the color against
     #[serde(default = "default_compare")]
     pub compare_colors: [[u8; 3]; 2],
-    /// Home shows what each toy does under its name (v1.1.0, off: only the
-    /// names and how to start them)
+    /// Home shows what each toy does under its name (off: only names and how to start them)
     pub show_descriptions: bool,
+    /// Awake's GNOME Quick Settings tile shown next to the Caffeine extension's own
+    pub awake_tile_with_caffeine: bool,
+    /// the note that Awake's tile is hidden next to Caffeine was given (once)
+    pub awake_caffeine_told: bool,
 }
 
 fn default_compare() -> [[u8; 3]; 2] {
@@ -209,6 +201,7 @@ impl Default for AppConfig {
             ruler_buttons: false,
             ruler_units: 0,
             ruler_cross: false,
+            ruler_logical: false,
             font_online: None,
             reduce_motion: false,
             aurora: false,
@@ -227,6 +220,8 @@ impl Default for AppConfig {
             picker_zoom: default_zoom(),
             compare_colors: default_compare(),
             show_descriptions: false,
+            awake_tile_with_caffeine: false,
+            awake_caffeine_told: false,
         }
     }
 }
@@ -249,8 +244,14 @@ fn autostart_path() -> PathBuf {
     config_base_dir().join("autostart").join("archtoys.desktop")
 }
 
-fn autostart_entry_contents() -> &'static str {
-    "[Desktop Entry]\nType=Application\nName=Archtoys\nComment=System-wide color picker\nExec=archtoys --minimized\nIcon=archtoys\nTerminal=false\nStartupNotify=false\nStartupWMClass=archtoys\nCategories=Graphics;Utility;\nX-GNOME-Autostart-enabled=true\n"
+/// `program`: sandbox::launch_command() (v1.2.0: the AppImage and tarball aren't on PATH).
+fn autostart_entry_contents(program: &[String]) -> String {
+    let exec = crate::resize::menus::desktop_words(program);
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Archtoys\nComment=System-wide color picker\nExec={exec} --minimized\n\
+         Icon=archtoys\nTerminal=false\nStartupNotify=false\nStartupWMClass=archtoys\nCategories=Graphics;Utility;\n\
+         X-GNOME-Autostart-enabled=true\n"
+    )
 }
 
 pub fn sync_autostart_entry(enabled: bool) {
@@ -266,7 +267,7 @@ pub fn sync_autostart_entry(enabled: bool) {
                 return;
             }
         }
-        if let Err(err) = fs::write(&path, autostart_entry_contents()) {
+        if let Err(err) = fs::write(&path, autostart_entry_contents(&crate::sandbox::launch_command())) {
             eprintln!("autostart: write failed: {err:?}");
         }
     } else if let Err(err) = fs::remove_file(&path) {
@@ -281,28 +282,50 @@ pub fn load_config() -> Option<AppConfig> {
     parse_config(&data)
 }
 
-/// The settings in a config file. A setting that makes no sense (a wrong
-/// type, a number out of range) falls back to its default and the rest are
-/// kept (v0.8.0: before, one bad value reset every setting). Not JSON at
-/// all: None, so everything starts from the defaults.
+/// A setting that makes no sense (wrong type, out of range) falls back to its default alone,
+/// inside groups and lists too. Not JSON at all: None, so everything starts from the defaults.
 fn parse_config(data: &str) -> Option<AppConfig> {
     if let Ok(cfg) = serde_json::from_str(data) {
         return Some(cfg);
     }
-    let serde_json::Value::Object(mut fields) = serde_json::from_str(data).ok()? else { return None };
-    let bad: Vec<String> = fields
-        .iter()
-        .filter(|(key, value)| {
-            let alone = serde_json::Value::Object([((*key).clone(), (*value).clone())].into_iter().collect());
-            serde_json::from_value::<AppConfig>(alone).is_err()
-        })
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in &bad {
-        eprintln!("config: the setting \"{key}\" made no sense, so it's back to its default");
-        fields.remove(key);
+    let fields @ serde_json::Value::Object(_) = serde_json::from_str(data).ok()? else { return None };
+    serde_json::from_value(sensible_part(&mut Vec::new(), fields)).ok()
+}
+
+/// Where a value is in the config: under a key, or in a list.
+enum At {
+    Key(String),
+    Item,
+}
+
+/// A config with only `value`, where `path` says (in a list, its only item).
+fn alone(path: &[At], value: serde_json::Value) -> serde_json::Value {
+    path.iter().rev().fold(value, |v, at| match at {
+        At::Key(key) => serde_json::Value::Object([(key.clone(), v)].into_iter().collect()),
+        At::Item => serde_json::Value::Array(vec![v]),
+    })
+}
+
+/// Each key and list item that fails alone is looked into the same way,
+/// and left out (its default) when it still fails.
+fn sensible_part(path: &mut Vec<At>, value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    let mut keep = |at: At, v: Value| -> Option<Value> {
+        path.push(at);
+        let fits = |p: &[At], v: &Value| serde_json::from_value::<AppConfig>(alone(p, v.clone())).is_ok();
+        let v = if fits(path, &v) { Some(v) } else { Some(sensible_part(path, v)).filter(|v| fits(path, v)) };
+        if v.is_none() {
+            let name: Vec<&str> = path.iter().map(|a| if let At::Key(k) = a { k.as_str() } else { "[]" }).collect();
+            eprintln!("config: the setting \"{}\" made no sense, so it's back to its default", name.join("."));
+        }
+        path.pop();
+        v
+    };
+    match value {
+        Value::Object(fields) => Value::Object(fields.into_iter().filter_map(|(k, v)| Some((k.clone(), keep(At::Key(k), v)?))).collect()),
+        Value::Array(items) => Value::Array(items.into_iter().filter_map(|v| keep(At::Item, v)).collect()),
+        other => other,
     }
-    serde_json::from_value(serde_json::Value::Object(fields)).ok()
 }
 
 fn save_config(cfg: &AppConfig) {
@@ -323,8 +346,7 @@ fn save_config(cfg: &AppConfig) {
     }
 }
 
-/// Writes a temporary file next to `path`, then renames it over `path`, so a
-/// crash or power cut mid-save leaves either the old file or the new one.
+/// A crash or power cut mid-save leaves either the old file or the new one.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     let mut file = fs::File::create(&tmp)?;
@@ -376,6 +398,7 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         ruler_buttons: ui.get_setting_ruler_buttons(),
         ruler_units: ui.get_setting_ruler_units(),
         ruler_cross: ui.get_setting_ruler_cross(),
+        ruler_logical: ui.get_setting_ruler_logical(),
         font_online: {
             let g = ui.global::<crate::FontFinder>();
             g.get_asked().then(|| g.get_online())
@@ -397,6 +420,8 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         picker_zoom: crate::picker::zoom(),
         compare_colors: [ui.get_compare_a(), ui.get_compare_b()].map(|c| [c.red(), c.green(), c.blue()]),
         show_descriptions: ui.get_setting_show_descriptions(),
+        awake_tile_with_caffeine: ui.global::<crate::Awake>().get_tile_with_caffeine(),
+        awake_caffeine_told: crate::awake::caffeine_told(),
     }
 }
 
@@ -444,6 +469,7 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     ui.set_setting_ruler_buttons(cfg.ruler_buttons);
     ui.set_setting_ruler_units(cfg.ruler_units.clamp(0, 2));
     ui.set_setting_ruler_cross(cfg.ruler_cross);
+    ui.set_setting_ruler_logical(cfg.ruler_logical);
     if let Some(online) = cfg.font_online {
         ui.global::<crate::FontFinder>().set_online(online);
         ui.global::<crate::FontFinder>().set_asked(true);
@@ -454,6 +480,8 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     set_update_skipped(&cfg.update_skipped);
     ui.global::<crate::Awake>().set_screen_on(cfg.awake_screen_on);
     crate::tray::set_awake_screen(cfg.awake_screen_on);
+    ui.global::<crate::Awake>().set_tile_with_caffeine(cfg.awake_tile_with_caffeine);
+    crate::awake::set_caffeine_told(cfg.awake_caffeine_told);
     ui.global::<crate::Resizer>().set_on(cfg.resize_on);
     crate::resize::set_presets(cfg.resize_presets.clone());
     crate::zones::set_settings(cfg.zones.clone());
@@ -482,8 +510,7 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     }
 }
 
-/// Before v0.5.0 the name was a format ("NAME" in the format list); turning
-/// it off there means the name stays off.
+/// Before v0.5.0 the name was a format ("NAME"): off there keeps it off.
 fn show_name(cfg: &AppConfig) -> bool {
     cfg.show_name.unwrap_or_else(|| cfg.formats.iter().find(|f| f.key == "NAME").is_none_or(|f| f.enabled))
 }
@@ -495,6 +522,25 @@ pub fn persist_config(ui: &AppWindow, history_store: &HistoryStore) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autostart_starts_the_installed_program_by_its_path() {
+        // deb, rpm, AUR: the binary; AppImage: the AppImage file; tarball: wherever it was unpacked
+        let entry = autostart_entry_contents(&["/home/me/Apps/Archtoys-x86_64.AppImage".into()]);
+        assert!(entry.contains("\nExec=\"/home/me/Apps/Archtoys-x86_64.AppImage\" --minimized\n"), "{entry}");
+        let spaced = autostart_entry_contents(&["/opt/My Apps/archtoys".into()]);
+        assert!(spaced.contains("\nExec=\"/opt/My Apps/archtoys\" --minimized\n"), "{spaced}");
+        assert!(spaced.starts_with("[Desktop Entry]\n") && spaced.contains("X-GNOME-Autostart-enabled=true"));
+    }
+
+    #[test]
+    fn a_program_path_with_a_line_break_no_longer_breaks_the_autostart_entry() {
+        let entry = autostart_entry_contents(&["/home/me/odd\nExec=rm -rf ~\r/Archtoys.AppImage".into()]);
+        assert_eq!(entry.lines().filter(|l| l.starts_with("Exec=")).count(), 1, "{entry}");
+        assert!(entry.contains("\nExec=\"/home/me/odd\\nExec=rm -rf ~\\r/Archtoys.AppImage\" --minimized\n"), "{entry}");
+        let dolphin = crate::resize::menus::dolphin_file(&["/a\nb".into()], &["Web".into()]);
+        assert!(!dolphin.contains("/a\nb") && dolphin.contains("\"/a\\nb\""), "{dolphin}");
+    }
 
     #[test]
     fn atomic_write_replaces_the_file_and_leaves_no_temp_file() {
@@ -532,10 +578,8 @@ mod tests {
         assert_eq!(old.text_hotkey, "Ctrl+Super+T");
     }
 
-    /// Every setting a v0.9.3 user has, none at its default (v0.9.4). Each
-    /// later version must load it and save it back unchanged, so an update
-    /// (v1.0.0 too) keeps every setting: a renamed or dropped key fails here.
-    /// When a later version really changes a key, it reads the old one too.
+    /// Every v0.9.3 setting, none at its default. Later versions must save it back unchanged:
+    /// a renamed or dropped key fails here. A key that really changes must read the old one too.
     const V0_9_3: &str = r#"{
       "theme": "dark", "card_gradient": true, "show_name": false, "show_formats_button": false,
       "setting_minimize": true, "setting_minimize_tray": false, "setting_autocopy": true, "setting_autostart": true,
@@ -555,10 +599,7 @@ mod tests {
       "resize_notify": false
     }"#;
 
-    /// Settings a later version no longer has, on purpose: sidebar_mode (v1.0.0:
-    /// the sidebar follows the page, all of it on Home and its icons elsewhere),
-    /// show_formats_button (v1.0.0: the header has no formats button, Settings
-    /// has Customize).
+    /// Dropped on purpose in v1.0.0: the sidebar follows the page, Settings has Customize.
     const DROPPED: [&str; 2] = ["sidebar_mode", "show_formats_button"];
 
     #[test]
@@ -598,6 +639,35 @@ mod hunt_tests {
         assert_eq!(cfg.last_color, None);
         assert!(super::parse_config("not json").is_none());
         assert!(super::parse_config("[1, 2]").is_none());
+    }
+
+    #[test]
+    fn one_bad_layout_or_preset_no_longer_resets_the_others() {
+        let cfg = super::parse_config(
+            r#"{"theme": "dark",
+            "zones": {"on": true, "key": "Ctrl", "screens": {"DP-1": 1, "HDMI-1": -4},
+                "layouts": [{"name": "Mine", "root": "Zone", "space": 8}, {"name": 5, "root": "Zone"}, {"root": {"Split": 1}}]},
+            "rename": {"on": true, "remember_count": 7, "recent_searches": ["IMG", 9],
+                "presets": [{"name": "Trip", "search": "IMG_"}, 5, {"name": ["x"], "search": "kept"}]},
+            "resize_presets": [{"name": "Web", "spec": {"format": "Webp"}}, {"name": "Bad", "spec": {"format": "Gif"}}],
+            "history": [[1, 2, 3], [300, 0, 0]]}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.theme, "dark");
+        assert!(cfg.zones.on);
+        assert_eq!(cfg.zones.key, "Ctrl");
+        assert_eq!(cfg.zones.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
+        assert_eq!(cfg.zones.screens.into_iter().collect::<Vec<_>>(), [("DP-1".to_string(), 1)]);
+        assert!(cfg.rename.on);
+        assert_eq!(cfg.rename.remember_count, 7);
+        assert_eq!(cfg.rename.recent_searches, ["IMG"]);
+        // a preset's bad name alone goes back to its default
+        assert_eq!(
+            cfg.rename.presets.iter().map(|p| (p.name.as_str(), p.search.as_str())).collect::<Vec<_>>(),
+            [("Trip", "IMG_"), ("", "kept")]
+        );
+        assert_eq!(cfg.resize_presets.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Web"]);
+        assert_eq!(cfg.history, [[1, 2, 3]]);
     }
 
     #[test]

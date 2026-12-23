@@ -1,18 +1,6 @@
-//! KDE Plasma on Wayland: make the main window invisible during a pick, and
-//! visible again afterwards (and brought to the front, after Open in a text
-//! capture: Wayland doesn't let an app raise its own window), through a tiny
-//! KWin script.
-//!
-//! Hiding a window on Wayland destroys it, and the new window comes back where
-//! the desktop puts it (apps can't place windows there). A window that KWin
-//! draws fully transparent stays where it is, at its size, and is left out of
-//! the screenshot the freeze frame is made from.
-//!
-//! On GNOME (Wayland) the Archtoys helper extension does the same (gnome.rs),
-//! so these functions go there when it runs.
-//!
-//! v0.9.4: captures without the mouse pointer, through KWin's own screenshot
-//! service (`capture_workspace`).
+//! KDE Plasma on Wayland, through tiny KWin scripts: fade, raise and place the main window, and pointer-free captures.
+//! Hiding a window on Wayland destroys it, so it is drawn fully transparent instead: it stays put and is left out of
+//! the screenshot. On GNOME the Archtoys helper does the same (gnome.rs).
 
 use std::sync::Mutex;
 use zbus::blocking::{Connection, Proxy};
@@ -21,8 +9,7 @@ const PLUGIN: &str = "archtoys-pick-opacity";
 /// The script that puts the window back where it was closed (kept loaded).
 const REMEMBER: &str = "archtoys-remember-window";
 
-/// The main window's frame geometry (x, y, width, height) as KWin last saw
-/// it, for config.json.
+/// The main window's frame (x, y, width, height) as KWin last saw it, for config.json.
 static GEOMETRY: Mutex<Option<[i32; 4]>> = Mutex::new(None);
 
 pub fn geometry() -> Option<[i32; 4]> {
@@ -48,16 +35,12 @@ fn wayland() -> bool {
     std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
 }
 
-/// A KDE Plasma Wayland session.
 pub fn kde_wayland() -> bool {
     wayland() && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_ascii_uppercase().contains("KDE"))
 }
 
-/// Plasma's clipboard history (Meta+V) keeps no pictures unless "Image data
-/// copied explicitly" is on, and it's off by default: Screenshot to clipboard
-/// switched on turns it on too, when it's off. Never off again (v1.0.1). Its
-/// setting is SaveImages in klipperrc, and Klipper reads it again on
-/// reloadConfig (Plasma 6.3 and later; before, at its next start).
+/// Plasma's clipboard history keeps no pictures unless SaveImages (klipperrc) is on, off by default.
+/// Screenshot to clipboard turns it on, never off. Klipper rereads it on reloadConfig (Plasma 6.3 and later).
 pub(crate) fn keep_clipboard_images() {
     let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_ascii_uppercase().contains("KDE"));
     if !kde || crate::sandbox::flatpak_id().is_some() {
@@ -85,15 +68,13 @@ fn gnome() -> bool {
     wayland() && crate::gnome::active()
 }
 
-/// True where the window can be faded, raised and put back: KDE Plasma on
-/// Wayland (KWin), and GNOME on Wayland with the Archtoys helper.
+/// KDE Plasma on Wayland, or GNOME on Wayland with the Archtoys helper.
 pub fn available() -> bool {
     kde_wayland() || gnome()
 }
 
-/// The KWin script that sets the main window's opacity (title "Archtoys"; the
-/// picker windows have other titles), and with `raise` un-minimizes it and
-/// makes it the active window (`activeWindow` in Plasma 6, `activeClient` in 5).
+/// Matches the title "Archtoys" because the picker windows have other titles.
+/// `activeWindow` is Plasma 6, `activeClient` Plasma 5.
 fn script(opacity: f64, raise: bool) -> String {
     let raise = if raise {
         "        w.minimized = false;\n\
@@ -112,10 +93,8 @@ fn script(opacity: f64, raise: bool) -> String {
     )
 }
 
-/// Asks KWin to draw the main window with `opacity` (0 = invisible, 1 = normal).
-/// KWin reads the script file and runs it shortly after `start` returns, so
-/// the file stays (in the runtime folder, cleared at logout) and the script is
-/// only unloaded before the next one.
+/// 0 = invisible, 1 = normal. KWin runs the file shortly after `start` returns, so the file stays
+/// (runtime folder) and the script is only unloaded before the next one.
 pub fn set_main_window_opacity(opacity: f64) -> Result<(), String> {
     if gnome() {
         return crate::gnome::set_opacity(opacity);
@@ -123,7 +102,6 @@ pub fn set_main_window_opacity(opacity: f64) -> Result<(), String> {
     run(PLUGIN, &format!("opacity-{opacity}"), &script(opacity, false))
 }
 
-/// Makes the main window visible, un-minimized and the active window.
 pub fn raise_main_window() -> Result<(), String> {
     if gnome() {
         return crate::gnome::raise();
@@ -131,18 +109,9 @@ pub fn raise_main_window() -> Result<(), String> {
     run(PLUGIN, "raise", &script(1.0, true))
 }
 
-/// Wayland doesn't let an app place its window, so it opened wherever the
-/// desktop chose (issue #11). This KWin script (the way the "Remember Window
-/// Positions" script does it) puts the main window back where it was: each
-/// time it appears it gets the saved frame geometry (if that's still on a
-/// screen), and when it closes or is moved or resized the script keeps the
-/// new one and tells Archtoys (`SaveGeometry` on its D-Bus name), which saves
-/// it in config.json for the next start. Loaded once, at startup. KWin puts
-/// a new window in place in the same step it tells scripts about it, before
-/// it draws a frame of it, so the window doesn't visibly jump. Only the place
-/// is set: Archtoys sets its own size (`ui_state::restore_size`), and on
-/// KWin 6 a size set by a script waits for the app to take it, holding the
-/// move back with it. The same plain script works on Plasma 5 and 6.
+/// Wayland apps can't place their window (issue #11), so this script puts it at the saved frame if still on a
+/// screen and reports moves with `SaveGeometry`. KWin places it before its first frame, so it doesn't jump.
+/// Only the place is set: on KWin 6 a script-set size waits for the app and holds the move back.
 pub fn remember_main_window() -> Result<(), String> {
     if gnome() {
         return crate::gnome::remember(geometry());
@@ -188,19 +157,14 @@ function hook(w) {{
 /// KWin said no to its screenshot service once: not asked again this run.
 static CAPTURE_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// KWin lets only apps whose desktop file asks for it (archtoys.desktop:
-/// X-KDE-DBUS-Restricted-Interfaces) use its screenshot service, matched by
-/// the program's path. The .deb, RPM and AUR packages install both under
-/// /usr; the AppImage and the tarball install no desktop file, so they can't.
-/// (ARCHTOYS_TEST_NO_CURSOR: CI, where KWin runs without that check.)
+/// KWin's screenshot service needs X-KDE-DBUS-Restricted-Interfaces in the desktop file, matched by path.
+/// Only the /usr packages have it, not the AppImage or tarball. ARCHTOYS_TEST_NO_CURSOR: CI, where KWin skips the check.
 pub fn capture_possible() -> bool {
     let packaged = std::env::current_exe().is_ok_and(|p| p.starts_with("/usr/"));
     kde_wayland() && (packaged || std::env::var_os("ARCHTOYS_TEST_NO_CURSOR").is_some())
 }
 
-/// Every screen at full resolution, without the mouse pointer: KWin's
-/// ScreenShot2 service. KWin writes the raw pixels into a pipe and says their
-/// size and format in its reply. Blocking.
+/// Without the pointer, via ScreenShot2. KWin writes raw pixels into a pipe and replies with size and format. Blocking.
 pub fn capture_workspace() -> Result<crate::freeze::Screenshot, String> {
     use std::collections::HashMap;
     use std::io::Read;
@@ -219,8 +183,7 @@ pub fn capture_workspace() -> Result<crate::freeze::Screenshot, String> {
     let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
     let proxy = Proxy::new(&conn, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2")
         .map_err(|err| format!("KWin screenshot: {err}"))?;
-    // hide-caller-windows: KWin leaves Archtoys' own windows out unless told not to,
-    // and with Minimize on pick off the window belongs in the frozen screen (issue #54)
+    // with Minimize on pick off, Archtoys' own window belongs in the frozen screen (issue #54)
     let options: HashMap<&str, Value> = HashMap::from([
         ("include-cursor", Value::from(false)),
         ("native-resolution", Value::from(true)),
@@ -243,7 +206,7 @@ pub fn capture_workspace() -> Result<crate::freeze::Screenshot, String> {
 /// KWin's raw pixels (a QImage format number) to RGBA. The screen is opaque,
 /// so a premultiplied format needs no undoing.
 fn raw_to_rgba(data: &[u8], width: u32, height: u32, stride: u32, format: u32) -> Result<crate::freeze::Screenshot, String> {
-    // QImage: 4 RGB32, 5 ARGB32, 6 ARGB32 premultiplied (B G R A in memory);
+    // QImage: 4 RGB32, 5 ARGB32, 6 ARGB32 premultiplied (B G R A in memory),
     // 16 RGBX8888, 17 RGBA8888, 18 RGBA8888 premultiplied (R G B A)
     let bgra = match format {
         4..=6 => true,
@@ -334,5 +297,34 @@ mod tests {
         assert_eq!(parse_geometry("1,2,3"), None);
         assert_eq!(parse_geometry("0,0,0,0"), None);
         assert_eq!(parse_geometry("a,b,c,d"), None);
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+
+    #[test]
+    fn kwin_answers_survive_garbage() {
+        for t in crate::hunt::texts() {
+            let _ = parse_geometry(&t);
+        }
+        for t in ["1e40,1e40,500,500", "NaN,0,500,500", "0,0,inf,500", "-1e40,0,100,100", "0,0,0,0", "1,2,3"] {
+            if let Some([_, _, w, h]) = parse_geometry(t) {
+                assert!((100..20000).contains(&w) && (100..20000).contains(&h));
+            }
+        }
+        let mut rng = crate::hunt::Rng::new(0x6e1);
+        for _ in 0..2000 {
+            let len = rng.below(4096) as usize;
+            let data = rng.bytes(len);
+            let edge = [0, 1, 2, 3, 4, 64, u32::MAX];
+            let pick = |rng: &mut crate::hunt::Rng| edge[rng.below(edge.len() as u64) as usize];
+            let (w, h, stride) = (pick(&mut rng), pick(&mut rng), pick(&mut rng));
+            let format = [0, 4, 5, 6, 16, 17, 18, 99][rng.below(8) as usize];
+            if let Ok(shot) = raw_to_rgba(&data, w, h, stride, format) {
+                assert_eq!(shot.rgba.len() as u64, w as u64 * h as u64 * 4);
+            }
+        }
     }
 }

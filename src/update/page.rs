@@ -1,5 +1,4 @@
-//! The update bubble and dialog (ui/update.slint): the daily check on a
-//! background thread, and what the dialog's buttons do. Wired once at startup.
+//! The update bubble and dialog (ui/update.slint): the daily background check and the dialog's buttons.
 
 use super::{installed::installed, Event, Release};
 use crate::{AppWindow, Updater};
@@ -15,10 +14,7 @@ const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + Clone + 'static) {
     let found: Arc<Mutex<Option<Release>>> = Arc::new(Mutex::new(None));
-    // a Flatpak is updated by Flathub (the software center): no daily check of GitHub.
-    // Not installed() here: it asks pacman, rpm and dpkg who owns the binary, and
-    // dpkg -S reads its whole file list. On the UI thread at startup that cost
-    // ~900 ms cold (v0.9.1's regression). FLATPAK_ID is what a Flatpak has.
+    // a Flatpak is updated by Flathub, so no GitHub check. Not installed(): its dpkg -S cost ~900 ms on the UI thread at startup (v0.9.1).
     let flatpak = crate::sandbox::flatpak_id().is_some();
     let checking = Arc::new(AtomicBool::new(ui.global::<Updater>().get_check() && !flatpak));
     let g = ui.global::<Updater>();
@@ -170,7 +166,6 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + Clone + 'static) {
         });
     }
 
-    // the check: after the start, then once a day while Archtoys runs
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         std::thread::sleep(FIRST_CHECK);

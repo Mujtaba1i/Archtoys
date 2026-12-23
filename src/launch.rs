@@ -3,9 +3,8 @@
 use std::ffi::OsString;
 use std::process::Command;
 
-/// Gives a program started from inside an AppImage the library path the
-/// AppImage itself was started with. The launcher puts its bundled libraries
-/// first in `LD_LIBRARY_PATH`; a browser must not load those older copies.
+/// Restores the AppImage's original library path. The launcher puts its bundled libraries first in
+/// `LD_LIBRARY_PATH`, and a browser must not load those older copies.
 fn clean_environment(command: &mut Command, in_appimage: bool, host_library_path: Option<OsString>) {
     if !in_appimage {
         return;
@@ -17,15 +16,13 @@ fn clean_environment(command: &mut Command, in_appimage: bool, host_library_path
     command.env_remove("ARCHTOYS_HOST_LD_LIBRARY_PATH");
 }
 
-/// A command for a program outside the app.
 pub fn outside_command(program: &str) -> Command {
     let mut command = Command::new(program);
     clean_environment(&mut command, std::env::var_os("APPIMAGE").is_some(), std::env::var_os("ARCHTOYS_HOST_LD_LIBRARY_PATH"));
     command
 }
 
-/// Starts the program and collects it when it ends, so it never lingers as a
-/// finished-but-unreaped process.
+/// Reaps the child when it ends, so it never lingers as a zombie.
 pub fn spawn_and_reap(mut command: Command) -> std::io::Result<()> {
     let mut child = command.spawn()?;
     std::thread::spawn(move || {
@@ -34,13 +31,11 @@ pub fn spawn_and_reap(mut command: Command) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Where "Buy me a coffee" goes: a small page in the repo (GitHub Pages,
-/// docs/support/) that forwards to Ko-fi, so the Ko-fi link can change, or
-/// support can stop, without a new release of the app. The README button and
-/// .github/FUNDING.yml point at the same address (a CI check keeps them equal).
+/// "Buy me a coffee": a GitHub Pages page (docs/support/) forwarding to Ko-fi, so the link can change without a release.
+/// The README button and .github/FUNDING.yml use the same address (a CI check keeps them equal).
 pub const SUPPORT_URL: &str = "https://mujtaba1i.github.io/Archtoys/support/";
 
-/// Opens the support page in the browser. The app sends nothing itself.
+/// The app sends nothing itself.
 pub fn open_support_page() -> std::io::Result<()> {
     let mut command = outside_command("xdg-open");
     command.arg(SUPPORT_URL);

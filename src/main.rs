@@ -1,6 +1,5 @@
-// The UI is compiled by the `slint!` macro, not by a build script: the build
-// script route also compiles every image format Slint's compiler can encode (an
-// AV1 video encoder among them), about 60 crates the app never uses.
+// `slint!` macro, not a build script: that route also builds every image encoder
+// Slint has (an AV1 one among them), about 60 crates the app never uses.
 slint::slint! {
     #[edition = "1.19"]
     export * from "ui/app.slint";
@@ -19,9 +18,8 @@ mod hotkey;
 #[cfg(test)]
 mod hunt;
 
-/// A hotkey's keys, one per keycap: "Ctrl+Super+C" gives Ctrl, Super, C. The
-/// desktop describes two shortcuts as "Meta+Ctrl+S, Meta+Shift+S": "or"
-/// goes between them (Home draws it as a word, not a key).
+/// One entry per keycap. Two shortcuts ("A, B" from the desktop) get "or"
+/// between them, which Home draws as a word, not a key.
 fn hotkey_keys(hotkey: &str) -> Vec<String> {
     let mut keys = Vec::new();
     for (i, combo) in hotkey.split(',').map(str::trim).filter(|c| !c.is_empty()).enumerate() {
@@ -49,6 +47,80 @@ mod keys_tests {
         assert_eq!(super::hotkey_keys("Meta+Ctrl+S, Meta+Shift+S"), ["Meta", "Ctrl", "S", "or", "Meta", "Shift", "S"]);
         assert_eq!(super::hotkey_keys("Ctrl++"), ["Ctrl", "+"]);
         assert!(super::hotkey_keys("").is_empty());
+    }
+}
+
+/// `env::args` panics on a non-UTF-8 name (a file from the file manager).
+/// shortcut: such a name is kept with U+FFFD in it, so that file is skipped
+/// as missing; carrying its bytes needs the D-Bus forward to send bytes too.
+fn command_line(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
+    args.map(|a| a.to_string_lossy().into_owned()).collect()
+}
+
+/// Flags before the `--resize`/`--rename` file list (a file named --update there is a file).
+fn flags(args: &[String]) -> &[String] {
+    &args[..args.iter().position(|a| a == "--resize" || a == "--rename").unwrap_or(args.len())]
+}
+
+/// Paths made absolute here, as the running copy has another working folder.
+/// A file to rename resolves only its folder, so a link is renamed, not its target.
+fn menu_job(args: &[String], cwd: &std::path::Path) -> Option<(String, Vec<String>)> {
+    let i = flags(args).len();
+    let (action, files) = match args.get(i)?.as_str() {
+        "--resize" => (args.get(i + 1)?.clone(), &args[i + 2..]),
+        _ => ("rename".to_string(), &args[i + 1..]),
+    };
+    let full = |f: &String| {
+        let path = cwd.join(f);
+        let path = match (action.as_str(), path.parent(), path.file_name()) {
+            ("rename", Some(dir), Some(name)) => std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()).join(name),
+            _ => std::fs::canonicalize(&path).unwrap_or(path),
+        };
+        path.to_string_lossy().to_string()
+    };
+    Some((action.clone(), files.iter().map(full).collect()))
+}
+
+#[cfg(test)]
+mod args_tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_file_name_that_isnt_utf8_no_longer_closes_archtoys_at_launch() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_vec(b"caf\xe9.jpg".to_vec());
+        let a = command_line(["archtoys".into(), "--rename".into(), bad].into_iter());
+        assert_eq!(a, args(&["archtoys", "--rename", "caf\u{FFFD}.jpg"]));
+        assert_eq!(menu_job(&a, std::path::Path::new("/n")).map(|j| j.1.len()), Some(1));
+    }
+
+    #[test]
+    fn a_file_named_like_a_flag_is_no_longer_read_as_one() {
+        let a = args(&["archtoys", "--minimized", "--rename", "--update", "--version", "--extract-file"]);
+        assert_eq!(flags(&a), args(&["archtoys", "--minimized"]));
+        let (action, files) = menu_job(&a, std::path::Path::new("/nowhere")).unwrap();
+        assert_eq!((action.as_str(), files), ("rename", args(&["/nowhere/--update", "/nowhere/--version", "/nowhere/--extract-file"])));
+        // the first of the two is the job: a file named --resize is renamed
+        let (action, files) = menu_job(&args(&["archtoys", "--rename", "--resize", "r50"]), std::path::Path::new("/n")).unwrap();
+        assert_eq!((action.as_str(), files.len()), ("rename", 2));
+        assert_eq!(menu_job(&args(&["archtoys", "--resize", "r50", "/p/a.png"]), std::path::Path::new("/n")).unwrap().0, "r50");
+        assert_eq!(menu_job(&args(&["archtoys", "--resize"]), std::path::Path::new("/n")), None);
+        assert_eq!(menu_job(&args(&["archtoys", "--pick"]), std::path::Path::new("/n")), None);
+    }
+
+    #[test]
+    fn a_selected_link_is_renamed_not_the_file_it_points_to() {
+        let dir = std::env::temp_dir().join(format!("archtoys-link-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::fs::write(dir.join("real/photo.jpg"), "x").unwrap();
+        let _ = std::os::unix::fs::symlink(dir.join("real/photo.jpg"), dir.join("shortcut.jpg"));
+        let (_, files) = menu_job(&args(&["archtoys", "--rename", "shortcut.jpg"]), &dir).unwrap();
+        assert_eq!(files, [std::fs::canonicalize(&dir).unwrap().join("shortcut.jpg").to_string_lossy()]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
 mod kwin;
@@ -92,17 +164,13 @@ fn apply_hidden_startup_state(ui: &AppWindow) {
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use slint::winit_030::WinitWindowAccessor;
 
-    // Keep startup fully tray-only: no visible top-level window/task entry.
     ui.window().hide().ok();
     ui.window().with_winit_window(|window| {
         window.set_visible(false);
     });
 
-    // Slint still creates the window when the event loop starts, and on Wayland
-    // a window can't exist hidden: it sat in the taskbar, never drawn, and
-    // showing it later didn't draw it either (issue #7). Once it exists, show
-    // and hide it in the same turn: on Wayland that makes Slint destroy it, and
-    // the next show creates a fresh window. (On X11 it is created invisible.)
+    // A Wayland window can't exist hidden: it sat in the taskbar undrawn (issue #7).
+    // Show and hide in one turn makes Slint destroy it, the next show makes a fresh one.
     let weak = ui.as_weak();
     let started = slint::spawn_local(async move {
         let Some(ui) = weak.upgrade() else { return };
@@ -143,8 +211,7 @@ pub(crate) fn bring_to_front(ui: &AppWindow) {
     });
 }
 
-/// With no font installed at all, the text library panics deep inside. Say
-/// what is wrong and how to fix it instead.
+/// With no font installed the text library panics deep inside: say how to fix it.
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -160,14 +227,12 @@ fn install_panic_hook() {
     }));
 }
 
-/// Drawn on the CPU there are no blurred shadows or rounded clipping: the UI
-/// draws its stand-ins instead. Each window has its own `Skin`, so each sets it.
-/// (A build has one renderer only, so this is decided at compile time.)
+/// The CPU renderer has no blurred shadows or rounded clipping, so the UI draws stand-ins.
+/// Each window has its own `Skin`, so each sets it.
 pub(crate) fn cpu_drawn() -> bool {
     !cfg!(feature = "opengl")
 }
 
-/// Opens a web page from the About screen in the browser.
 fn open_link(url: &str) {
     if !url.starts_with("https://") {
         return;
@@ -179,13 +244,18 @@ fn open_link(url: &str) {
     }
 }
 
-/// "Open-source licences": the licence of every library Archtoys is built
-/// from (generated at build time by cargo-about), opened in the browser.
+/// The cargo-about licence page, gzipped (243 KB -> 17 KB in the binary), unpacked only here.
 fn open_licenses() {
-    const LICENSES: &str = include_str!("../data/third-party-licenses.html");
+    use std::io::Read;
+    const LICENSES_GZ: &[u8] = include_bytes!("../data/third-party-licenses.html.gz");
+    let mut html = Vec::new();
+    if let Err(err) = flate2::read::GzDecoder::new(LICENSES_GZ).read_to_end(&mut html) {
+        eprintln!("about: couldn't unpack the licence list: {err}");
+        return;
+    }
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let path = dir.join("archtoys-licenses.html");
-    if let Err(err) = std::fs::write(&path, LICENSES) {
+    if let Err(err) = std::fs::write(&path, html) {
         eprintln!("about: couldn't write the licence list: {err}");
         return;
     }
@@ -199,10 +269,11 @@ fn open_licenses() {
 fn main() -> Result<(), slint::PlatformError> {
     install_panic_hook();
     ui_state::big_buffers_go_back();
-    // 12- or 24-hour times, before any other thread runs (setlocale)
+    // before any other thread runs (setlocale)
     ocr::history::init_clock();
     // Text Extractor's helpers for CI and scripts: no window, no tray
-    let args: Vec<String> = std::env::args().collect();
+    let all_args = command_line(std::env::args_os());
+    let args = flags(&all_args);
     if let Some(i) = args.iter().position(|a| a == "--extract-file") {
         let code = match args.get(i + 1) {
             Some(path) => ocr::run_on_file(path),
@@ -251,35 +322,30 @@ fn main() -> Result<(), slint::PlatformError> {
         println!("worst: {worst:.3} ms");
         std::process::exit(0);
     }
+    if args.iter().any(|a| a == "--rename-speed") {
+        let (lines, peak) = rename::speed_report();
+        for (what, ms) in &lines {
+            println!("{ms:>10.3} ms  {what}");
+        }
+        println!("peak memory: {peak} KB");
+        // for bench.sh: the times in microseconds, then the peak memory
+        let us: Vec<String> = lines.iter().map(|(_, ms)| format!("{:.0}", ms * 1000.0)).collect();
+        println!("numbers: {} {peak}", us.join(" "));
+        std::process::exit(0);
+    }
     if args.iter().any(|a| a == "--update") {
         std::process::exit(update::cli(args.iter().any(|a| a == "--dry-run")));
     }
-    let autostart = std::env::args().any(|arg| arg == "--start-hidden" || arg == "--minimized");
-    let pick_now = std::env::args().any(|arg| arg == "--pick");
-    let extract_now = std::env::args().any(|arg| arg == "--extract");
-    let measure_now = std::env::args().any(|arg| arg == "--measure");
-    let screenshot_now = std::env::args().any(|arg| arg == "--screenshot");
-    // Image Resizer from a file manager: `--resize ACTION FILE...`, the files made full paths here
-    // (the running copy has another working folder)
-    let resize_job: Option<(String, Vec<String>)> = args.iter().position(|a| a == "--resize").and_then(|i| {
-        let action = args.get(i + 1)?.clone();
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let files =
-            args[i + 2..].iter().map(|f| std::fs::canonicalize(f).unwrap_or_else(|_| cwd.join(f)).to_string_lossy().to_string()).collect();
-        Some((action, files))
-    });
-    // PowerRename: `--rename FILE...` goes the same way, as the action "rename"
-    let resize_job = resize_job.or_else(|| {
-        let i = args.iter().position(|a| a == "--rename")?;
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let files =
-            args[i + 1..].iter().map(|f| std::fs::canonicalize(f).unwrap_or_else(|_| cwd.join(f)).to_string_lossy().to_string()).collect();
-        Some(("rename".to_string(), files))
-    });
+    let autostart = args.iter().any(|arg| arg == "--start-hidden" || arg == "--minimized");
+    let pick_now = args.iter().any(|arg| arg == "--pick");
+    let extract_now = args.iter().any(|arg| arg == "--extract");
+    let measure_now = args.iter().any(|arg| arg == "--measure");
+    let screenshot_now = args.iter().any(|arg| arg == "--screenshot");
+    let resize_job = menu_job(&all_args, &std::env::current_dir().unwrap_or_default());
 
     let _instance_lock = match single_instance::acquire() {
         single_instance::Lock::TakenByAnother => {
-            // An autostart launch while a copy is running exits quietly.
+            // an autostart launch while a copy runs exits quietly
             if let Some((action, files)) = &resize_job {
                 if let Err(err) = single_instance::send_resize(action, files) {
                     eprintln!("Archtoys is already running, but it didn't answer: {err}");
@@ -304,28 +370,22 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         lock => lock,
     };
-    // the running app (not a CLI tool or a second launch): keep its last
-    // messages for Report a problem
+    // only the running app (not a CLI tool or second launch) keeps messages for Report a problem
     diagnostics::keep_recent_messages();
-    // `archtoys --pick` / `--extract` with no copy running starts in the tray
-    // and picks (or captures text), like the hotkey.
+    // `--pick` and the like with no copy running start in the tray, then act like the hotkey
     let start_hidden = autostart || pick_now || extract_now || measure_now || screenshot_now || resize_job.is_some();
 
     // each picker window opens full screen on its own monitor (freeze.rs)
     slint::BackendSelector::new().backend_name("winit".into()).with_winit_window_attributes_hook(freeze::window_attributes).select()?;
     let ui = AppWindow::new()?;
 
-    // The Wayland app_id / X11 WM_CLASS. It must match archtoys.desktop, or
-    // the desktop can't find our icon and shows a generic one instead.
-    // (Slint doesn't read a SLINT_APP_ID variable; this is the real API, and
-    // it must run after AppWindow::new() and before the window is shown.)
-    // a Flatpak's desktop file is named after its id (flatpak-builder renames it)
+    // app_id / WM_CLASS must match the desktop file or the icon is generic. After new(), before show.
+    // A Flatpak's desktop file is named after its id (flatpak-builder renames it).
     let app_id = sandbox::flatpak_id().unwrap_or_else(|| "archtoys".into());
     if let Err(err) = slint::set_xdg_app_id(app_id.as_str()) {
         eprintln!("app id: couldn't set it: {err:?}");
     }
     ui.global::<Skin>().set_real_shadows(!cpu_drawn());
-    // a hotkey's keys for the keycaps on Home ("Ctrl+Super+C": Ctrl, Super, C)
     ui.global::<Keys>().on_split(|hotkey| {
         let keys: Vec<slint::SharedString> = hotkey_keys(&hotkey).into_iter().map(Into::into).collect();
         slint::ModelRc::new(slint::VecModel::from(keys))
@@ -337,21 +397,19 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let ui_handle = ui.as_weak();
 
-    // The desktop's tray host may start after us (autostart at login): wait for
-    // it instead of giving up, or a hidden start has no way back (issue #7).
-    // The dot starts pink, like the logo, and takes the color once it is shown.
+    // The tray host may start after us (autostart at login): wait, or a hidden start
+    // has no way back (issue #7). The dot is logo pink until a color is shown.
     let tray = tray::AppTray { ui: ui_handle.clone(), dot: (0xff, 0x2e, 0x93), awake: None, awake_screen: true }.assume_sni_available(true);
     match tray.spawn() {
         Ok(handle) => tray::install(handle),
         Err(err) => eprintln!("tray: failed to spawn: {err:?}"),
     }
 
-    // no history yet (or none in the config): a default row, starting with red, never an empty one
+    // no saved history: a default row, never an empty one
     let history_store: HistoryStore = Arc::new(Mutex::new(vec![(229, 57, 53), (203, 182, 172), (85, 85, 85)]));
     ui_state::install_models(&ui);
     editor::install(&ui);
 
-    // The color to show at startup: the last one used, if saved.
     let mut start_color = (203, 182, 172);
     if let Some(cfg) = load_config() {
         apply_config(&ui, &history_store, &cfg);
@@ -359,12 +417,11 @@ fn main() -> Result<(), slint::PlatformError> {
             start_color = (r, g, b);
         }
     }
-    // the history key from the keyring, asked early and off the UI thread (vault.rs)
+    // the keyring's history key, asked early and off the UI thread (vault.rs)
     std::thread::spawn(|| {
         vault::key();
     });
-    // GNOME: is the Archtoys helper running (gnome.rs)? Then captures can
-    // leave the pointer out, the window keeps its place, and so on.
+    // the GNOME helper lets captures leave the pointer out, the window keep its place
     gnome::startup();
     {
         let desktop = ui.global::<Desktop>();
@@ -441,8 +498,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // --- Global hotkeys: one per toy. A toy's hotkey also switches the
-    // window to that toy. ---
+    // --- Global hotkeys ---
     let trigger: hotkey::Trigger = {
         let ui_weak = Mutex::new(ui_handle.clone());
         let history = history_store.clone();
@@ -473,15 +529,13 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         })
     };
-    // the Screenshot to clipboard Micro-toy (ignored while it's switched off)
+    // ignored while the Micro-toy is switched off
     let screenshot_trigger: hotkey::Trigger = {
         let ui_weak = Mutex::new(ui_handle.clone());
         Arc::new(move || {
             let _ = ui_weak.lock().unwrap().upgrade_in_event_loop(|ui| ocr::capture::start_screenshot(&ui));
         })
     };
-    // Shows who owns the shortcut. When the desktop does, the settings show
-    // the desktop's real shortcut and a button to change it there.
     let on_status: hotkey::StatusCallback = {
         let ui_weak = Mutex::new(ui_handle.clone());
         Arc::new(move |status: HotkeyStatus| {
@@ -543,7 +597,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ];
     let (hotkey_service, hotkey_texts) = HotkeyService::start(shortcuts, on_status);
 
-    // Later launches ask this copy to show itself, or to pick (`--pick`).
+    // later launches ask this copy to show itself, or to pick (`--pick`)
     let show: hotkey::Trigger = {
         let ui_weak = Mutex::new(ui_handle.clone());
         Arc::new(move || {
@@ -573,11 +627,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 "awake-add" => awake::tray_add(value),
                 "awake-stop" => awake::tray_stop(),
                 "awake-screen" => awake::tray_screen(value != 0),
+                // GNOME helper: the Caffeine extension is installed (1) or not (0)
+                "caffeine" => awake::caffeine_seen(value != 0),
                 "quit" => {
                     slint::quit_event_loop().ok();
                 }
                 "hello" => {
                     tray::resend();
+                    awake::send_tile();
                     zones::sync_desktop();
                     if kwin::available() {
                         if let Err(err) = kwin::remember_main_window() {
@@ -693,7 +750,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // --- GNOME: the helper's card and Settings row (v0.9.4) ---
+    // --- GNOME helper: its card and Settings row ---
     let (g_ui, g_history) = (ui_handle.clone(), history_store.clone());
     ui.global::<Desktop>().on_turn_on(move || {
         let Some(ui) = g_ui.upgrade() else { return };
@@ -723,7 +780,7 @@ fn main() -> Result<(), slint::PlatformError> {
         persist_config(&ui, &g_history);
     });
 
-    // --- The frame (v0.7.0): the sidebar, pages ---
+    // --- The frame: sidebar, pages ---
     let w_ui = ui_handle.clone();
     ui.on_window_move(move || {
         if let Some(ui) = w_ui.upgrade() {
@@ -777,7 +834,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let report_ui = ui_handle.clone();
     ui.on_report_problem(move || {
-        // the screens and scales, for the report (no screen names)
+        // no screen names in the report
         let screens = report_ui
             .upgrade()
             .map(|ui| {
@@ -811,8 +868,6 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // If "Minimize to tray on close" is enabled, hide the window and keep the
-    // event loop alive (tray stays). Otherwise, persist config and quit.
     let ui_close = ui_handle.clone();
     let close_history = history_store.clone();
     ui.window().on_close_requested(move || {
@@ -827,8 +882,7 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::CloseRequestResponse::HideWindow
     });
 
-    // KDE Wayland: KWin puts the window back where it was (kwin.rs); GNOME
-    // Wayland: the helper does
+    // on Wayland KWin (or the GNOME helper) puts the window back where it was
     if kwin::available() {
         if let Err(err) = kwin::remember_main_window() {
             eprintln!("window: the desktop can't put the window back where it was ({err})");
@@ -840,8 +894,7 @@ fn main() -> Result<(), slint::PlatformError> {
         zones::refresh_when_shown(&ui);
     }
 
-    // reopened on Text Extractor (its history and engine) or Home (the latest
-    // text), once the window is up
+    // reopened on Text Extractor or Home: load its text once the window is up
     let late_ui = ui_handle.clone();
     slint::Timer::single_shot(Duration::from_secs(1), move || {
         if let Some(ui) = late_ui.upgrade() {
@@ -857,7 +910,7 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::Timer::single_shot(Duration::from_secs(3), ui_state::return_free_memory);
 
     let result = slint::run_event_loop_until_quit();
-    // Quit from the tray: save the window size (and everything else) too.
+    // quit from the tray: save the window size too
     persist_config(&ui, &history_store);
     drop(hotkey_service);
     result

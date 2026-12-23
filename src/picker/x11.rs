@@ -1,11 +1,6 @@
-//! X11 picker: live preview + magnifier that follows the cursor.
-//!
-//! Each frame we ask the X server for only the 11×11 pixels around the
-//! cursor (instead of capturing the whole screen), which also works on every
-//! monitor, because the root window spans all of them. The screen is only
-//! redrawn when something actually changed. The preview stays on the
-//! cursor's monitor (RandR). The arrow keys move the pointer one pixel and
-//! Enter picks; only those keys are taken from other apps while picking.
+//! X11 live picker. Each frame reads only the 11×11 pixels around the cursor from the root
+//! window (which spans every monitor) and redraws only on change. While picking only the arrow
+//! keys, Enter and Esc are taken from other apps.
 
 use super::{
     center_rgb, finish_picker, frozen, magnifier_image, preview_text, show_hover, PickOutcome, PickerContext, MAGNIFIER_RADIUS,
@@ -28,7 +23,7 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::{CURRENT_TIME, NONE};
 
-/// The overlay's smallest size (it gets wider for long values).
+/// It gets wider for long values.
 const OVERLAY_WIDTH: i32 = 126;
 const OVERLAY_OFFSET_X: i32 = 20;
 const OVERLAY_OFFSET_Y: i32 = 20;
@@ -38,7 +33,7 @@ thread_local! {
     static PICKER_SHIELD: RefCell<Option<PickerShieldWindow>> = const { RefCell::new(None) };
 }
 
-/// Hides and drops the overlay and shield windows. UI thread only.
+/// UI thread only.
 pub(super) fn release_windows() {
     PICKER_OVERLAY.with(|slot| {
         if let Some(overlay) = slot.borrow_mut().take() {
@@ -89,22 +84,20 @@ fn show_shield() {
     });
 }
 
-/// Keeps other apps from receiving clicks (and the arrow keys and Enter)
-/// while picking.
+/// Keeps clicks, the arrow keys and Enter from other apps while picking.
 struct PointerGrab {
     conn: RustConnection,
     root: Window,
-    /// Key codes: left, up, right, down, Enter, keypad Enter, Esc.
+    /// left, up, right, down, Enter, keypad Enter, Esc
     keys: [Option<u8>; 7],
 }
 
-/// What happened since the last frame.
 #[derive(Default)]
 struct Input {
     left: bool,
     right: bool,
     enter: bool,
-    /// the wheel's notches (up +1, down -1), and the middle button (the zoom back to its default)
+    /// wheel notches (up +1, down -1), and the middle button resets it
     zoom: i32,
     zoom_reset: bool,
     escape: bool,
@@ -142,12 +135,11 @@ impl PointerGrab {
         }
         // Esc too: polling whether it's held missed a quick tap, and the pick went on
         let keys = [XK_LEFT, XK_UP, XK_RIGHT, XK_DOWN, XK_RETURN, XK_KP_ENTER, XK_ESCAPE].map(|sym| keycode_of(&conn, sym));
-        // Also with Caps Lock / Num Lock on. A key another app already grabbed
-        // just stays with that app (the error is ignored).
+        // with Caps Lock / Num Lock too. A key another app grabbed stays with it (error ignored).
         let locks = [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2];
         for key in keys.iter().flatten() {
             for mods in locks {
-                // with Shift too: Shift and an arrow moves ten pixels (v0.7.4)
+                // Shift and an arrow moves ten pixels
                 for shift in [ModMask::from(0u16), ModMask::SHIFT] {
                     let _ = conn.grab_key(false, root, mods | shift, *key, GrabMode::ASYNC, GrabMode::ASYNC);
                 }
@@ -159,9 +151,7 @@ impl PointerGrab {
 }
 
 impl PointerGrab {
-    /// Button and key presses delivered to the grab since the last call.
-    /// Unlike polling the button state, this never misses a click, however
-    /// short (e.g. a touchpad tap). A held arrow key repeats.
+    /// Unlike polling the button state, never misses a click however short (a touchpad tap).
     fn input(&self) -> Input {
         let mut input = Input::default();
         while let Ok(Some(event)) = self.conn.poll_for_event() {
@@ -192,8 +182,7 @@ impl PointerGrab {
         input
     }
 
-    /// Moves the pointer by (dx, dy) pixels and waits until the X server has
-    /// done it, so the next pointer query sees the new position.
+    /// Waits for the X server so the next pointer query sees the new position.
     fn nudge(&self, dx: i32, dy: i32) {
         let _ = self.conn.warp_pointer(NONE, NONE, 0, 0, 0, 0, dx as i16, dy as i16);
         if let Ok(cookie) = self.conn.get_input_focus() {
@@ -210,16 +199,14 @@ impl Drop for PointerGrab {
     }
 }
 
-/// Reads pixels from the X server.
 struct Sampler {
     conn: RustConnection,
     root: Window,
     width: i32,
     height: i32,
     lsb_first: bool,
-    /// The key code of Esc on this keyboard layout, if it has one.
     escape: Option<u8>,
-    /// The monitors (x, y, width, height), in root window pixels.
+    /// (x, y, width, height) in root window pixels
     monitors: Vec<Monitor>,
 }
 
@@ -241,8 +228,7 @@ impl Sampler {
         Ok(Self { conn, root, width, height, lsb_first, escape, monitors })
     }
 
-    /// Is Esc held down right now? Asked every frame instead of grabbing the
-    /// keyboard, so the rest of the desktop keeps working while picking.
+    /// Asked every frame instead of grabbing the keyboard, so the desktop keeps working while picking.
     fn escape_down(&self) -> bool {
         let Some(code) = self.escape else { return false };
         self.conn
@@ -252,7 +238,7 @@ impl Sampler {
             .is_some_and(|keymap| keymap.keys[usize::from(code / 8)] & (1 << (code % 8)) != 0)
     }
 
-    /// Cursor position and whether the left / right buttons are down.
+    /// (x, y, left down, right down)
     fn pointer(&self) -> Result<(i32, i32, bool, bool), String> {
         let reply = self
             .conn
@@ -269,7 +255,7 @@ impl Sampler {
         ))
     }
 
-    /// RGBA of a rectangle fully inside the screen.
+    /// Must be fully inside the screen.
     fn rect(&self, x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
         let reply = self
             .conn
@@ -280,7 +266,7 @@ impl Sampler {
         zpixmap32_to_rgba(&reply.data, (w * h) as usize, self.lsb_first)
     }
 
-    /// RGBA of the (2r+1)² area around (cx, cy); black outside the screen.
+    /// The (2r+1)² RGBA area, black outside the screen.
     fn area(&self, cx: i32, cy: i32, radius: i32) -> Result<Vec<u8>, String> {
         let size = 2 * radius + 1;
         let x0 = (cx - radius).max(0);
@@ -311,7 +297,7 @@ impl Sampler {
 
 const XK_ESCAPE: u32 = 0xff1b;
 
-/// The active monitors from RandR; empty if the server can't tell.
+/// Empty if the server can't tell.
 fn monitors(conn: &RustConnection, root: Window) -> Vec<Monitor> {
     let Some(reply) = conn.randr_get_monitors(root, true).ok().and_then(|c| c.reply().ok()) else {
         return vec![];
@@ -324,8 +310,7 @@ fn monitors(conn: &RustConnection, root: Window) -> Vec<Monitor> {
         .collect()
 }
 
-/// The monitor the point is on (the smallest, if they overlap); the nearest
-/// one if it's in a gap; the whole screen if there's no monitor list.
+/// The smallest if they overlap, the nearest in a gap, the whole screen with no monitor list.
 fn monitor_at(monitors: &[Monitor], x: i32, y: i32, screen: Monitor) -> Monitor {
     let distance = |&(mx, my, mw, mh): &Monitor| {
         let dx = (mx - x).max(x - (mx + mw - 1)).max(0);
@@ -335,7 +320,6 @@ fn monitor_at(monitors: &[Monitor], x: i32, y: i32, screen: Monitor) -> Monitor 
     monitors.iter().copied().min_by_key(distance).unwrap_or(screen)
 }
 
-/// The key code that types `keysym` (for example Esc) on the current layout.
 fn keycode_of(conn: &RustConnection, keysym: u32) -> Option<u8> {
     let setup = conn.setup();
     let (first, last) = (setup.min_keycode, setup.max_keycode);
@@ -361,8 +345,7 @@ fn zpixmap32_to_rgba(data: &[u8], pixels: usize, lsb_first: bool) -> Result<Vec<
     Ok(out)
 }
 
-/// Where the overlay (w × h) goes for the cursor at (x, y): beside it, on the
-/// other side near the edges of the cursor's monitor, never across them.
+/// Beside the cursor, flipped near its monitor's edges, never across them.
 fn overlay_position(x: i32, y: i32, w: i32, h: i32, (mx, my, mw, mh): Monitor) -> (i32, i32) {
     let mut pos_x = x + OVERLAY_OFFSET_X;
     let mut pos_y = y + OVERLAY_OFFSET_Y;
@@ -375,7 +358,7 @@ fn overlay_position(x: i32, y: i32, w: i32, h: i32, (mx, my, mw, mh): Monitor) -
     (pos_x.clamp(mx, (mx + mw - w).max(mx)), pos_y.clamp(my, (my + mh - h).max(my)))
 }
 
-/// Live X11 picking. Call on the UI thread.
+/// UI thread only.
 pub(super) fn start(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore, context: PickerContext) {
     let overlay_weak = match ensure_overlay() {
         Ok(weak) => weak,
@@ -385,7 +368,7 @@ pub(super) fn start(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore
             return;
         }
     };
-    // the preview card in the app's theme (each window has its own Skin)
+    // each window has its own Skin
     if let (Some(overlay), Some(ui)) = (overlay_weak.upgrade(), ui_weak.upgrade()) {
         overlay.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
     }
@@ -407,13 +390,11 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
     let screen = (0, 0, sampler.width, sampler.height);
     let monitors = Arc::new(sampler.monitors.clone());
 
-    // Ignore a button that is still held from the click that started picking.
+    // ignore a button still held from the click that started picking
     let (_, _, mut prev_left, mut prev_right) = sampler.pointer()?;
     let mut last: Option<(i32, i32, Vec<u8>)> = None;
 
-    // The newest hover state, and whether the UI already has an update
-    // queued. If the UI is busy we just replace the data instead of queuing
-    // another update, so updates can't pile up and lag behind the mouse.
+    // a busy UI gets its queued update's data replaced, so updates can't pile up and lag
     type Hover = (crate::color::Rgb, Vec<u8>, i32, i32); // color, pixels, cursor x, y
     let newest: Arc<Mutex<Option<Hover>>> = Arc::new(Mutex::new(None));
     let queued = Arc::new(AtomicBool::new(false));
@@ -422,8 +403,7 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
         if PICKER_CANCELLED.load(Ordering::SeqCst) {
             return Ok(PickOutcome::Cancelled);
         }
-        // Clicks and keys: events from the grab (reliable), plus the button
-        // and Esc state as a backup in case the grab failed.
+        // grab events are reliable, the button and Esc state are a backup if the grab failed
         let input = grab.as_ref().map(|g| g.input()).unwrap_or_default();
         if input.escape || sampler.escape_down() {
             return Ok(PickOutcome::Cancelled);
@@ -444,7 +424,6 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
         }
         prev_left = left;
         prev_right = right;
-        // the wheel zooms the magnifier, the middle button sets it back
         let zoomed = input.zoom != 0 || input.zoom_reset;
         if input.zoom_reset {
             super::set_zoom(0);
@@ -453,7 +432,6 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
             super::step_zoom(input.zoom);
         }
 
-        // Redraw only when the position, the pixels or the zoom changed.
         let changed = zoomed || last.as_ref().map(|(lx, ly, la)| *lx != x || *ly != y || *la != area).unwrap_or(true);
         if changed {
             *newest.lock().unwrap() = Some((rgb, area.clone(), x, y));
@@ -485,7 +463,7 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
                     overlay.set_preview_hex(preview_text(rgb));
                     overlay.set_preview_name(crate::names::display_name(rgb).into());
                     let scale = overlay.window().scale_factor();
-                    // the overlay is wider for long values (logical size, so it's right before the first draw too)
+                    // logical size, so it's right before the first draw too
                     let w = (overlay.get_card_width() * scale).ceil() as i32;
                     let h = (overlay.get_card_height() * scale).ceil() as i32;
                     let monitor = monitor_at(&monitors, x, y, screen);
@@ -501,8 +479,7 @@ fn run_live(ui_weak: &slint::Weak<AppWindow>, overlay_weak: &slint::Weak<PickerO
     }
 }
 
-/// Freeze-frame picking on X11 (only with ARCHTOYS_PICKER=freeze; mainly
-/// for testing the Wayland picker on an X11 machine).
+/// Only with ARCHTOYS_PICKER=freeze, to test the Wayland picker on X11.
 pub(super) fn start_freeze(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore, context: PickerContext, hid_window: bool) {
     thread::spawn(move || {
         if hid_window {
@@ -523,11 +500,7 @@ pub(super) fn start_freeze(ui_weak: slint::Weak<AppWindow>, history_store: Histo
     });
 }
 
-/// Saves the whole screen as a temporary PNG, like the portal does on Wayland.
-/// The whole screen, straight from the X server. Before v1.0.2 it went through
-/// a PNG in /tmp and back (9 ms at 1080p, 34 ms at 4K, one copy more, and the
-/// screen in a file for a moment): that's only Wayland's way, where the portal
-/// hands over a file.
+/// Straight from the X server, in memory. A PNG in /tmp cost 9 to 34 ms and put the screen in a file.
 pub(super) fn capture_screen() -> Result<crate::freeze::Screenshot, String> {
     let sampler = Sampler::connect()?;
     let rgba = sampler.rect(0, 0, sampler.width, sampler.height)?;
@@ -540,9 +513,7 @@ mod tests {
 
     #[test]
     fn the_screen_never_goes_through_a_file_on_x11() {
-        // v1.0.2: capture_screen hands the pixels over in memory. A PNG in /tmp
-        // and back cost 9 to 34 ms a capture and wrote the screen to a file.
-        // (The words are split so this test doesn't find itself.)
+        // the words are split so this test doesn't find itself
         let (save, load) = (["save", "_buffer"].concat(), ["load", "_png"].concat());
         for src in [include_str!("x11.rs"), include_str!("mod.rs")] {
             assert!(!src.contains(&save) && !src.contains(&load));
@@ -567,27 +538,25 @@ mod tests {
 
     #[test]
     fn overlay_stays_on_the_cursors_monitor() {
-        // a 1920x1080 monitor left of a 2560x1440 one, bottom-aligned (gap above the left one)
+        // 1920x1080 left of 2560x1440, bottom-aligned (gap above the left one)
         let monitors = [(0, 360, 1920, 1080), (1920, 0, 2560, 1440)];
         let screen = (0, 0, 4480, 1440);
-        // right edge of the left monitor: flips left instead of spilling onto the right one
+        // flips left instead of spilling onto the right monitor
         let m = monitor_at(&monitors, 1910, 800, screen);
         assert_eq!(m, monitors[0]);
         assert_eq!(overlay_position(1910, 800, 126, 158, m), (1910 - 126 - 20, 820));
-        // just across the edge it sits on the right monitor
         let m = monitor_at(&monitors, 1920, 800, screen);
         assert_eq!(m, monitors[1]);
         assert_eq!(overlay_position(1920, 800, 126, 158, m), (1940, 820));
-        // top of the left monitor: below the cursor, never up in the gap
+        // below the cursor, never up in the gap
         let m = monitor_at(&monitors, 500, 365, screen);
         assert_eq!(overlay_position(500, 365, 126, 158, m), (520, 385));
-        // in the gap (pointer can't really go there): the nearest monitor
+        // in the gap: the nearest monitor
         assert_eq!(monitor_at(&monitors, 500, 100, screen), monitors[0]);
-        // a wide overlay (long value) at the left edge of the right monitor
         assert_eq!(overlay_position(1925, 1430, 200, 158, monitors[1]), (1945, 1430 - 158 - 20));
-        // no monitor list: the whole screen
         assert_eq!(monitor_at(&[], 5, 5, screen), screen);
-        // a monitor spanning both (Xvfb keeps one for its whole screen): the smaller one wins
+        // Xvfb keeps a monitor for its whole screen: the smaller one wins
+
         let with_whole = [screen, monitors[0], monitors[1]];
         assert_eq!(monitor_at(&with_whole, 1910, 800, screen), monitors[0]);
         assert_eq!(monitor_at(&with_whole, 1920, 800, screen), monitors[1]);

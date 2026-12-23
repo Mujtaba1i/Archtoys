@@ -1,6 +1,5 @@
-//! How this copy of Archtoys was installed (v0.8.1), for the updater and the
-//! "Report a problem" issue: the system's own package manager is asked which
-//! package owns the running file, so it's never a guess from the path.
+//! How this copy was installed, for the updater and the issue report: the package
+//! manager is asked who owns the running file, never a guess from the path.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,11 +11,11 @@ pub enum Installed {
     Aur(String),
     /// From the AUR, the ready-made build (`archtoys-bin`)
     AurBin,
-    /// An RPM (Fedora, from COPR)
+    /// An RPM from COPR (Fedora, and openSUSE since v1.2.0: see `on_suse`)
     Rpm,
     /// The .deb from the release page
     Deb,
-    /// The .deb from the APT repository (v0.9.0): apt updates it
+    /// The .deb from the APT repository: apt updates it
     Apt,
     /// The AppImage: the file to replace when updating
     AppImage(PathBuf),
@@ -31,6 +30,7 @@ impl Installed {
         match self {
             Installed::Aur(name) => format!("AUR ({name})"),
             Installed::AurBin => "AUR (archtoys-bin)".into(),
+            Installed::Rpm if on_suse() => "RPM (openSUSE COPR)".into(),
             Installed::Rpm => "RPM (Fedora COPR)".into(),
             Installed::Deb => ".deb".into(),
             Installed::Apt => "APT repository".into(),
@@ -45,6 +45,13 @@ impl Installed {
 pub fn installed() -> &'static Installed {
     static FOUND: OnceLock<Installed> = OnceLock::new();
     FOUND.get_or_init(detect)
+}
+
+/// openSUSE Tumbleweed or Leap (v1.2.0): an RPM there updates with zypper,
+/// not dnf. Read from /etc/os-release the way Text Extractor's installer reads it.
+pub fn on_suse() -> bool {
+    static SUSE: OnceLock<bool> = OnceLock::new();
+    *SUSE.get_or_init(|| matches!(crate::ocr::install::detect(), crate::ocr::install::Distro::Suse(_)))
 }
 
 fn detect() -> Installed {
@@ -84,7 +91,6 @@ fn from_pacman(name: &str) -> Installed {
     }
 }
 
-/// The APT repository's address.
 pub const APT_REPO: &str = "mujtaba1i.github.io/archtoys-apt";
 
 /// Is the APT repository in apt's sources (one-line or deb822 files)?
@@ -140,5 +146,15 @@ mod tests {
         assert_eq!(Installed::AurBin.label(), "AUR (archtoys-bin)");
         assert_eq!(Installed::Deb.label(), ".deb");
         assert_eq!(Installed::Other.label(), "tarball or built from source");
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    #[test]
+    fn package_queries_survive_garbage() {
+        for t in crate::hunt::texts() {
+            let _ = (super::lists_repo(&t), super::from_dpkg(&t));
+        }
     }
 }

@@ -1,17 +1,6 @@
-//! Text Extractor's history and pictures, encrypted on disk (v1.0.0).
-//!
-//! A random key, made once, lives in the desktop's keyring (GNOME Keyring or
-//! KDE Wallet, through the Secret Service on D-Bus), which unlocks when the
-//! user logs in. Each file is sealed with ChaCha20-Poly1305 and a fresh
-//! nonce: "ATV1", the 12-byte nonce, then the sealed bytes.
-//!
-//! What it protects: the files when the disk, a backup or a synced folder
-//! leaves the user's hands. Not other apps running as the user, which can
-//! ask the keyring too (GNOME's without asking): an accepted risk.
-//!
-//! No keyring (or a locked one): no key, and nothing is written. Text
-//! Extractor then keeps its history in memory only, and never writes over a
-//! file it couldn't open.
+//! Text Extractor's history and pictures, sealed with ChaCha20-Poly1305 ("ATV1", 12-byte nonce, sealed bytes).
+//! The key lives in the desktop keyring. It protects files that leave the user's hands, not against the user's other apps.
+//! No keyring or a locked one: nothing is written and the history stays in memory.
 
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
@@ -23,8 +12,7 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 const MAGIC: &[u8; 4] = b"ATV1";
 const SERVICE: &str = "org.freedesktop.secrets";
 
-/// The key, once asked of the keyring (None: no keyring, or it's locked).
-/// The first call asks (a few milliseconds); start it early on another thread.
+/// None: no keyring, or it's locked. The first call takes a few milliseconds, so start it early on another thread.
 pub fn key() -> Option<&'static [u8; 32]> {
     static KEY: OnceLock<Option<[u8; 32]>> = OnceLock::new();
     KEY.get_or_init(|| {
@@ -41,7 +29,6 @@ pub fn key() -> Option<&'static [u8; 32]> {
     .as_ref()
 }
 
-/// Seals `plain` with the key.
 pub fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     let nonce = random::<12>()?;
     let cipher = ChaCha20Poly1305::new(&Key::from(*key));
@@ -53,7 +40,7 @@ pub fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Opens what `seal` made. Err: another key, or the file was changed or cut.
+/// Err: another key, or the file was changed or cut.
 pub fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, String> {
     if sealed.len() < 16 + 16 || &sealed[..4] != MAGIC {
         return Err("not an Archtoys file".into());
@@ -63,7 +50,7 @@ pub fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, String> {
     cipher.decrypt(&nonce, &sealed[16..]).map_err(|_| "it doesn't open with this key".to_string())
 }
 
-/// Writes `plain` sealed, through a temporary file (a crash leaves the old one).
+/// Through a temporary file, so a crash leaves the old one.
 pub fn write(path: &std::path::Path, plain: &[u8]) -> Result<(), String> {
     write_with(key().ok_or("no key")?, path, plain)
 }
@@ -101,9 +88,7 @@ fn attributes() -> HashMap<&'static str, &'static str> {
     HashMap::from([("application", "archtoys"), ("purpose", "text-history-key")])
 }
 
-/// The key from the keyring, made and stored there the first time. Never
-/// asks the user (a locked keyring counts as none: no unlock dialog popping
-/// up behind a capture).
+/// Made and stored the first time. A locked keyring counts as none, so no unlock dialog pops up behind a capture.
 fn keyring_key() -> Result<[u8; 32], String> {
     let conn = Connection::session().map_err(|e| e.to_string())?;
     let service = Proxy::new(&conn, SERVICE, "/org/freedesktop/secrets", "org.freedesktop.Secret.Service").map_err(|e| e.to_string())?;
@@ -164,12 +149,25 @@ mod tests {
 
     #[test]
     fn history_sealed_by_chacha20poly1305_0_10_still_opens() {
-        // sealed by Archtoys 1.0.2 (chacha20poly1305 0.10), so a newer crate
-        // never locks anyone out of their history. The key is worked out, not
-        // written down: CodeQL flags a key written in the code
+        // sealed by Archtoys 1.0.2 (chacha20poly1305 0.10): a newer crate must never lock anyone out.
+        // The key is computed because CodeQL flags a key written in the code
         let key: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
         let hex = "41545631803be9ce459ef66c010e6b457bbf656790f19f55b29a835f9c8ad749bfc54c5d3979db30ee988655e92ff62a50e876b0173b571ee1fa6efb1884cf828c7523210ebfcd2e9bfd02cf0e";
         let sealed: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
         assert_eq!(open(&key, &sealed).unwrap(), b"[{\"text\":\"Saved with chacha20poly1305 0.10\"}]");
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    #[test]
+    fn a_damaged_sealed_file_is_an_error_not_a_crash() {
+        let key = [7u8; 32];
+        for bytes in crate::hunt::files() {
+            assert!(super::open(&key, &bytes).is_err());
+            let mut b = b"ATV1".to_vec();
+            b.extend(&bytes);
+            assert!(super::open(&key, &b).is_err());
+        }
     }
 }

@@ -1,6 +1,5 @@
-//! The fonts on this computer, as fontconfig lists them (every desktop has
-//! it): one Regular and one Bold file per family. They're compared every time,
-//! with no download: most text on a screen is in one of them.
+//! The installed fonts via fontconfig, one Regular and one Bold per family.
+//! Always compared, no download needed: most screen text is in one of them.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -8,7 +7,7 @@ use std::process::Command;
 pub(crate) struct LocalFont {
     pub family: String,
     pub path: PathBuf,
-    /// this file is the family's Bold (a variable font draws Bold from its axis instead)
+    /// a variable font draws Bold from its axis instead
     pub bold: bool,
 }
 
@@ -19,8 +18,7 @@ pub(crate) fn fonts() -> Vec<LocalFont> {
     parse(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// fc-list's lines ("/path/Font.ttf: Family,Other:style=Bold,Fett") → one
-/// Regular and one Bold per family; italics, other weights and bitmap files left out.
+/// fc-list lines ("/path/Font.ttf: Family,Other:style=Bold,Fett"). Italics, other weights and bitmaps are left out.
 fn parse(text: &str) -> Vec<LocalFont> {
     let mut lines: Vec<&str> = text.lines().collect();
     lines.sort_unstable();
@@ -46,9 +44,7 @@ fn parse(text: &str) -> Vec<LocalFont> {
     out
 }
 
-/// Noto families made for another script (Noto Sans Arabic, Noto Sans CJK,
-/// Noto Sans Math...) carry a copy of Noto Sans's Latin letters: they'd only
-/// crowd the guesses. The Latin ones stay.
+/// Noto families for other scripts (Arabic, CJK, Math...) copy Noto Sans's Latin letters and would only crowd the guesses.
 pub(crate) fn other_script(family: &str) -> bool {
     let f = family.to_lowercase();
     const LATIN_NOTO: &[&str] = &["noto sans", "noto serif", "noto sans mono", "noto mono", "noto sans display", "noto serif display"];
@@ -73,7 +69,6 @@ mod tests {
         names.sort();
         assert_eq!(names, vec![("DejaVu Sans".into(), false), ("DejaVu Sans".into(), true), ("Noto Sans".into(), false)]);
         assert_eq!(fonts.iter().find(|f| f.family == "Noto Sans").unwrap().path, PathBuf::from("/f/Noto.ttf"));
-        // Noto for other scripts is left out, Noto for Latin stays
         assert!(other_script("Noto Sans Math") && other_script("Noto Sans CJK JP") && !other_script("Noto Sans Mono"));
     }
 }

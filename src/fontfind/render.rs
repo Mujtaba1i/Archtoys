@@ -1,18 +1,14 @@
-//! Text drawn in a font file the way a screen draws it (hinted, gray), so it
-//! can be compared with the selection. swash (already used by Slint) does the
-//! drawing. Bold comes from the font's weight axis when it has one.
+//! Text drawn in a font file in gray like a screen draws it, to compare with the selection.
+//! swash (already used by Slint) draws it. Bold comes from the weight axis when there is one.
 
 use image::GrayImage;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
 use swash::FontRef;
 
-/// One font, loaded once and drawn many times.
 pub(crate) struct Face {
     data: Vec<u8>,
-    /// the font's weight axis set to Regular (400) and to Bold (700), when it
-    /// has one: a variable font's default isn't always Regular (Montserrat's
-    /// and Raleway's is their thinnest)
+    /// weight axis at 400 and 700: a variable font's default isn't always Regular (Montserrat's is its thinnest)
     regular_coord: Option<Vec<i16>>,
     bold_coord: Option<Vec<i16>>,
 }
@@ -21,7 +17,7 @@ impl Face {
     pub(crate) fn open(path: &std::path::Path) -> Option<Face> {
         let data = std::fs::read(path).ok()?;
         let font = FontRef::from_index(&data, 0)?;
-        // a font without Latin letters isn't one the text could be in
+        // no Latin letters: the text can't be in this font
         let charmap = font.charmap();
         if "aeoAEO".chars().any(|c| charmap.map(c) == 0) {
             return None;
@@ -40,7 +36,7 @@ impl Face {
         self.bold_coord.is_some()
     }
 
-    /// `text` drawn at `px` pixels per em, dark on white, with a 2 px margin.
+    /// Dark on white at `px` pixels per em, with a 2 px margin.
     pub(crate) fn draw(&self, text: &str, px: f32, bold: bool) -> Option<GrayImage> {
         let font = FontRef::from_index(&self.data, 0)?;
         let none: Vec<i16> = Vec::new();

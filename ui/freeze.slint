@@ -1,14 +1,10 @@
-// The windows over the screen while picking or capturing (v0.7.4: moved out
-// of app.slint): the X11 live picker's overlay and shield, and the frozen
-// screen (freeze.rs in Rust), one window per monitor, with an overlay per
-// toy: the Color Picker's magnifier and value, Text Extractor's selection and
-// toolbar.
+// The windows over the screen while picking or capturing: the X11 live picker's overlay and
+// shield, and the frozen screen (freeze.rs), one window per monitor, with each toy's overlay.
 import { Skin, RingGlow } from "common.slint";
 import { RulerOverlay, RulerBar, RulerLabel } from "ruler.slint";
 
-// --- Pixel magnifier: 11x11 pixels shown `zoom` times larger (16 at first;
-// the scroll wheel changes it while picking), a line between them, the center
-// pixel outlined (mockup 17) ---
+// --- Pixel magnifier: 11x11 pixels `zoom` times larger (the wheel changes it), lines
+// between them, the center pixel outlined (mockup 17) ---
 component Magnifier inherits Rectangle {
     in property <image> source;
     in property <int> zoom: 16;
@@ -228,10 +224,6 @@ export component PickerShieldWindow inherits Window {
     }
 }
 
-// --- Freeze-frame picker: one window per monitor, each showing its part of
-// the screenshot; you pick from it ---
-// No fixed width/height here: `width: 1px` would shrink the *contents* to
-// one pixel even though the window itself is fullscreen.
 // A word Text Extractor found, in the capture window's own coordinates.
 export struct TextBox {
     x: length,
@@ -378,6 +370,8 @@ component HintToast inherits Rectangle {
     }
 }
 
+// Freeze-frame picker: one window per monitor, each showing its part of the screenshot.
+// No fixed width/height: `width: 1px` would shrink the contents, not the fullscreen window.
 export component FreezePickerWindow inherits Window {
     full-screen: true;
     no-frame: true;
@@ -406,7 +400,7 @@ export component FreezePickerWindow inherits Window {
     in-out property <length> cursor-y: -1000px;
     // the arrow keys moved the pick point (the mouse pointer stays where it is)
     in-out property <bool> marker: false;
-    // --- Text Extractor's capture (v0.7.0): drag a rectangle over text ---
+    // --- Text Extractor's capture: drag a rectangle over text ---
     in property <bool> text-mode: false;
     // reading the text (Tesseract is running)
     in property <bool> busy: false;
@@ -414,7 +408,7 @@ export component FreezePickerWindow inherits Window {
     // the Screenshot to clipboard Micro-toy: letting go copies the area at
     // once, nothing else (no moving the box with Shift or the arrows, no Enter)
     in property <bool> quick-copy: false;
-    // Find font (v0.7.5): offered when the reading is sure enough, else why not
+    // Find font: offered when the reading is sure enough, else why not
     in property <bool> font-ok: true;
     in property <string> font-why;
     // a short message after the reading ("Downloading better French data…"), "" for none
@@ -443,7 +437,7 @@ export component FreezePickerWindow inherits Window {
     callback region-started();
     callback region-done(length, length, length, length);
 
-    // --- The Screen Ruler (v0.7.4): its overlay and toolbar (ruler/ in Rust) ---
+    // --- The Screen Ruler: its overlay and toolbar (ruler/ in Rust) ---
     in property <bool> ruler-mode: false;
     // 0 Bounds, 1 Spacing, 2 Horizontal, 3 Vertical
     in property <int> ruler-tool: 1;
@@ -461,8 +455,8 @@ export component FreezePickerWindow inherits Window {
     callback ruler-keep();
     // the box being dragged or moved (Bounds); `done` once let go
     callback ruler-box(length, length, length, length, bool);
-    // a press on a kept box (Bounds): Rust makes it the one being edited and
-    // puts it in sel-x/y/w/h; false when no kept box is there (v1.0.0, issue #56)
+    // a press on a kept box (Bounds): Rust makes it the edited one, in sel-x/y/w/h.
+    // false: no kept box there (issue #56)
     callback ruler-grab(length, length) -> bool;
     // editing the box after it was drawn: 0 drawing a new one, 1 moving it,
     // 2 to 9 resizing it by a handle (handle + 2: 0 top left, then clockwise)

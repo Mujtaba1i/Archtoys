@@ -1,5 +1,4 @@
-// Settings and About (v0.7.4: moved out of app.slint): every toy's settings
-// and the App's, wherever Settings is opened from (v1.0.0).
+// Settings and About: every toy's settings and the app's, wherever Settings is opened from.
 // Everything it shows and changes belongs to AppWindow, bound below.
 import { ScrollView, AboutSlint } from "std-widgets.slint";
 import { Resizer } from "resize.slint";
@@ -9,6 +8,7 @@ import { Skin, HeaderButton, PillButton, Switch, Segmented, SettingCard, Setting
 import { FontFinder } from "text.slint";
 import { Updater } from "update.slint";
 import { Desktop } from "gnome.slint";
+import { Awake } from "awake.slint";
 
 // A hotkey's keys and its Change button (mockup 09)
 component HotkeyControl inherits HorizontalLayout {
@@ -74,15 +74,16 @@ export component SettingsPage inherits ScrollView {
     in property <int> text-update;
     // the hotkey recorder (outside this page)
     callback focus-hotkey-recorder();
-    // the Screen Ruler (v0.7.4)
+    // the Screen Ruler
     in-out property <string> setting-ruler-hotkey;
     in-out property <string> ruler-hotkey-display;
     in-out property <int> setting-ruler-start;
     in-out property <bool> setting-ruler-buttons;
     in-out property <int> setting-ruler-units;
     in-out property <bool> setting-ruler-cross;
+    in-out property <bool> setting-ruler-logical;
     in property <bool> several-screens;
-    // Micro-toys (v0.8.0): their hotkeys (switched on and off on Home)
+    // Micro-toys: their hotkeys (switched on and off on Home)
     in-out property <string> setting-screenshot-hotkey;
     in-out property <string> screenshot-hotkey-display;
     callback ruler-clear();
@@ -99,7 +100,7 @@ export component SettingsPage inherits ScrollView {
         // the mockup's main: 24 between the sections
         spacing: 24px;
 
-        // the header has the page's name (v1.0.0): only About needs a way back
+        // the header has the page's name: only About needs a way back
         if root.about-open : HorizontalLayout {
             spacing: 6px;
             alignment: start;
@@ -119,8 +120,7 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        // GNOME: the helper, at the top while it isn't running (v0.9.4), in a
-        // card with an accent ring (mockup 09)
+        // GNOME: the helper, at the top while it isn't running, in a card with an accent ring (mockup 09)
         if !root.about-open && (Desktop.helper == 1 || Desktop.helper == 2) : Rectangle {
             border-radius: 14px;
             background: Skin.pick(#1d1e22, #ffffff);
@@ -181,8 +181,6 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        // only where captures would have the pointer in them and it can be left out
-        // v1.1.0: Home lists only the toys' names unless this is on
         if !root.about-open : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Home"; }
@@ -200,6 +198,7 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
+        // only where captures would have the pointer in them and it can be left out
         if !root.about-open && Desktop.no-cursor-possible : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Captures"; }
@@ -519,6 +518,16 @@ export component SettingsPage inherits ScrollView {
                         picked(i) => { root.setting-ruler-units = i; root.settings-changed(); }
                     }
                 }
+                SettingCard {
+                    title: "Scaled pixels";
+                    subtitle: root.setting-ruler-logical ? "Sizes as apps see them. At 200% a 100 px button measures 100 px"
+                        : "Screen pixels. At 200% a 100 px button covers 200 screen pixels";
+                    Switch {
+                        label: "Scaled pixels";
+                        checked: root.setting-ruler-logical;
+                        toggled(on) => { root.setting-ruler-logical = on; root.settings-changed(); }
+                    }
+                }
                 if root.several-screens : SettingCard {
                     title: "Across screens";
                     subtitle: root.setting-ruler-cross ? "A measure can go on to the next screen"
@@ -535,6 +544,25 @@ export component SettingsPage inherits ScrollView {
                     PillButton {
                         text: "Clear";
                         clicked => { root.ruler-clear(); }
+                    }
+                }
+            }
+        }
+
+        // Awake: only with GNOME's Caffeine extension installed, which has its own Quick Settings
+        // tile (without it Awake's tile always shows)
+        if !root.about-open && Awake.caffeine : VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "Awake"; }
+            SettingGroup {
+                SettingCard {
+                    first: true;
+                    title: "Awake in Quick Settings";
+                    subtitle: "Caffeine has its own tile, so Awake's is hidden until you turn it on";
+                    Switch {
+                        label: "Awake in Quick Settings";
+                        checked: Awake.tile-with-caffeine;
+                        toggled(on) => { Awake.tile-with-caffeine = on; Awake.tile-changed(); root.settings-changed(); }
                     }
                 }
             }
@@ -578,7 +606,7 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        // PowerRename (v1.1.0, mockup 08)
+        // PowerRename (mockup 08)
         if !root.about-open : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "PowerRename"; }

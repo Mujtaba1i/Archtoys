@@ -1,15 +1,6 @@
-//! The global hotkeys: one per toy (pick a color, extract text, measure) and
-//! per Micro-toy (screenshot to clipboard).
-//!
-//! Two ways to listen for it:
-//! * **Portal** (Wayland): the desktop's GlobalShortcuts portal. Works on
-//!   KDE Plasma 6 and recent GNOME. The desktop may ask once to confirm.
-//! * **X11**: Archtoys' own (x11.rs, v1.0.2; before, the `global-hotkey`
-//!   crate, which checked every 50 ms). On Wayland it only sees keys that
-//!   the desktop forwards to X11 apps (KDE does this for Ctrl/Alt/Meta combos).
-//!
-//! On Wayland we try the portal first and fall back to X11 if it is missing
-//! or the user declines. `ARCHTOYS_HOTKEY_BACKEND=x11` forces X11.
+//! The global hotkeys, one per toy and Micro-toy. On Wayland the GlobalShortcuts portal first,
+//! falling back to X11 when it's missing or declined. X11 on Wayland only sees the keys the
+//! desktop forwards (KDE does for Ctrl/Alt/Meta combos). `ARCHTOYS_HOTKEY_BACKEND=x11` forces X11.
 
 mod portal;
 mod x11;
@@ -25,8 +16,6 @@ pub const DEFAULT_TEXT_HOTKEY_TEXT: &str = "Ctrl+Super+T";
 pub const DEFAULT_RULER_HOTKEY_TEXT: &str = "Ctrl+Super+M";
 pub const DEFAULT_SCREENSHOT_HOTKEY_TEXT: &str = "Ctrl+Super+S";
 
-/// One global shortcut: its id (for the desktop), what the desktop shows for
-/// it, the keys wanted, the keys used if those can't be, and what it does.
 #[derive(Clone)]
 pub struct Shortcut {
     pub id: &'static str,
@@ -34,30 +23,26 @@ pub struct Shortcut {
     pub text: String,
     pub default: &'static str,
     pub trigger: Trigger,
-    /// A Micro-toy's (v0.8.0): switched on and off, and off it holds no keys
-    /// (on Wayland it has its own portal session, closed when it's switched off).
+    /// A Micro-toy's: off, it holds no keys (on Wayland its own portal session is closed).
     pub micro: bool,
-    /// Switched on (a toy's always is).
+    /// a toy's always is
     pub active: bool,
 }
 
-/// Called (on a background thread) whenever the hotkey is pressed.
+/// Called on a background thread.
 pub type Trigger = Arc<dyn Fn() + Send + Sync>;
 
-/// Who owns the shortcut right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyStatus {
-    /// The desktop (e.g. KDE) owns them. Change them in the desktop's settings.
-    /// The desktop's description of each shortcut, in the order they were given.
+    /// The desktop's description of each shortcut, in the order given.
     SystemManaged(Vec<String>),
-    /// Archtoys owns it (X11 hotkey). Change it in Archtoys.
+    /// X11: change it in Archtoys.
     AppManaged,
-    /// The desktop's description of Micro-toy shortcut `index` (its own
-    /// portal session, bound when it's switched on).
+    /// The desktop's description of Micro-toy shortcut `index`, bound when it's switched on.
     Micro(usize, String),
 }
 
-/// Called (on a background thread) whenever the status changes.
+/// Called on a background thread.
 pub type StatusCallback = Arc<dyn Fn(HotkeyStatus) + Send + Sync>;
 
 pub fn normalize_hotkey_text(input: &str) -> String {
@@ -80,7 +65,6 @@ pub fn parse_hotkey_text(input: &str) -> Result<(HotKey, String), String> {
         return Err("hotkey cannot be empty".to_string());
     }
 
-    // the parser returns errors, never panics (the bug hunt's test checks it)
     let parsed = HotKey::from_str(&normalized).map_err(|err| format!("invalid hotkey `{normalized}`: {err}"))?;
     Ok((parsed, normalized))
 }
@@ -162,8 +146,7 @@ pub fn build_hotkey_from_capture(key_text: &str, ctrl: bool, alt: bool, shift: b
     Ok(parts.join("+"))
 }
 
-/// "Ctrl+Super+C" -> "CTRL+LOGO+c" (the format the portal's
-/// `preferred_trigger` uses: XDG shortcut modifiers + an xkb key name).
+/// "Ctrl+Super+C" -> "CTRL+LOGO+c", the portal's `preferred_trigger` format (an xkb key name).
 pub fn to_portal_trigger(text: &str) -> String {
     normalize_hotkey_text(text)
         .split('+')
@@ -208,7 +191,6 @@ pub fn to_portal_trigger(text: &str) -> String {
         .join("+")
 }
 
-/// The X11 hotkeys in use: each one's key combination, its text and what it does.
 struct X11Key {
     hotkey: HotKey,
     text: String,
@@ -222,12 +204,11 @@ enum Backend {
     Portal(portal::PortalShortcut),
 }
 
-/// Owns whichever backend is in use. Keep it alive for the app's lifetime.
+/// Keep it alive for the app's lifetime.
 pub struct HotkeyService {
     backend: Option<Backend>,
 }
 
-/// The shortcut's keys, or its default if they can't be read.
 fn parse_or_default(text: &str, default: &str) -> (HotKey, String) {
     match parse_hotkey_text(text) {
         Ok(parsed) => parsed,
@@ -239,8 +220,7 @@ fn parse_or_default(text: &str, default: &str) -> (HotKey, String) {
 }
 
 impl HotkeyService {
-    /// Starts listening for the shortcuts. Returns the service and the text of
-    /// each shortcut actually in use (a bad one falls back to its default).
+    /// Also returns each shortcut's text in use (a bad one falls back to its default).
     pub fn start(shortcuts: Vec<Shortcut>, on_status: StatusCallback) -> (Self, Vec<String>) {
         let shortcuts: Vec<Shortcut> = shortcuts
             .into_iter()
@@ -255,8 +235,7 @@ impl HotkeyService {
         let wayland = std::env::var("XDG_SESSION_TYPE").map(|v| v.eq_ignore_ascii_case("wayland")).unwrap_or(false);
 
         if wayland && !forced_x11 {
-            // The portal answers asynchronously (the desktop may show a
-            // confirmation dialog); it switches to X11 by itself if needed.
+            // async (the desktop may ask to confirm), it falls back to X11 by itself
             let shortcut = portal::PortalShortcut::start(shortcuts, on_status);
             return (Self { backend: Some(Backend::Portal(shortcut)) }, texts);
         }
@@ -267,7 +246,7 @@ impl HotkeyService {
 
     pub(crate) fn start_x11(shortcuts: Vec<Shortcut>) -> (Self, Vec<String>) {
         let texts: Vec<String> = shortcuts.iter().map(|s| s.text.clone()).collect();
-        // Without an X server (Wayland with no XWayland) the X11 library crashes.
+        // without an X server (Wayland, no XWayland) the X11 library crashes
         if std::env::var_os("DISPLAY").is_none() {
             eprintln!("hotkey: no X11 display, so no hotkeys (use archtoys --pick or --extract from a desktop shortcut)");
             return (Self { backend: None }, texts);
@@ -280,7 +259,6 @@ impl HotkeyService {
             }
         };
 
-        // all at once, or one by one with fallbacks when another app has one
         let wanted: Vec<(HotKey, String)> = shortcuts.iter().map(|s| parse_or_default(&s.text, s.default)).collect();
         let all: Vec<HotKey> = wanted.iter().zip(&shortcuts).filter(|(_, s)| s.active).map(|((hotkey, _), _)| *hotkey).collect();
         if manager.register_all(&all).is_ok() {
@@ -291,7 +269,7 @@ impl HotkeyService {
                 .collect();
             return Self::listen_x11(manager, pressed, keys);
         }
-        // one is taken (another app has it): register them one by one, with fallbacks
+        // another app has one: register them one by one, with fallbacks
         let mut keys = Vec::new();
         for shortcut in shortcuts {
             let (hotkey, text) = parse_or_default(&shortcut.text, shortcut.default);
@@ -332,7 +310,7 @@ impl HotkeyService {
         (Self { backend: Some(Backend::X11 { manager, keys }) }, texts)
     }
 
-    /// Switches shortcut `index` to new keys. Returns the text now in use.
+    /// Returns the text now in use.
     pub fn change(&self, index: usize, text: &str) -> Result<String, String> {
         let (new_hotkey, new_text) = parse_hotkey_text(text)?;
         match &self.backend {
@@ -345,7 +323,7 @@ impl HotkeyService {
                     return Err("no such hotkey".into());
                 };
                 if current.hotkey.id() == new_hotkey.id() || !current.active {
-                    // the same keys, or a Micro-toy that's off: registered when it's switched on
+                    // same keys, or a Micro-toy that's off (registered when switched on)
                     current.hotkey = new_hotkey;
                     current.text = new_text.clone();
                     return Ok(new_text);
@@ -369,8 +347,7 @@ impl HotkeyService {
 }
 
 impl HotkeyService {
-    /// Turns Micro-toy shortcut `index` on or off. Off, its keys are let go
-    /// (X11) or its portal session is closed, so other apps can use them.
+    /// Off, its keys are let go so other apps can use them.
     pub fn set_active(&self, index: usize, on: bool) {
         match &self.backend {
             Some(Backend::X11 { manager, keys }) => {
@@ -390,8 +367,6 @@ impl HotkeyService {
         }
     }
 
-    /// Opens the desktop's shortcut settings (only meaningful when the
-    /// desktop manages the shortcuts).
     pub fn open_system_settings(&self) {
         match &self.backend {
             Some(Backend::Portal(shortcut)) => shortcut.open_settings(),
@@ -399,7 +374,6 @@ impl HotkeyService {
         }
     }
 
-    /// Asks the desktop for the current shortcuts again.
     pub fn refresh(&self) {
         if let Some(Backend::Portal(shortcut)) = &self.backend {
             shortcut.refresh();

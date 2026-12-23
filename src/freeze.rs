@@ -1,18 +1,6 @@
-//! The frozen screen: one screenshot, shown fullscreen in our own windows,
-//! one per monitor. Inside our own window we may read the mouse position,
-//! even on Wayland, so a toy can show a live preview on it. Every toy that
-//! works on the screen uses it: the Color Picker (`picker/frozen.rs`) and
-//! Text Extractor's capture (`ocr/capture.rs`). This part only lays the
-//! windows out over the monitors and tells the toy what happens (the `Toy`
-//! trait); what that means is up to the toy.
-//!
-//! The screenshot shows every monitor (their bounding box, scaled by one
-//! factor). Each window shows its own monitor's part: the monitor's position
-//! comes from winit, its size from the fullscreen window on it. If that
-//! doesn't add up to the screenshot, the toy's fallback is used.
-//!
-//! The screenshot file is deleted as soon as it has been loaded into memory,
-//! and the image is freed when the frozen screen ends.
+//! The frozen screen: one screenshot shown fullscreen in our own windows, one per monitor, as only
+//! our own window may read the mouse on Wayland. Lays the windows out and tells the toy (`Toy`).
+//! Monitor position from winit, size from its fullscreen window. If it doesn't add up, the fallback runs.
 
 use crate::{AppWindow, FreezePickerWindow};
 use slint::winit_030::winit::monitor::MonitorHandle;
@@ -105,8 +93,7 @@ impl Layout {
         (ix.clamp(0, img_w as i32 - 1), iy.clamp(0, img_h as i32 - 1))
     }
 
-    /// Monitor `i`'s size in its own screen pixels (2560 x 1440 for a
-    /// 2560 x 1440 monitor, at any scaling).
+    /// Monitor `i`'s size in its own screen pixels, at any scaling.
     pub(crate) fn pixels(&self, i: usize) -> (u32, u32) {
         let s = &self.screens[i];
         let px = |len: f32, k: f32| (len * k / s.step as f32).round().max(0.0) as u32;
@@ -158,53 +145,42 @@ impl Layout {
     }
 }
 
-/// A toy on the frozen screen: what it is told, and how it answers. Each
-/// window only sends what its overlay uses (the color picker's mouse moves,
-/// clicks, arrow keys and Enter, or Text Extractor's selection and toolbar),
-/// so a toy leaves the others as they are. A toy ends the frozen screen
-/// itself (`Session::end`); Esc, a right click or closing a window end it
-/// through `cancelled`.
+/// Each window only sends what its overlay uses. A toy ends the frozen screen itself
+/// (`Session::end`), but Esc, a right click or a closed window end it through `cancelled`.
 pub(crate) trait Toy {
-    /// Window number `i` was made for this toy: which overlay it shows.
+    /// Picks which overlay window `i` shows.
     fn window_created(&self, _window: &FreezePickerWindow, _i: usize) {}
-    /// The mouse is over this screenshot pixel (once per event-loop turn, and
-    /// once the windows are laid out if it was already over one).
+    /// Once per event-loop turn, and once laid out if the mouse was already over a window.
     fn pointer(&self, _s: &Rc<Session>, _point: (i32, i32)) {}
-    /// A click at this point of window `i` (logical pixels).
+    /// A click in window `i` (logical pixels).
     fn click(&self, _s: &Rc<Session>, _i: usize, _x: f32, _y: f32) {}
-    /// An arrow key: one screen pixel in that direction.
+    /// An arrow key: one screen pixel that way.
     fn nudge(&self, _s: &Rc<Session>, _dx: i32, _dy: i32) {}
-    /// Enter.
     fn enter(&self, _s: &Rc<Session>) {}
-    /// Text Extractor: a new selection started (or the old one moved).
+    /// Text Extractor: a new selection started, or the old one moved.
     fn region_started(&self, _s: &Rc<Session>) {}
-    /// Text Extractor: the selection in window `i` is done.
     fn region_done(&self, _s: &Rc<Session>, _i: usize, _x: f32, _y: f32, _w: f32, _h: f32) {}
     /// Text Extractor: a toolbar button ("copy", "line", "open").
     fn tool(&self, _s: &Rc<Session>, _action: &str) {}
     /// Esc, a right click or a closed window ended it (exactly once).
     fn cancelled(&self, s: &Rc<Session>);
-    /// The screenshot couldn't be used: the windows are gone, and the
-    /// fallback runs next. Undo what the toy changed.
+    /// The windows are gone and the fallback runs next: undo what the toy changed.
     fn gave_up(&self, _s: &Rc<Session>) {}
-    /// The windows have been up for 150 ms (and it hasn't ended).
+    /// The windows have been up for 150 ms and it hasn't ended.
     fn shown(&self, _s: &Rc<Session>) {}
 }
 
-/// One running frozen screen.
 pub(crate) struct Session {
     pub(crate) shot: Screenshot,
     image: slint::Image,
     pub(crate) ui_weak: slint::Weak<AppWindow>,
     toy: Rc<dyn Toy>,
-    /// The windows, with the monitor each was put on (none: just one window).
+    /// Each window's monitor (None: just one window).
     pub(crate) windows: RefCell<Vec<(FreezePickerWindow, Option<MonitorHandle>)>>,
     pub(crate) layout: RefCell<Option<Layout>>,
-    /// The newest mouse position (window, x, y), not handled yet.
+    /// The newest mouse position, not handled yet.
     latest: Cell<Option<(usize, f32, f32)>>,
-    /// Where the mouse was before the windows were laid out: the desktop
-    /// reports it as soon as a window appears under the mouse, which is
-    /// before the layout. Shown once laid out, so the magnifier is there at once.
+    /// The desktop reports the mouse before the layout: shown once laid out, so the magnifier is there at once.
     early: Cell<Option<(usize, f32, f32)>>,
     done: Cell<bool>,
     fallback: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -214,12 +190,12 @@ thread_local! {
     static ACTIVE: RefCell<Option<Rc<Session>>> = const { RefCell::new(None) };
 }
 
-/// The running frozen screen, if any. UI thread only.
+/// UI thread only.
 pub(crate) fn active() -> Option<Rc<Session>> {
     ACTIVE.with(|a| a.borrow().clone())
 }
 
-/// Cancels the frozen screen, if one is running. UI thread only.
+/// UI thread only.
 pub(crate) fn cancel_active() {
     if let Some(session) = active() {
         session.cancel();
@@ -240,15 +216,14 @@ pub(crate) fn enter_active() {
     }
 }
 
-/// Hides and drops the windows and the screenshot. UI thread only.
+/// Drops the windows and the screenshot. UI thread only.
 pub(crate) fn release_window() {
     if let Some(session) = ACTIVE.with(|a| a.borrow_mut().take()) {
         session.hide_all();
     }
 }
 
-/// How to put the main window back after the frozen screen: a toy that
-/// reads the screen (the Screen Ruler) moves it out of the way first, made
+/// A toy that reads the screen (Screen Ruler) moves the main window aside first:
 /// see-through on KDE (it keeps its place), else hidden.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Aside {
@@ -256,9 +231,8 @@ pub(crate) struct Aside {
     faded: bool,
 }
 
-/// Moves the main window out of the way. Returns how to bring it back, and
-/// whether it was on the screen (then the desktop needs a moment before the
-/// screenshot). UI thread only.
+/// Also returns whether it was on screen (then the desktop needs a moment before the screenshot).
+/// UI thread only.
 pub(crate) fn step_aside(ui: &AppWindow) -> (Aside, bool) {
     let visible = ui.window().is_visible() && !ui.window().is_minimized();
     let faded = visible
@@ -272,8 +246,7 @@ pub(crate) fn step_aside(ui: &AppWindow) -> (Aside, bool) {
     (Aside { hidden: visible && !faded, faded }, visible)
 }
 
-/// Ends the frozen screen: the windows and screenshot go, the main window
-/// comes back. Safe to call from any thread.
+/// Ends the frozen screen and brings the main window back. Safe from any thread.
 pub(crate) fn come_back(ui_weak: slint::Weak<AppWindow>, aside: Aside) {
     let result = slint::invoke_from_event_loop(move || {
         release_window();
@@ -294,7 +267,7 @@ pub(crate) fn come_back(ui_weak: slint::Weak<AppWindow>, aside: Aside) {
     }
 }
 
-/// Loads a PNG screenshot and deletes the file right away.
+/// Deletes the file right away.
 pub(crate) fn load_png(path: &Path) -> Result<Screenshot, String> {
     let loaded = image::open(path);
     if let Err(err) = std::fs::remove_file(path) {
@@ -311,10 +284,8 @@ fn logical_size(w: &FreezePickerWindow) -> (f32, f32, f32) {
     (size.width as f32 / scale, size.height as f32 / scale, scale)
 }
 
-/// One window per place on the screen. winit can list the same monitor twice
-/// (seen on KDE Wayland: a laptop's one screen as eDP-1 twice), and mirrored
-/// screens share a place too. Two windows stacked on one place hide the
-/// preview: it is drawn on the lower one.
+/// winit can list a monitor twice (KDE Wayland: eDP-1 twice), and mirrored screens share a place.
+/// Two windows stacked on one place hide the preview: it is drawn on the lower one.
 pub(crate) fn one_per_place<T, K: PartialEq>(items: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
     let mut seen = Vec::new();
     items
@@ -351,11 +322,8 @@ pub(crate) fn create_on<T>(monitor: Option<MonitorHandle>, layer: bool, make: im
     made
 }
 
-/// Slint's hook for every new window (main.rs): a picker window made for a
-/// monitor asks for it when it's created, so KWin opens it there instead of
-/// on the monitor in use, on top of another picker window. (KWin doesn't give
-/// back the frames of a covered window, and its third redraw then waited
-/// forever: the app froze. Asking again later is ignored while full screen.)
+/// Slint's hook for every new window: a picker window asks for its monitor at creation, else KWin opens it
+/// over another picker window, whose third redraw then waits forever (a covered window gets no frames).
 pub(crate) fn window_attributes(attrs: WindowAttributes) -> WindowAttributes {
     if NEXT_LAYER.with(|l| l.replace(false)) {
         use slint::winit_030::winit::platform::x11::WindowAttributesExtX11;
@@ -395,7 +363,6 @@ impl Session {
         !self.done.replace(true)
     }
 
-    /// Not ended yet.
     pub(crate) fn running(&self) -> bool {
         !self.done.get()
     }
@@ -431,9 +398,8 @@ impl Session {
         Some(layout.pixel(i, x, y, self.shot.width, self.shot.height))
     }
 
-    /// A mouse move reports x and y separately, and moves come in bursts.
-    /// Keep only the newest position and update once per event-loop turn,
-    /// so the work never piles up (that's what made hovering choppy).
+    /// Moves come in bursts: keep the newest and update once per event-loop turn,
+    /// so the work never piles up (that made hovering choppy).
     fn pointer_moved(self: &Rc<Self>, i: usize, x: f32, y: f32) {
         if self.latest.replace(Some((i, x, y))).is_some() {
             return; // already scheduled
@@ -450,7 +416,6 @@ impl Session {
         });
     }
 
-    /// Creates, wires and shows window number `i`.
     fn add_window(self: &Rc<Self>, monitor: Option<MonitorHandle>) -> Result<(), String> {
         NEXT_MONITOR.with(|m| *m.borrow_mut() = monitor.clone());
         let window = FreezePickerWindow::new();
@@ -541,10 +506,8 @@ impl Session {
         Ok(())
     }
 
-    /// With several monitors: the first window keeps the monitor KWin opened it
-    /// on, and one more window opens on each of the others (none on top of
-    /// another, see `window_attributes`); then the windows are laid out.
-    /// Waits up to ~300 ms to learn that monitor (once the window is shown).
+    /// The first window keeps the monitor KWin opened it on, one more opens on each other one
+    /// (see `window_attributes`). Waits up to ~300 ms to learn that monitor.
     fn cover_all_monitors(self: &Rc<Self>, tries: u32) {
         let (monitors, current) = {
             let windows = self.windows.borrow();
@@ -581,8 +544,7 @@ impl Session {
         self.clone().lay_out(0, None);
     }
 
-    /// Asks again to full-screen each window on its own monitor, for the ones
-    /// that are on another.
+    /// For the windows on another monitor than their own.
     fn ask_monitors_again(&self) {
         for (window, monitor) in self.windows.borrow().iter() {
             let Some(monitor) = monitor else { continue };
@@ -598,8 +560,7 @@ impl Session {
         }
     }
 
-    /// Each monitor's place, once every window has its fullscreen size on
-    /// its own monitor; while they are still getting there, why not.
+    /// Once every window is fullscreen on its own monitor, else why not.
     fn measure(&self) -> Result<Measured, String> {
         let windows = self.windows.borrow();
         let (mut rects, mut units, mut scales) = (vec![], vec![], vec![]);
@@ -639,10 +600,8 @@ impl Session {
         Ok((rects, units, scales))
     }
 
-    /// Checks every 15 ms (up to 3 s) until every window is in place (the
-    /// same in two checks in a row, so a window still going fullscreen isn't
-    /// measured, and matching the screenshot), then shows each monitor its part
-    /// of the screenshot, or falls back.
+    /// Every 15 ms (up to 3 s) until each window is in place: the same two checks in a row
+    /// (not still going fullscreen) and matching the screenshot. Else the fallback runs.
     fn lay_out(self: Rc<Self>, attempt: u32, previous: Option<Vec<Rect>>) {
         slint::Timer::single_shot(Duration::from_millis(15), move || {
             if self.done.get() {
@@ -650,17 +609,14 @@ impl Session {
             }
             let measured = self.measure();
             let settled = matches!((&measured, &previous), (Ok((now, _, _)), Some(before)) if now == before);
-            // GNOME on X11 first shows a fullscreen window in the work area (under
-            // its top bar) and can keep it there for two checks on a busy machine:
+            // GNOME X11 first shows a fullscreen window under its top bar, sometimes for two checks:
             // a size that doesn't match the screenshot yet is waited out too
             let fitted = match (&measured, settled) {
                 (Ok((rects, _, _)), true) => fit(rects, self.shot.width, self.shot.height),
                 _ => None,
             };
             let (Ok((rects, units, scales)), Some(fit)) = (measured.clone(), fitted) else {
-                // KWin 6 can full-screen a window on the monitor it first put it on and
-                // ignore which one it was asked for (two monitors stayed black: issue
-                // #12): ask again for the windows on the wrong one
+                // KWin 6 may ignore which monitor was asked (issue #12): ask again for the wrong ones
                 if attempt == 3 || attempt % 10 == 9 {
                     self.ask_monitors_again();
                 }

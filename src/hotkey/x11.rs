@@ -1,8 +1,5 @@
-//! X11 hotkeys (v1.0.2), in place of the global-hotkey crate. It looked for
-//! key presses and for new hotkeys every 50 ms: 20 wakeups a second while
-//! idle, and a press could wait 50 ms to be seen. Here one thread waits on
-//! the X server until a key comes, and keys are grabbed straight from the
-//! thread that asks (x11rb's connection can be shared between threads).
+//! X11 hotkeys, replacing the global-hotkey crate that polled every 50 ms. One thread sleeps on
+//! the X server until a key comes. Keys are grabbed from the asking thread (x11rb's connection is shared).
 
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -17,10 +14,9 @@ const SHIFT: u16 = 1;
 const CONTROL: u16 = 4;
 const ALT: u16 = 8;
 const SUPER: u16 = 64;
-/// CapsLock (2) and NumLock (16), on or off: the hotkey works either way
+/// CapsLock (2) and NumLock (16) on or off: the hotkey works either way
 const LOCKS: [u16; 4] = [0, 2, 16, 2 | 16];
 
-/// The modifiers and the key (an X keysym), from text like "Ctrl+Super+C".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HotKey {
     mods: u16,
@@ -28,7 +24,7 @@ pub struct HotKey {
 }
 
 impl HotKey {
-    /// One number per hotkey: two shortcuts with the same keys have the same.
+    /// The same keys give the same id.
     pub fn id(&self) -> u32 {
         (u32::from(self.mods) << 24) | (self.keysym & 0x00ff_ffff)
     }
@@ -37,8 +33,7 @@ impl HotKey {
 impl FromStr for HotKey {
     type Err = String;
 
-    /// "Ctrl+Super+C", any case; also global-hotkey's names ("KeyC",
-    /// "Digit1", "ArrowUp"), so the texts saved before v1.0.2 still work.
+    /// Any case. Also global-hotkey's names ("KeyC", "Digit1"), so texts saved before v1.0.2 still work.
     fn from_str(text: &str) -> Result<Self, String> {
         let (mut mods, mut keysym) = (0, None);
         for token in text.split('+').map(str::trim) {
@@ -56,7 +51,7 @@ impl FromStr for HotKey {
     }
 }
 
-/// A key's X keysym (X11/keysymdef.h): letters as lowercase, as X lists them.
+/// X11/keysymdef.h. Letters lowercase, as X lists them.
 fn keysym_of(token: &str) -> Option<u32> {
     let up = token.to_ascii_uppercase();
     let one = |rest: &str| rest.len() == 1;
@@ -104,7 +99,7 @@ fn keysym_of(token: &str) -> Option<u32> {
     })
 }
 
-/// The hotkeys taken from the X server, by (keycode, modifiers): their ids.
+/// (keycode, modifiers) → hotkey id.
 type Grabbed = Arc<Mutex<HashMap<(u8, u16), u32>>>;
 
 pub struct Manager {
@@ -114,8 +109,7 @@ pub struct Manager {
 }
 
 impl Manager {
-    /// Connects, and starts the thread that waits for the keys: the id of
-    /// each hotkey pressed comes out of the receiver.
+    /// The receiver gets the id of each hotkey pressed.
     pub fn new() -> Result<(Self, Receiver<u32>), String> {
         let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
         let root = conn.setup().roots.get(screen).ok_or("no screen")?.root;
@@ -157,7 +151,7 @@ impl Manager {
         Ok(())
     }
 
-    /// All of them, or none (the first one another app has is the error).
+    /// All or none: the first one another app has is the error.
     pub fn register_all(&self, keys: &[HotKey]) -> Result<(), String> {
         for (i, key) in keys.iter().enumerate() {
             if let Err(err) = self.register(*key) {
@@ -170,7 +164,7 @@ impl Manager {
         Ok(())
     }
 
-    /// The keyboard's key that types `keysym` (in any of its columns).
+    /// In any of the key's columns.
     fn keycode(&self, keysym: u32) -> Option<u8> {
         let (min, max) = (self.conn.setup().min_keycode, self.conn.setup().max_keycode);
         let map = self.conn.get_keyboard_mapping(min, max - min + 1).ok()?.reply().ok()?;
@@ -180,9 +174,8 @@ impl Manager {
     }
 }
 
-/// Waits for the hotkeys (no timer: the thread sleeps until one comes).
 fn listen(conn: &RustConnection, grabbed: &Grabbed, tx: &Sender<u32>) {
-    // X repeats a held key as a release and a press at the same moment: not a new press
+    // X repeats a held key as a release and a press at the same time: not a new press
     let mut released: HashMap<u8, u32> = HashMap::new();
     loop {
         match conn.wait_for_event() {
@@ -215,7 +208,8 @@ mod tests {
     fn hotkey_texts_read_as_before() {
         let key = |t: &str| t.parse::<HotKey>().unwrap();
         assert_eq!(key("Ctrl+Super+C"), HotKey { mods: CONTROL | SUPER, keysym: u32::from(b'c') });
-        // any case, and global-hotkey's names (texts saved before v1.0.2)
+        // global-hotkey's names (texts saved before v1.0.2)
+
         assert_eq!(key("ctrl+super+c"), key("Ctrl+Super+KeyC"));
         assert_eq!(key("Alt+Shift+F5"), HotKey { mods: ALT | SHIFT, keysym: 0xffc2 });
         assert_eq!(key("Ctrl+Digit1"), key("Ctrl+1"));
@@ -225,5 +219,17 @@ mod tests {
         assert!("Ctrl+Nope".parse::<HotKey>().is_err() && "".parse::<HotKey>().is_err() && "Ctrl++".parse::<HotKey>().is_err());
         assert_ne!(key("Ctrl+Super+C").id(), key("Ctrl+Super+T").id());
         assert_ne!(key("Ctrl+C").id(), key("Shift+C").id());
+    }
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    #[test]
+    fn x11_hotkey_text_survives_hostile_input() {
+        for t in crate::hunt::texts() {
+            let _ = t.parse::<super::HotKey>();
+            let _ = format!("Ctrl+{t}").parse::<super::HotKey>();
+            let _ = super::keysym_of(&t);
+        }
     }
 }

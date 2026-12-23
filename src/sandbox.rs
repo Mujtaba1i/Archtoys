@@ -1,18 +1,13 @@
-//! Running as a Flatpak (v0.9.1). Inside the sandbox `$XDG_RUNTIME_DIR` is
-//! private to each run, and `$XDG_DATA_HOME` / `$XDG_CONFIG_HOME` point into
-//! `~/.var/app/<id>`. What must be shared (the one-copy lock, KWin's scripts)
-//! or must reach the real desktop (the file managers' menus, autostart) goes
-//! where both sides see it.
+//! Running as a Flatpak, where `$XDG_RUNTIME_DIR` is private to each run and data and config point into
+//! `~/.var/app/<id>`. What must be shared or reach the real desktop goes where both sides see it.
 
 use std::path::PathBuf;
 
-/// The Flatpak's app id, when running as one.
 pub fn flatpak_id() -> Option<String> {
     std::env::var("FLATPAK_ID").ok().filter(|id| !id.is_empty())
 }
 
-/// `$XDG_RUNTIME_DIR/app/<id>`: shared by every run of this Flatpak and
-/// seen at the same path outside (KWin reads its scripts from there).
+/// `$XDG_RUNTIME_DIR/app/<id>`: shared by every run and seen at the same path outside (KWin reads scripts there).
 pub fn shared_runtime_dir() -> Option<PathBuf> {
     let id = flatpak_id()?;
     let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("app").join(id);

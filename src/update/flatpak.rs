@@ -1,6 +1,5 @@
-//! Updates for the Flatpak (v0.9.1): Flathub has the new version, not
-//! GitHub. Flatpak's own portal watches the app's remote (Flathub), says when
-//! a newer build is there, installs it when asked, and starts the new version.
+//! Flatpak updates: Flathub has the new version, not GitHub. Flatpak's portal
+//! watches Flathub, installs the newer build when asked and starts it.
 
 use super::Event;
 use std::collections::HashMap;
@@ -14,7 +13,6 @@ const MONITOR: &str = "org.freedesktop.portal.Flatpak.UpdateMonitor";
 /// the portal's Spawn flag: run the newest installed version, not this one
 const LATEST_VERSION: u32 = 2;
 
-/// The portal's update monitor, once made.
 static WATCH: OnceLock<(Connection, OwnedObjectPath)> = OnceLock::new();
 
 /// Is Flathub being watched (so Update can install through the portal)?
@@ -22,7 +20,7 @@ pub fn ready() -> bool {
     WATCH.get().is_some()
 }
 
-/// Watches Flathub; `on_update` runs (on that thread) each time a newer build is there.
+/// `on_update` runs (on the watch thread) each time Flathub has a newer build.
 pub fn watch(on_update: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         if let Err(err) = watch_blocking(on_update) {
@@ -95,7 +93,7 @@ fn spawn_latest() -> Result<(), String> {
     // a second after this copy quits, so the new one isn't told "already running"
     let argv: Vec<Vec<u8>> = ["sh", "-c", "sleep 1; exec archtoys"].iter().map(|s| bytes(s)).collect();
     let fds: HashMap<u32, zbus::zvariant::Fd> = HashMap::new();
-    // our session's variables too (which display the new copy may use is decided by the portal's own environment)
+    // pass our session's variables, or the portal's own environment picks the display
     let envs: HashMap<&str, String> = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"]
         .into_iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| (k, v)))

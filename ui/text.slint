@@ -1,5 +1,5 @@
-// Text Extractor (v0.7.0): turning it on (installing Tesseract), the latest
-// text, the history, and one history entry opened.
+// Text Extractor: turning it on (installing Tesseract), the latest text, the history, and one
+// history entry opened.
 import { ScrollView } from "std-widgets.slint";
 import { Skin, PillButton, ActionButton, CopyIcon, SectionLabel, RingGlow, CardButton, EmptyState } from "common.slint";
 
@@ -17,9 +17,9 @@ export struct TextEntry {
     words: int,
     // "Today 9:41", "Yesterday", "3 Nov"
     when: string,
-    // a font entry (Find font, v0.7.5), and the font found ("Georgia Bold", "Finding the font…")
+    // a font entry (Find font), and the font found ("Georgia Bold", "Finding the font…")
     font: bool,
-    // "Find the font" can run on it (its picture is kept, v1.0.0)
+    // "Find the font" can run on it (its picture is kept)
     find-font: bool,
     font-name: string,
 }
@@ -31,8 +31,8 @@ export struct FontGuessRow {
     image: image,
 }
 
-// The font finder (v0.7.5): its state, set from Rust (fontfind/page.rs).
-// Text Extractor's page and Settings both read it.
+// The font finder's state, set from Rust (fontfind/page.rs). Text Extractor's page and
+// Settings both read it.
 export global FontFinder {
     // 0 the first time (ask), 1 searching, 2 the answer, 3 nothing matched
     in property <int> state;
@@ -754,7 +754,6 @@ export component TextExtractorPage inherits Rectangle {
             padding-right: 40px;
             padding-bottom: 32px;
             spacing: 20px;
-            // its button and hotkey are in the page header (v1.0.0)
             // nothing yet (mockup 28): a dashed area filling the page, what to do
             if root.history.length == 0 : EmptyState {
                 height: Math.max(320px, ready-scroll.visible-height - 32px);
@@ -1006,8 +1005,7 @@ export component TextExtractorPage inherits Rectangle {
     }
 
     // --- One history entry, opened: its own page (mockups 12b, 12, 12c, 27, 27b) ---
-    // (the app's header is only its top margin here: this page draws its own,
-    // with the way back)
+    // (the app's header is only its top margin here: this page draws its own, with the way back)
     if root.state == 2 && root.detail >= 0 && root.detail < root.history.length : detail-view := ScrollView {
         property <TextEntry> entry: root.history[root.detail];
         content-width: self.visible-width;

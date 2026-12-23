@@ -52,10 +52,9 @@ component DragArea inherits TouchArea {
     }
 }
 
-// The page's name, big, over the page (v1.0.0: no bar above the pages), and
-// at its right the toy's hotkey and main button (Pick a color, Extract text,
-// Measure). Drag it to move the window. With Archtoys' own frame (GNOME on
-// Wayland) the window buttons sit at its top right, and a double-click maximizes.
+// The page's name, big, and at its right the toy's hotkey and main button. Drag it to move the
+// window. With Archtoys' own frame (GNOME on Wayland) the window buttons sit at its top right,
+// and a double-click maximizes.
 export component PageHeader inherits Rectangle {
     in property <string> title;
     // where the page's content starts
@@ -170,8 +169,8 @@ export component PageHeader inherits Rectangle {
     }
 }
 
-// The window's edges and corners, for resizing it where the desktop draws no
-// frame (GNOME on Wayland, v1.0.0): a press hands the drag to the desktop.
+// The window's edges and corners, for resizing it where the desktop draws no frame (GNOME on
+// Wayland): a press hands the drag to the desktop.
 // 0 top, 1 bottom, 2 left, 3 right, 4 top left, 5 top right, 6 bottom left, 7 bottom right.
 export component ResizeEdges inherits Rectangle {
     callback resize(int);
@@ -332,9 +331,9 @@ component NavItem inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-// The sidebar (v1.0.0): all of it on Home, its icons (the rail) on the other
-// pages, sliding between the two. A click on the logo opens or closes it.
-// Pages: 0 Home, 1 Color Picker, 2 Text Extractor, 3 Screen Ruler, 4 Awake.
+// The sidebar: all of it on Home, its icons (the rail) elsewhere, sliding between the two.
+// A click on the logo opens or closes it. Pages: 0 Home, 1 Color Picker, 2 Text Extractor,
+// 3 Screen Ruler, 4 Awake, 5 FancyZones.
 export component Sidebar inherits Rectangle {
     in property <int> page;
     // the ruler's icon (its teeth follow the last measurement)
@@ -348,8 +347,7 @@ export component Sidebar inherits Rectangle {
     callback open-settings();
     callback toggle();
     callback start-move();
-    // with the aurora on, the glow shows through (the mockup's 78% sidebar)
-    // 0 solid, 1 see-through (the aurora under it), fading between
+    // 0 solid, 1 see-through (the aurora under it, the mockup's 78% sidebar), fading between
     in property <float> see-through;
     background: Skin.nav-bg.transparentize(0.22 * root.see-through);
     clip: true;
@@ -481,7 +479,7 @@ component ToyRow inherits Rectangle {
     in property <string> badge;
     in property <bool> first;
     in property <bool> last;
-    // the subtitle (Settings, "Show what each toy does"; v1.1.0 mockup 07: 56 high without it)
+    // the subtitle (Settings, "Show what each toy does"). Mockup 07: 56 high without it.
     in property <bool> details: true;
     // shown instead of keys when there's no subtitle
     in property <string> how;
@@ -587,7 +585,7 @@ component MicroRow inherits Rectangle {
     in property <bool> on;
     in property <bool> first;
     in property <bool> details: true;
-    // the New tag (v1.1.0: PowerRename until it's used, or for 7 days)
+    // the New tag (PowerRename until it's used, or for 7 days)
     in property <bool> new;
     callback toggled(bool);
     height: 56px;
@@ -669,7 +667,7 @@ export component HomePage inherits Rectangle {
     in property <string> screenshot-hotkey;
     in property <image> ruler-icon: @image-url("ruler.svg");
     in property <bool> micro-screenshot;
-    // what each toy does, under its name (Settings, v1.1.0)
+    // what each toy does, under its name (Settings)
     in property <bool> details;
     callback open-toy(int);
     callback micro-toggled(bool);
@@ -759,7 +757,6 @@ export component HomePage inherits Rectangle {
                         on: root.micro-screenshot;
                         toggled(on) => { root.micro-toggled(on); }
                     }
-                    // v0.9.0: from the file manager's right-click menu
                     MicroRow {
                         details: root.details;
                         title: "Image Resizer";
@@ -769,7 +766,6 @@ export component HomePage inherits Rectangle {
                         on: Resizer.on;
                         toggled(on) => { Resizer.toggled(on); }
                     }
-                    // v1.1.0: from the file manager's right-click menu too
                     MicroRow {
                         details: root.details;
                         title: "PowerRename";

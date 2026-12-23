@@ -13,12 +13,10 @@ use std::thread;
 use std::time::Duration;
 
 thread_local! {
-    /// The last color fully shown in all rows. Typing a half-finished value
-    /// only previews; this is what we go back to if the input is invalid.
+    /// The last color fully shown. Typing a half-finished value only previews, invalid input returns here.
     static COMMITTED: Cell<Rgb> = const { Cell::new((203, 182, 172)) };
     /// Bumped for every error, so an old timer doesn't hide a newer message.
     static ERROR_GENERATION: Cell<u64> = const { Cell::new(0) };
-    /// Which formats are shown, and in which order.
     static FORMATS: RefCell<FormatList> = RefCell::new(FormatList::default());
     /// The format boxes (formats 2..n). Kept (not recreated) so typing isn't interrupted.
     static ROWS: RefCell<Option<Rc<VecModel<FieldRow>>>> = const { RefCell::new(None) };
@@ -26,25 +24,21 @@ thread_local! {
     static SHADES: RefCell<Option<Rc<VecModel<ShadeCell>>>> = const { RefCell::new(None) };
     /// The list in the "Customize formats" panel.
     static OPTIONS: RefCell<Option<Rc<VecModel<FormatOption>>>> = const { RefCell::new(None) };
-    /// Bumped on every update; a box copies its value into its text field
-    /// whenever this changes (see FormatBox in app.slint).
+    /// A box copies its value into its text field whenever this changes (FormatBox in app.slint).
     static REVISION: Cell<i32> = const { Cell::new(0) };
-    /// Every hit of the current search; the grid gets them a page at a time.
+    /// Every hit of the current search: the grid gets them a page at a time.
     static SEARCH_HITS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
-    /// The cards in the search grid.
     static SEARCH_CARDS: RefCell<Option<Rc<VecModel<SearchCard>>>> = const { RefCell::new(None) };
-    /// Where the main window was, while it is hidden.
+    /// Where the main window was, while hidden.
     static WINDOW_PLACE: Cell<Option<PhysicalPosition>> = const { Cell::new(None) };
-    /// The window's size in logical pixels: saved in config.json, and given
-    /// back to the window whenever it is shown.
+    /// Logical pixels, saved in config.json and given back whenever the window is shown.
     static WINDOW_SIZE: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
 }
 
 /// Cards added to the search grid at a time (about 10 are on screen).
 const SEARCH_PAGE: usize = 30;
 
-/// The shades' steps, darkest to lightest (v1.0.0, as in the mockups); the
-/// middle one is the color itself. A click applies its step (shade_rgb).
+/// Darkest to lightest, as in the mockups. The middle one is the color itself.
 const SHADE_FACTORS: [f32; 5] = [-0.55, -0.25, 0.0, 0.35, 0.65];
 
 /// The last color that was fully applied (see `COMMITTED`).
@@ -69,7 +63,6 @@ pub fn show_message(ui: &AppWindow, text: &str) {
     });
 }
 
-/// Shows "Invalid HEX — e.g. #FF46A2" for 3 seconds.
 pub fn show_input_error(ui: &AppWindow, field: ColorField) {
     show_message(ui, &format!("Invalid {}, for example {}", field.label(), field.example()));
 }
@@ -82,7 +75,6 @@ fn to_color(rgb: Rgb) -> Color {
     Color::from_rgb_u8(rgb.0, rgb.1, rgb.2)
 }
 
-/// The color currently shown in the main window.
 pub fn current_rgb(ui: &AppWindow) -> Rgb {
     let c = ui.get_current_color();
     (c.red(), c.green(), c.blue())
@@ -94,13 +86,13 @@ pub fn formats() -> FormatList {
     FORMATS.with(|f| f.borrow().clone())
 }
 
-/// Sets the format list (e.g. from config.json) and rebuilds the card and boxes.
+/// Also rebuilds the card and boxes.
 pub fn set_formats(ui: &AppWindow, list: FormatList) {
     FORMATS.with(|f| *f.borrow_mut() = list);
     rebuild_rows(ui);
 }
 
-/// Creates the row and option models. Call once at startup.
+/// Call once at startup.
 pub fn install_models(ui: &AppWindow) {
     let rows = Rc::new(VecModel::<FieldRow>::default());
     ui.set_fields(ModelRc::from(rows.clone()));
@@ -128,7 +120,6 @@ fn make_row(field: ColorField, rgb: Rgb, revision: i32) -> FieldRow {
     FieldRow { key: field.label().into(), label: field.label().into(), value: format_bare(field, rgb).into(), rev: revision }
 }
 
-/// Rebuilds the card, the boxes and the options list after the format list changed.
 fn rebuild_rows(ui: &AppWindow) {
     let list = formats();
     let rgb = committed_rgb();
@@ -145,7 +136,7 @@ fn rebuild_rows(ui: &AppWindow) {
     crate::editor::refresh(ui, None); // the panel shows the first two formats
 }
 
-/// Updates the card, every box and the shades, except the value the user is typing in.
+/// Skips the box the user is typing in.
 fn refresh_values(ui: &AppWindow, rgb: Rgb, skip: Option<ColorField>) {
     let first = formats().auto_copy_field();
     let revision = next_revision();
@@ -198,8 +189,7 @@ fn update_shades(ui: &AppWindow, rgb: Rgb) {
             name: if names { crate::names::display_name(shade).into() } else { "".into() },
             value: format_bare(first, shade).into(),
             factor,
-            // the middle one is the selected color (its pen opens the editor);
-            // not every shade that equals it: black's or white's all do
+            // only the middle one (its pen opens the editor): black's or white's shades all equal it
             current: i == 2,
         })
         .collect();
@@ -240,7 +230,7 @@ pub fn move_format(ui: &AppWindow, field: ColorField, delta: i32) {
     }
 }
 
-/// Re-draws the card, boxes and shades (e.g. after names were switched on or off).
+/// E.g. after names were switched on or off.
 pub fn refresh_rows(ui: &AppWindow) {
     refresh_values(ui, committed_rgb(), None);
     crate::editor::refresh(ui, None);
@@ -277,8 +267,7 @@ pub fn update_ui_preview_except_field(ui: &AppWindow, editing_field: ColorField,
 
 // ------------------------------------------------------------ the window
 
-/// Hides the main window (to the tray, or out of the way while picking) and
-/// remembers where it was and how big it was.
+/// Remembers its place and size for `show_window`.
 pub fn hide_window(ui: &AppWindow) {
     let window = ui.window();
     if window.is_visible() {
@@ -296,12 +285,8 @@ fn remember_size(ui: &AppWindow) {
     }
 }
 
-/// A size in logical pixels (what Archtoys saves and lays out in) as the
-/// window's physical pixels, with Slint's scale factor. Sizes go to the window
-/// this way, never as `LogicalSize`: Slint hands those to winit, which
-/// converts them with its own scale factor and ignores SLINT_SCALE_FACTOR, so
-/// with SLINT_SCALE_FACTOR=1.5 on a 100% desktop every close and reopen made
-/// the window a third smaller (issue #11).
+/// Sizes go to the window this way, never as `LogicalSize`: winit converts those with its own scale,
+/// ignoring SLINT_SCALE_FACTOR, so every reopen shrank the window (issue #11).
 pub(crate) fn to_physical((w, h): (f32, f32), scale: f32) -> PhysicalSize {
     PhysicalSize::new((w * scale).round() as u32, (h * scale).round() as u32)
 }
@@ -311,29 +296,27 @@ pub(crate) fn to_logical(size: PhysicalSize, scale: f32) -> (f32, f32) {
     (size.width as f32 / scale, size.height as f32 / scale)
 }
 
-/// The window size to save in config.json (the last one seen on screen).
+/// The last size seen on screen.
 pub fn window_size(ui: &AppWindow) -> Option<(u32, u32)> {
     remember_size(ui);
     WINDOW_SIZE.with(Cell::get)
 }
 
-/// The size saved last time, kept within the window's limits.
+/// Kept within the window's limits.
 pub fn set_window_size(size: Option<[u32; 2]>) {
     // a size from before v1.0.0 (smaller limits) grows to the new smallest one
     let fit = |[w, h]: [u32; 2]| (w.max(crate::WINDOW_MIN_WIDTH as u32), h.max(crate::WINDOW_MIN_HEIGHT as u32));
     WINDOW_SIZE.with(|s| s.set(size.map(fit)));
 }
 
-/// Shows the main window again with the size and place it had. On Wayland a
-/// hidden window doesn't exist anymore: it comes back as a new one, which
-/// Slint gives its default size, and the desktop places it (apps can't choose
-/// where a window goes on Wayland), so at least the size is put back.
+/// On Wayland a hidden window comes back as a new one at Slint's default size, placed by the
+/// desktop, so at least the size is put back.
 pub fn show_window(ui: &AppWindow) {
     let window = ui.window();
     if window.is_visible() {
         return;
     }
-    // the smallest size again (app.slint's min-nudge): lost after a hide on Wayland (v1.0.1)
+    // the smallest size again (app.slint's min-nudge): lost after a hide on Wayland
     ui.set_min_nudge(if ui.get_min_nudge() > 0.0 { 0.0 } else { 0.01 });
     window.show().ok();
     if let Some(position) = WINDOW_PLACE.with(Cell::take) {
@@ -343,21 +326,13 @@ pub fn show_window(ui: &AppWindow) {
     crate::zones::refresh_when_shown(ui);
 }
 
-/// Gives the window its saved size (from before it was hidden, or from the
-/// last time the app ran), no bigger than the screen.
+/// No bigger than the screen.
 pub fn restore_size(ui: &AppWindow) {
     let Some((w, h)) = WINDOW_SIZE.with(Cell::get) else { return };
     let size = (w as f32, h as f32);
-    // Slint resizes the window to its own idea of its size whenever the two
-    // differ, and that idea was wrong twice with SLINT_SCALE_FACTOR: a size set
-    // before the window exists is kept at scale 1, so once the window exists
-    // (at 1.5) Slint "corrects" it to the layout's 520 px; and the later fix
-    // was undone the same way. The window showed at a wrong size and jumped to
-    // the saved one (issue #11: the size "pops", and on KDE the window crept to
-    // the top left). So Slint is told the size too (`Resized`, which only
-    // updates its idea), and it is applied again the moment the window exists,
-    // before its first frame (seen in the Wayland log: the first buffer has the
-    // saved size).
+    // Slint resizes the window to its own idea of its size, wrong with SLINT_SCALE_FACTOR (issue #11:
+    // the size popped, on KDE the window crept). So Slint is told too (`Resized` only updates its idea),
+    // and the size is applied again once the window exists, before its first frame.
     let apply = move |ui: &AppWindow| {
         let window = ui.window();
         let logical = fit_screen(ui, size);
@@ -416,8 +391,6 @@ fn search_card(hit: u32) -> SearchCard {
     }
 }
 
-/// Runs a search and shows the first page of results, with how many colors
-/// matched and how long the search took.
 pub fn show_search(ui: &AppWindow, query: &str) {
     let started = std::time::Instant::now();
     let results = crate::search::search(query);
@@ -448,7 +421,7 @@ fn search_summary(count: usize, took: Duration) -> String {
     format!("{} {noun} in {time}", grouped(count))
 }
 
-/// 31917 -> "31,917"
+/// 32007 -> "32,007"
 fn grouped(count: usize) -> String {
     let digits = count.to_string();
     let mut out = String::new();
@@ -461,7 +434,7 @@ fn grouped(count: usize) -> String {
     out
 }
 
-/// What the search field says it knows, the real count: "31,917 names".
+/// What the search field says it knows, the real count: "32,007 names".
 pub fn search_names() -> String {
     format!("{} names", grouped(crate::name_index::name_count()))
 }
@@ -500,11 +473,8 @@ pub fn release_search(ui: &AppWindow) {
     });
 }
 
-/// Screenshots and other big buffers get memory of their own that goes back to
-/// the system when freed. glibc otherwise raises this size to the biggest
-/// buffer freed (a 5 MB screenshot), keeps the next ones in the threads' own
-/// heaps, and malloc_trim can't give those back: about 11 MB stayed after a
-/// few text captures (v1.0.1). Before any other thread runs.
+/// Big buffers (screenshots) get their own memory that goes back when freed. Else glibc raises the
+/// threshold to the biggest freed one and about 11 MB stayed after a few captures. Call before threads.
 pub(crate) fn big_buffers_go_back() {
     #[cfg(target_env = "gnu")]
     {
@@ -519,8 +489,7 @@ pub(crate) fn big_buffers_go_back() {
     }
 }
 
-/// Hands memory the app freed back to the system. glibc keeps freed memory
-/// for later otherwise, and it still counts as the app's.
+/// glibc keeps freed memory for later otherwise, and it still counts as the app's.
 pub(crate) fn return_free_memory() {
     #[cfg(target_env = "gnu")]
     {
@@ -534,7 +503,6 @@ pub(crate) fn return_free_memory() {
     }
 }
 
-/// The color of the search card at `index`, if there is one.
 pub fn search_hit_color(index: i32) -> Option<Rgb> {
     let index = usize::try_from(index).ok()?;
     SEARCH_HITS.with(|h| h.borrow().get(index).map(|&hit| crate::search::entry(hit).1))
@@ -550,8 +518,6 @@ pub fn sync_history_model(ui: &AppWindow, history_store: &HistoryStore) {
     ui.set_history_model(ModelRc::from(Rc::new(VecModel::from(colors))));
 }
 
-/// Adds a color to the front of the history, unless it is already the newest.
-/// The Color Picker keeps the last 500 colors (before v0.7.0 it kept all).
 pub(crate) const MAX_COLOR_HISTORY: usize = 500;
 
 pub fn push_history(history_store: &HistoryStore, rgb: Rgb) {
@@ -571,8 +537,7 @@ pub fn copy_text_async(text: String) {
     });
 }
 
-/// Puts a picture (RGBA pixels) on the clipboard; like the text, a thread
-/// keeps offering it until something else is copied.
+/// Like the text, a thread keeps offering it until something else is copied.
 pub fn copy_image_async(rgba: Vec<u8>, width: u32, height: u32) {
     thread::spawn(move || match Clipboard::new() {
         Ok(mut clipboard) => {
@@ -585,7 +550,6 @@ pub fn copy_image_async(rgba: Vec<u8>, width: u32, height: u32) {
     });
 }
 
-/// A color was picked: add it to history, show it, copy it if enabled, save.
 pub fn apply_selected_color(ui: &AppWindow, history_store: &HistoryStore, rgb: Rgb) {
     push_history(history_store, rgb);
     sync_history_model(ui, history_store);
