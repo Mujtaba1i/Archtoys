@@ -747,6 +747,8 @@ jobs:
           - { image: "ubuntu:22.04", distro: debian }
           # Tumbleweed: the openSUSE people use on desktops
           - { image: "opensuse/tumbleweed:latest", distro: suse }
+          # Leap 16: the stable openSUSE (v1.2.0)
+          - { image: "opensuse/leap:16.0", distro: suse }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
