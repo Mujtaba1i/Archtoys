@@ -32,6 +32,8 @@ ExclusiveArch:  x86_64
 # archtoys-debuginfo would not match the AppImage, .deb or tarball (the same
 # build, stripped). CI's RPM check compares them.
 %global _no_recompute_build_ids 1
+# Fedora seeds a unique build ID per package (--build-id-seed), which find-debuginfo refuses with -n
+%undefine _unique_build_ids
 # openSUSE may not define it (v1.2.0). Fedora does, so there this does nothing
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
