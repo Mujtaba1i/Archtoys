@@ -725,8 +725,10 @@ class Zones {
                 style: 'font-family: monospace; font-size: 12px; color: #ecedf0; background-color: #232428; border-radius: 6px; padding: 3px 8px;'}));
         hint.add_child(new St.Label({text: s.snap ? 'Drag a window to the top of the screen, then onto a zone of a layout' : 'held, drop the window on a zone',
             y_align: Clutter.ActorAlign.CENTER, style: 'font-size: 14px; color: #ecedf0;'}));
-        const toast = new St.BoxLayout({vertical: true,
+        const toast = new St.BoxLayout({
             style: 'border-radius: 12px; background-color: rgba(26, 27, 30, 0.96); border: 1px solid rgba(236, 237, 240, 0.12);'});
+        // GNOME 51 removed St.BoxLayout's vertical, its layout manager's orientation works on 46 to 51
+        toast.layout_manager.orientation = Clutter.Orientation.VERTICAL;
         toast.add_child(hint);
         toast.add_child(new St.Widget({style: `height: 2px; background-color: ${accent};`}));
         toast.set_position(wx + 24, wy + wh - 46 - 28);

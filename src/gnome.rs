@@ -362,6 +362,7 @@ mod tests {
         assert!(js.contains("open-new-window-application-${n}") && js.contains("Main.wm._openNewApplicationWindow"));
         // v1.2.1: the drop takes the key from the button's release, not from after it (GNOME's input thread)
         assert!(js.contains("Clutter.get_current_event()") && js.contains("Clutter.EventType.BUTTON_RELEASE"));
+        assert!(!js.contains("vertical:"), "GNOME 51 has no St.BoxLayout vertical, set the layout manager's orientation");
         // the tile's actions are the ones main.rs handles for the tray, and the icon is the one written
         for action in ["'awake-start'", "'awake-stop'", "'caffeine'", "'awake-symbolic.svg'"] {
             assert!(js.contains(action), "{action}");
