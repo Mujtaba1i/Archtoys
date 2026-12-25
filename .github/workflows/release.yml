@@ -322,6 +322,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write       # Sigstore signs the provenance with this run's identity
+      attestations: write   # GitHub keeps it too, for gh attestation verify
     steps:
       # only what users download, not the shared bare binary (attached to v0.8.1 by mistake)
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -334,6 +336,19 @@ jobs:
           path: artifacts
 
       - run: ls -la artifacts
+
+      # signed proof that this workflow built these files from this commit, checked with
+      # gh attestation verify <file> --repo Mujtaba1i/Archtoys (Scorecard's Signed-Releases)
+      - name: Provenance of the downloads
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifacts/*
+
+      - name: Provenance file beside the downloads
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$BUNDLE" "artifacts/archtoys-$GITHUB_REF_NAME.intoto.jsonl"
 
       # publish.yml rewrites SHA256SUMS with the .deb and RPMs right before going public
       - name: Checksums
@@ -357,16 +372,27 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write       # the .deb's provenance, as the other downloads'
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: deb
           path: deb
 
+      - name: Provenance of the .deb
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: deb/*.deb
+
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" deb/*.deb --repo "$GITHUB_REPOSITORY" --clobber
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" "deb/archtoys-$GITHUB_REF_NAME-deb.intoto.jsonl"
+          gh release upload "$GITHUB_REF_NAME" deb/*.deb deb/*.intoto.jsonl --repo "$GITHUB_REPOSITORY" --clobber
 
   # Starts COPR's build once the release's binary exists. It first looks at
   # COPR's queue: a build of this release that is already queued or running
