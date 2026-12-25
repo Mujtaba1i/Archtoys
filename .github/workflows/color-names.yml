@@ -94,3 +94,25 @@ jobs:
           # a pull request opened by this workflow's token doesn't start CI by itself
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
           echo "meodai/color-names $TAG: the pull request from $BRANCH brings it, CI is running on it." >> "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: Report
+    if: ${{ !cancelled() }}
+    needs: [newest]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Open, update or close the Color names issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs) }}
+          ISSUE_TITLE: Color names failed
+        run: python3 .github/scripts/ci_issue.py
