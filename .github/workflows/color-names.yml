@@ -21,9 +21,7 @@ jobs:
     # 26.04 like ci.yml's unit-tests: older glibc math builds the index one bit off
     runs-on: ubuntu-26.04
     permissions:
-      contents: write        # the pull request's branch
-      pull-requests: write   # open the pull request
-      actions: write         # start CI on it
+      contents: read         # the branch and the pull request go through the app's token below
     env:
       GH_TOKEN: ${{ github.token }}
       BRANCH: color-names-update
@@ -72,9 +70,22 @@ jobs:
           cargo test --locked write_name_index -- --ignored
           cargo test --locked name_index
 
+      # a pull request opened with the workflow's own token waits for an approval and starts no CI,
+      # one opened by an app starts CI like anyone's (the app: COMMANDS.txt of v1.2.1 hotfix 3)
+      - name: The Archtoys color names app's token
+        id: app
+        if: steps.check.outputs.tag != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.COLOR_NAMES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COLOR_NAMES_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Open the pull request
         if: steps.check.outputs.tag != ''
         env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           TAG: ${{ steps.check.outputs.tag }}
           NAMES: ${{ steps.update.outputs.names }}
         run: |
@@ -91,9 +102,7 @@ jobs:
           else
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
           fi
-          # a pull request opened by this workflow's token doesn't start CI by itself
-          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
-          echo "meodai/color-names $TAG: the pull request from $BRANCH brings it, CI is running on it." >> "$GITHUB_STEP_SUMMARY"
+          echo "meodai/color-names $TAG: the pull request from $BRANCH brings it, and its CI starts by itself." >> "$GITHUB_STEP_SUMMARY"
 
   report:
     name: Report
