@@ -48,6 +48,15 @@ class ReleaseNotes(unittest.TestCase):
         self.assertNotIn("Docs", body)
         self.assertEqual(release_notes.body([]), "")
 
+    def test_each_extra_m_is_a_sub_point_of_its_commit(self):
+        log = ("Mujtaba1i\tFIX: 20 bugs\x1fbug A\n\n- bug B\n\nSigned-off-by: M <m@x>\n\x1e"
+               "\nMujtaba1i\tCI: faster\x1f\x1e\ndependabot[bot]\tBump x\x1fsome body\n\x1e\n")
+        details = {}
+        changes, technical = release_notes.split(log.split("\x1e"), details)
+        self.assertEqual((changes, technical), (["FIX: 20 bugs", "CI: faster"], ["Bump x"]))
+        self.assertEqual(release_notes.body(changes, details=details),
+                         "### Fixes\n\n- 20 bugs\n  - bug A\n  - bug B\n\n### CI and tests\n\n- CI: faster")
+
     def test_only_peoples_pull_requests_are_listed(self):
         merges = ("Merge pull request #66 from Mujtaba1i/dependabot/cargo/rust-libraries\x1fBump: things\x1e"
                   "Merge pull request #70 from sara/docs\x1f\nFIX: a typo in the wiki\n\x1e"

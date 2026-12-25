@@ -40,7 +40,8 @@ RANGE="${BASE:+$BASE..}$TAG_SHA"
 PREV="$(git describe --tags --exact-match --match 'v[0-9]*' "$BASE" 2>/dev/null || true)"
 echo "Version: $CURRENT -> $VERSION   (changes since: ${BASE:-the beginning})"
 
-LOG="$(git log --reverse --no-merges --format='%an%x09%s' "$RANGE")"
+# each commit's body (its extra -m) comes too: sub-points in the release's body
+LOG="$(git log --reverse --no-merges --format='%an%x09%s%x1f%b%x1e' "$RANGE")"
 CHANGES="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" changes)"
 TECHNICAL="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" technical)"
 PRS="$(git log --reverse --merges --format='%s%x1f%b%x1e' "$RANGE" | python3 "$(dirname "$0")/release_notes.py" prs)"

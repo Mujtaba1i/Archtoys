@@ -7,6 +7,7 @@ import { ScrollView } from "std-widgets.slint";
 export struct NoteLine {
     text: string,
     heading: bool,
+    sub: bool,      // a sub-point of the line above (its commit's extra -m)
 }
 
 // One version's changes in the update dialog (issue #53)
@@ -152,6 +153,7 @@ export component UpdateDialog inherits Rectangle {
                         for line in release.items : HorizontalLayout {
                             spacing: 10px;
                             padding-top: line.heading ? 4px : 0px;
+                            padding-left: line.sub ? 16px : 0px;
                             if line.heading : Text {
                                 text: line.text;
                                 color: Skin.text-main;

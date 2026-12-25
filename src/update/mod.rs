@@ -99,13 +99,15 @@ pub fn parse_releases(json: &str, current: &str) -> Option<Release> {
 /// A section title in the notes ("## Fixes"): the lines after it are its own.
 /// Releases before v1.0.2 have no sections.
 pub const HEADING: &str = "## ";
+/// A sub-point, an extra -m of its commit (v1.2.2), starts with this.
+pub const SUB: &str = "  ";
 
 /// The release notes' changes, as plain text (no Markdown): the list before
 /// the folded Dependabot panel, with its sections' titles ("### Fixes").
 fn notes(body: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for line in body.lines() {
-        let line = line.trim();
+    for raw in body.lines() {
+        let line = raw.trim();
         if line.starts_with("<details") {
             break;
         }
@@ -116,7 +118,7 @@ fn notes(body: &str) -> Vec<String> {
         let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) else { continue };
         let plain = strip_markdown(item);
         if !plain.is_empty() {
-            out.push(plain);
+            out.push(if raw.starts_with([' ', '\t']) { format!("{SUB}{plain}") } else { plain });
         }
     }
     out
@@ -192,10 +194,16 @@ fn feed_notes(html: &str) -> Vec<String> {
         };
         let after = &rest[start..];
         let open_end = after.find('>').map_or(after.len(), |i| i + 1);
-        let end = after.find(close).unwrap_or(after.len()).max(open_end);
+        let mut end = after.find(close).unwrap_or(after.len()).max(open_end);
+        if !heading {
+            // a point with sub-points: its own text ends where their list starts
+            end = after[..end].find("<ul").unwrap_or(end).max(open_end);
+        }
         let text = unescape(strip_tags(&after[open_end..end]).trim());
+        let before = &html[..html.len() - after.len()];
+        let sub = !heading && before.matches("<ul").count() > before.matches("</ul>").count() + 1;
         if !text.is_empty() {
-            out.push(if heading { format!("{HEADING}{text}") } else { text });
+            out.push(if heading { format!("{HEADING}{text}") } else if sub { format!("{SUB}{text}") } else { text });
         }
         rest = &after[end..];
     }
@@ -586,6 +594,11 @@ mod tests {
         assert_eq!(feed_notes(html), vec!["## Features", "New toy", "## Fixes", "No & freeze"]);
         // before v1.0.2: no sections, the lines alone
         assert_eq!(feed_notes("<ul><li>One</li><li>Two</li></ul>"), vec!["One", "Two"]);
+        // v1.2.2: a commit's extra -m lines are sub-points
+        let body = "### Fixes\n\n- 20 bugs\n  - bug A\n  - bug B\n- No freeze";
+        assert_eq!(notes(body), vec!["## Fixes", "20 bugs", "  bug A", "  bug B", "No freeze"]);
+        let html = "<h3>Fixes</h3>\n<ul>\n<li>20 bugs\n<ul>\n<li>bug A</li>\n<li>bug B</li>\n</ul>\n</li>\n<li>No freeze</li>\n</ul>";
+        assert_eq!(feed_notes(html), vec!["## Fixes", "20 bugs", "  bug A", "  bug B", "No freeze"]);
     }
 
     #[test]

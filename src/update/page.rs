@@ -197,9 +197,10 @@ fn show(ui: &AppWindow, release: &Release) {
             items: ModelRc::from(Rc::new(VecModel::from(
                 items
                     .iter()
-                    .map(|i| match i.strip_prefix(super::HEADING) {
-                        Some(title) => crate::NoteLine { text: title.into(), heading: true },
-                        None => crate::NoteLine { text: i.as_str().into(), heading: false },
+                    .map(|i| match (i.strip_prefix(super::HEADING), i.strip_prefix(super::SUB)) {
+                        (Some(title), _) => crate::NoteLine { text: title.into(), heading: true, sub: false },
+                        (_, Some(point)) => crate::NoteLine { text: point.into(), heading: false, sub: true },
+                        _ => crate::NoteLine { text: i.as_str().into(), heading: false, sub: false },
                     })
                     .collect::<Vec<_>>(),
             ))),

@@ -1,6 +1,7 @@
 """Splits the commits since the last release for the release notes.
 
-Reads "author<TAB>subject" lines (oldest first) on stdin:
+Reads "author<TAB>subject<US>body<RS>" records (oldest first) on stdin, or
+plain "author<TAB>subject" lines:
   release_notes.py changes     what users read, one line each (the RPM spec, AppStream)
   release_notes.py body        the same in sections, for the GitHub release (v1.0.2)
   release_notes.py technical   Dependabot's updates, for the folded panel
@@ -13,6 +14,12 @@ A subject's section comes from how it starts (v1.0.2): "FEATURE (Area): ...",
 "FIX: ...", "BUG: ...", "CI: ...", "DOCS: ...", "DEPS: ...". The word goes, an
 area stays ("Area: ..."). Anything else is "Other changes". An empty section
 isn't shown, and the app's update dialog shows the same sections.
+
+A commit's body (each extra -m) becomes sub-points of its line in "body"
+(v1.2.2): git commit -m "FIX: 20 bugs" -m "bug A" -m "bug B" gives
+"- 20 bugs" with "  - bug A" and "  - bug B" under it. A leading "- " is
+dropped and trailers like "Signed-off-by:" are left out. "changes" stays
+one line per commit.
 """
 import os
 import re
@@ -29,19 +36,28 @@ KINDS = {
     "DOCS": "Docs", "DOC": "Docs", "README": "Docs", "WIKI": "Docs",
 }
 ORDER = ["Features", "Fixes", "Pull requests", "Dependencies", "CI and tests", "Docs", "Other changes"]
+TRAILER = re.compile(r"^[A-Za-z-]+-by:", re.I)
 PREFIX = re.compile(r"^(?P<kind>[A-Za-z]+)\s*(?:\((?P<area>[^)]*)\))?\s*:\s*(?P<text>.+)$")
 
 
-def split(lines):
+def split(lines, details=None):
+    """(changes, technical). `details`, a dict, gets each change's sub-points (its body's lines)."""
     changes, technical = [], []
     for line in lines:
-        author, _, subject = line.rstrip("\n").partition("\t")
+        head, _, rest = line.strip("\n").partition("\x1f")
+        author, _, subject = head.partition("\t")
         subject = subject.strip()
         if not subject or SKIP.match(subject):
             continue
         target = technical if author.strip() in UPDATE_BOTS else changes
         if subject not in target:
             target.append(subject)
+        if details is not None and target is changes:
+            points = details.setdefault(subject, [])
+            for point in rest.splitlines():
+                point = re.sub(r"^\s*[-*]\s+", "", point).strip()
+                if point and not TRAILER.match(point) and point not in points:
+                    points.append(point)
     return changes, technical
 
 
@@ -56,22 +72,24 @@ def section(subject):
     return kind, f"{area}: {text}" if area else text
 
 
-def sections(changes, prs=()):
-    """{section: [lines]} in ORDER, the empty ones left out."""
+def sections(changes, prs=(), details=None):
+    """{section: [(line, sub-points)]} in ORDER, the empty ones left out."""
     found = {}
     for subject in changes:
         kind, line = section(subject)
-        found.setdefault(kind, []).append(line)
+        found.setdefault(kind, []).append((line, (details or {}).get(subject, [])))
     if prs:
-        found["Pull requests"] = list(prs)
+        found["Pull requests"] = [(pr, []) for pr in prs]
     return {k: found[k] for k in ORDER if found.get(k)}
 
 
-def body(changes, prs=()):
-    """The sectioned list, in Markdown ("### Fixes" and "- line"s)."""
+def body(changes, prs=(), details=None):
+    """The sectioned list, in Markdown ("### Fixes", "- line"s and their "  - sub-point"s)."""
     out = []
-    for title, lines in sections(changes, prs).items():
-        out += ["", f"### {title}", ""] + [f"- {line}" for line in lines]
+    for title, lines in sections(changes, prs, details).items():
+        out += ["", f"### {title}", ""]
+        for line, points in lines:
+            out += [f"- {line}"] + [f"  - {p}" for p in points]
     return "\n".join(out[1:])
 
 
@@ -93,12 +111,14 @@ def main(which):
     if which == "prs":
         print("\n".join(pull_requests(sys.stdin.read())))
         return
-    changes, technical = split(sys.stdin)
+    text = sys.stdin.read()
+    details = {}
+    changes, technical = split(text.split("\x1e") if "\x1e" in text else text.splitlines(), details)
     if which == "technical":
         print("\n".join(technical))
     elif which == "body":
         # the pull requests (from "prs") come in PRS, one per line
-        print(body(changes, [l for l in os.environ.get("PRS", "").splitlines() if l.strip()]))
+        print(body(changes, [l for l in os.environ.get("PRS", "").splitlines() if l.strip()], details))
     else:
         print("\n".join(section(c)[1] for c in changes))
 
