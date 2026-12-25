@@ -29,7 +29,8 @@ if [ "$mode" = preinstalled ]; then
   esac
 fi
 
-# downloads get 3 tries: openSUSE's CDN once timed out on `zypper refresh` (curl error 28)
+# downloads get 3 tries: openSUSE's CDN once timed out on `zypper refresh` (curl error 28), and
+# once refused a new snapshot's file (403) for longer than a minute, so the waits are 1 and 2 minutes
 docker run --rm -v "$here/tesseract-install:/scripts:ro" -v "$here/mirror-try.sh:/mirror-try.sh:ro" "$image" sh -c "
   set -e
   . /mirror-try.sh
@@ -40,8 +41,8 @@ docker run --rm -v "$here/tesseract-install:/scripts:ro" -v "$here/mirror-try.sh
       tail -n 30 /tmp/install.log 2>/dev/null
       exit 1
     fi
-    echo \"::warning::Try \$try of 3 to install Tesseract on $image failed (the download, most likely). Trying again in \$((try * 20)) s\"
-    sleep \$((try * 20))
+    echo \"::warning::Try \$try of 3 to install Tesseract on $image failed (the download, most likely). Trying again in \$((try * 60)) s\"
+    sleep \$((try * 60))
     try=\$((try + 1))
   done
   version=\$(tesseract --version 2>&1 | head -n 1)
