@@ -1,0 +1,40 @@
+# Advisories Scorecard's Vulnerabilities check (osv-scanner) skips on purpose, each with why and
+# until when. All are "unmaintained" notices, not security holes, for libraries Archtoys doesn't use
+# itself: they come through Slint, ksni and zbus 5, and go when those move (Dependabot brings it).
+# cargo deny allows them for the same reason (deny.toml: unmaintained = "workspace").
+# At the date each one counts again: look whether it's gone, else give it a new date.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-03-25
+reason = "chrono is unmaintained, not a security hole. It comes only through Slint (i-slint-core)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+ignoreUntil = 2027-03-25
+reason = "bincode is unmaintained, not a security hole. It comes only through Slint's compiler (typed-index-collections), at build time"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0441"
+ignoreUntil = 2027-03-25
+reason = "pin-utils is unmaintained, not a security hole. It comes only through Slint (spin_on)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+ignoreUntil = 2027-03-25
+reason = "ttf-parser is unmaintained, not a security hole. It comes only through winit's title bar (sctk-adwaita, ab_glyph) under Slint"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-03-25
+reason = "zbus_names was merged into zbus 6, not a security hole. zbus 5 stays while Slint and ksni use it"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-03-25
+reason = "zvariant was merged into zbus 6, not a security hole. zbus 5 stays while Slint and ksni use it"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-03-25
+reason = "zvariant_derive was merged into zbus 6, not a security hole. zbus 5 stays while Slint and ksni use it"
