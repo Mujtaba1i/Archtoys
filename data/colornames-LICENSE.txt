@@ -1,5 +1,5 @@
 Color names in colornames.csv come from https://github.com/meodai/color-names
-(release v14.89.0, downloaded 2026-12-23). They are used under the MIT License:
+(release v14.90.0, downloaded 2026-12-25). They are used under the MIT License:
 
 MIT License
 
