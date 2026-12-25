@@ -203,7 +203,13 @@ fn feed_notes(html: &str) -> Vec<String> {
         let before = &html[..html.len() - after.len()];
         let sub = !heading && before.matches("<ul").count() > before.matches("</ul>").count() + 1;
         if !text.is_empty() {
-            out.push(if heading { format!("{HEADING}{text}") } else if sub { format!("{SUB}{text}") } else { text });
+            out.push(if heading {
+                format!("{HEADING}{text}")
+            } else if sub {
+                format!("{SUB}{text}")
+            } else {
+                text
+            });
         }
         rest = &after[end..];
     }
