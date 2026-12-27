@@ -29,7 +29,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # the font finder: both already built for Slint, same versions and features
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 swash = { version = "0.2.10", default-features = false, features = ["render"] }
-x11rb = { version = "0.14.0", features = ["randr", "xinput"] }
+# the same version winit, arboard and softbuffer use, so it is compiled once
+x11rb = { version = "0.13.2", features = ["randr", "xinput"] }
 # KDE Plasma 6 Wayland: whether Shift is held, from KWin's keystate (Snap Assistant).
 # Both already come with winit.
 wayland-client = "0.31"
@@ -46,6 +47,14 @@ getrandom = "0.4"
 # PowerRename's patterns: about 100 KB instead of regex's 1 MB (\d, \w and ignore case are
 # ASCII, plain-text search ignores case in any language itself). MIT or Apache-2.0
 regex-lite = "0.1"
+# QRunner's ha.mr links read like a browser reads them (WHATWG). Already built for webbrowser
+url = "2.5.9"
+# QRunner reads QR codes and barcodes (EAN, UPC, Code 128...) with rxing: +0.72 MB (every
+# other format: +0.4 MB more). Its "no_character_set_support" saves 0.2 MB but panics on every
+# QR code's text. Apache-2.0
+rxing = { version = "0.9.4", default-features = false, features = ["qrcode", "oned", "decoders", "multi_barcode_readers", "encoding_rs"] }
+# and makes QR codes with qrcode: +0.07 MB. MIT or Apache-2.0
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 
 [profile.release]
 # No symbol tables: 28% smaller (27.6 MB -> 19.8 MB) at no build cost.
@@ -94,5 +103,6 @@ assets = [
     ["packaging/archtoys-512.png", "usr/share/icons/hicolor/512x512/apps/archtoys.png", "644"],
     ["packaging/archtoys.png", "usr/share/icons/hicolor/1024x1024/apps/archtoys.png", "644"],
     ["data/colornames-LICENSE.txt", "usr/share/doc/archtoys/colornames-LICENSE.txt", "644"],
+    ["data/hamr-LICENSE.txt", "usr/share/doc/archtoys/hamr-LICENSE.txt", "644"],
     ["README.md", "usr/share/doc/archtoys/README.md", "644"],
 ]

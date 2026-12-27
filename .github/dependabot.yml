@@ -27,6 +27,10 @@ updates:
       # fixed by #84): Archtoys stays on 1.6.2 until a release after it
       - dependency-name: "blocking"
         versions: ["1.7.0"]
+      # x11rb 0.14 (v1.3.0): winit, arboard and softbuffer still use 0.13, so 0.14 built a second
+      # copy of it. 0.15 or later still comes as a pull request. Drop this once winit moves to 0.14
+      - dependency-name: "x11rb"
+        versions: [">= 0.14.0, < 0.15.0"]
     commit-message:
       prefix: "Bump"
 
