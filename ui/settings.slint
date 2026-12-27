@@ -9,6 +9,18 @@ import { FontFinder } from "text.slint";
 import { Updater } from "update.slint";
 import { Desktop } from "gnome.slint";
 import { Awake } from "awake.slint";
+import { QRunner } from "qrunner.slint";
+
+// The search at the top of Settings: a card shows when what is typed is in its
+// section's name, its title or the line under it (any case).
+export global SettingsSearch {
+    in-out property <string> query;
+    property <string> q: self.query.to-lowercase();
+    // Slint has no "contains": the text changes when the words are taken out of it
+    pure public function shows(text: string) -> bool {
+        return self.q == "" || text.to-lowercase().replace-all(self.q, "") != text.to-lowercase();
+    }
+}
 
 // A hotkey's keys and its Change button (mockup 09)
 component HotkeyControl inherits HorizontalLayout {
@@ -120,6 +132,51 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
+        if !root.about-open : Rectangle {
+            height: 40px;
+            border-radius: 10px;
+            background: Skin.pick(#0f1012, #ffffff);
+            border-width: 1px;
+            border-color: settings-search.has-focus ? Skin.aurora-accent : Skin.border-strong;
+            Image {
+                x: 14px;
+                source: @image-url("search.svg");
+                width: 16px;
+                height: 16px;
+                colorize: Skin.text-faint;
+            }
+            settings-search := TextInput {
+                x: 40px;
+                width: parent.width - 54px;
+                text <=> SettingsSearch.query;
+                single-line: true;
+                color: Skin.text-main;
+                font-size: 15px;
+                vertical-alignment: center;
+                accessible-label: "Search the settings";
+                key-pressed(event) => {
+                    if event.text == Key.Escape && self.text != "" {
+                        self.text = "";
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            if SettingsSearch.query == "" : Text {
+                x: 40px;
+                text: "Search the settings";
+                color: Skin.text-faint;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+        }
+        if !root.about-open && !(SettingsSearch.shows("Home Show what each toy does Off: Home lists only their names and how to start them") || SettingsSearch.shows("Captures Hide the mouse pointer in captures The frozen screen is taken without it, then you pick as usual") || SettingsSearch.shows("Color Picker Color card How the picked color fills the big card Hotkey Your desktop manages it. Change opens System Settings.  Auto copy Copy the first format as soon as you pick Minimize on pick Hide the window while you pick Show color name On the color card and the shades Formats Choose the formats and their order History The last 500 colors. Clear keeps only the current one.") || SettingsSearch.shows("Color editor Cancel forgets the edit Off: Cancel keeps it, like clicking outside Keep the edit after a restart Reopen the editor where you left it Start fresh when the color changes A new pick, a history color or a search result resets the edit") || SettingsSearch.shows("Text Extractor Hotkey Your desktop manages it. Change opens System Settings.  After selecting text Stay minimized Minimize Archtoys for a capture, and keep it minimized afterwards Line breaks Keep them for code and lists, join them for paragraphs Engine Languages History Text only, the last 500") || SettingsSearch.shows("Font finder Find fonts online Download fonts from Google Fonts while searching. Off: only the fonts on your computer Downloaded fonts Saved pictures") || SettingsSearch.shows("Screen Ruler Hotkey Your desktop manages it. Change opens System Settings.  Change the tolerance with How much a color must differ to be an edge Mode when it opens The last one you used, or always one Units cm and inches when the screen reports its size Scaled pixels Across screens History Sizes only, the last 500") || SettingsSearch.shows("Awake Awake in Quick Settings Caffeine has its own tile, so Awake's is hidden until you turn it on") || SettingsSearch.shows("Micro-toys Screenshot to clipboard hotkey Your desktop manages it. Change opens System Settings.  Image Resizer: a notification when it's done How many pictures were resized, and where they were saved") || SettingsSearch.shows("PowerRename In the right-click menu Dolphin, Nautilus, Nemo and Thunar: PowerRename Remember what I searched and replaced In the lists of Search for and Replace with, as I type How many to remember The newest first Start with the options I used last Patterns, case, numbering and the rest. Off: always the defaults") || SettingsSearch.shows("QRunner Read codes in the frozen screen Color Picker, Text Extractor and Screen Ruler show the QR codes and barcodes they find Use ha.mr when it is online Shorter links and smaller codes. A code made with ha.mr works as long as ha.mr does. Off: always a normal QR Use HTTPS in short links Turn off only for old devices that can not open HTTPS Remember scanned codes In History, Scanned Remember created codes In History, Created") || SettingsSearch.shows("App Theme Aurora glow A soft glow behind the window in the color you picked last Start on login Minimize to tray on close Keep running in the tray when you close the window Reduce motion Fewer moving things: the font search shows its best guess instead of changing fonts Check for updates  Once a day, after Archtoys starts About Archtoys Version, credits and licences Buy me a coffee If Archtoys saves you time, a one-time tip helps keep it going Report a problem Opens a GitHub issue with the app and system details filled in")) : Text {
+            text: "No settings match \"" + SettingsSearch.query + "\"";
+            color: Skin.text-muted;
+            font-size: 15px;
+            horizontal-alignment: center;
+        }
+
         // GNOME: the helper, at the top while it isn't running, in a card with an accent ring (mockup 09)
         if !root.about-open && (Desktop.helper == 1 || Desktop.helper == 2) : Rectangle {
             border-radius: 14px;
@@ -181,11 +238,11 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("Home Show what each toy does Off: Home lists only their names and how to start them") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Home"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Home Show what each toy does Off: Home lists only their names and how to start them") : SettingCard {
                     first: true;
                     title: "Show what each toy does";
                     subtitle: "Off: Home lists only their names and how to start them";
@@ -199,11 +256,11 @@ export component SettingsPage inherits ScrollView {
         }
 
         // only where captures would have the pointer in them and it can be left out
-        if !root.about-open && Desktop.no-cursor-possible : VerticalLayout {
+        if !root.about-open && Desktop.no-cursor-possible && SettingsSearch.shows("Captures Hide the mouse pointer in captures The frozen screen is taken without it, then you pick as usual") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Captures"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Captures Hide the mouse pointer in captures The frozen screen is taken without it, then you pick as usual") : SettingCard {
                     first: true;
                     title: "Hide the mouse pointer in captures";
                     subtitle: "The frozen screen is taken without it, then you pick as usual";
@@ -216,11 +273,11 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("Color Picker Color card How the picked color fills the big card Hotkey Your desktop manages it. Change opens System Settings.  Auto copy Copy the first format as soon as you pick Minimize on pick Hide the window while you pick Show color name On the color card and the shades Formats Choose the formats and their order History The last 500 colors. Clear keeps only the current one.") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Color Picker"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Color Picker Color card How the picked color fills the big card") : SettingCard {
                     first: true;
                     title: "Color card";
                     subtitle: "How the picked color fills the big card";
@@ -231,7 +288,7 @@ export component SettingsPage inherits ScrollView {
                         picked(i) => { root.setting-card-gradient = i == 1; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color Picker Hotkey Your desktop manages it. Change opens System Settings. ") : SettingCard {
                     title: "Hotkey";
                     subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
                     HotkeyControl {
@@ -248,7 +305,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color Picker Auto copy Copy the first format as soon as you pick") : SettingCard {
                     title: "Auto copy";
                     subtitle: "Copy the first format as soon as you pick";
                     Switch {
@@ -257,7 +314,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-autocopy = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color Picker Minimize on pick Hide the window while you pick") : SettingCard {
                     title: "Minimize on pick";
                     subtitle: "Hide the window while you pick";
                     Switch {
@@ -266,7 +323,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-minimize = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color Picker Show color name On the color card and the shades") : SettingCard {
                     title: "Show color name";
                     subtitle: "On the color card and the shades";
                     Switch {
@@ -275,7 +332,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-show-name = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color Picker Formats Choose the formats and their order") : SettingCard {
                     title: "Formats";
                     subtitle: "Choose the formats and their order";
                     PillButton {
@@ -283,7 +340,7 @@ export component SettingsPage inherits ScrollView {
                         clicked => { root.formats-open = true; }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color Picker History The last 500 colors. Clear keeps only the current one.") : SettingCard {
                     title: "History";
                     subtitle: "The last 500 colors. Clear keeps only the current one.";
                     PillButton {
@@ -294,11 +351,11 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("Color editor Cancel forgets the edit Off: Cancel keeps it, like clicking outside Keep the edit after a restart Reopen the editor where you left it Start fresh when the color changes A new pick, a history color or a search result resets the edit") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Color editor"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Color editor Cancel forgets the edit Off: Cancel keeps it, like clicking outside") : SettingCard {
                     first: true;
                     title: "Cancel forgets the edit";
                     subtitle: "Off: Cancel keeps it, like clicking outside";
@@ -308,7 +365,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-editor-cancel-forgets = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color editor Keep the edit after a restart Reopen the editor where you left it") : SettingCard {
                     title: "Keep the edit after a restart";
                     subtitle: "Reopen the editor where you left it";
                     Switch {
@@ -317,7 +374,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-editor-keep = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Color editor Start fresh when the color changes A new pick, a history color or a search result resets the edit") : SettingCard {
                     title: "Start fresh when the color changes";
                     subtitle: "A new pick, a history color or a search result resets the edit";
                     Switch {
@@ -329,11 +386,11 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("Text Extractor Hotkey Your desktop manages it. Change opens System Settings.  After selecting text Stay minimized Minimize Archtoys for a capture, and keep it minimized afterwards Line breaks Keep them for code and lists, join them for paragraphs Engine Languages History Text only, the last 500") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Text Extractor"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Text Extractor Hotkey Your desktop manages it. Change opens System Settings. ") : SettingCard {
                     first: true;
                     title: "Hotkey";
                     subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
@@ -351,7 +408,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Text Extractor After selecting text") : SettingCard {
                     title: "After selecting text";
                     subtitle: root.setting-text-tools ? "Copy, Copy as one line, Open or Find font, on the selection (Enter copies)"
                         : "The text is copied and the capture closes. Find font needs Show tools";
@@ -361,7 +418,7 @@ export component SettingsPage inherits ScrollView {
                         picked(i) => { root.setting-text-tools = i == 0; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Text Extractor Stay minimized Minimize Archtoys for a capture, and keep it minimized afterwards") : SettingCard {
                     title: "Stay minimized";
                     subtitle: "Minimize Archtoys for a capture, and keep it minimized afterwards";
                     Switch {
@@ -370,7 +427,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-text-stay-minimized = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Text Extractor Line breaks Keep them for code and lists, join them for paragraphs") : SettingCard {
                     title: "Line breaks";
                     subtitle: "Keep them for code and lists, join them for paragraphs";
                     Segmented {
@@ -379,7 +436,7 @@ export component SettingsPage inherits ScrollView {
                         picked(i) => { root.setting-text-keep-lines = i == 0; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Text Extractor Engine") : SettingCard {
                     title: "Engine";
                     subtitle: root.text-state != 2 ? root.text-engine-info
                         : root.text-engine-info + (root.text-update == 0 ? " · checking for updates…"
@@ -392,7 +449,7 @@ export component SettingsPage inherits ScrollView {
                         clicked => { root.text-turn-on(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Text Extractor Languages") : SettingCard {
                     title: "Languages";
                     subtitle: root.text-languages-info;
                     PillButton {
@@ -400,7 +457,7 @@ export component SettingsPage inherits ScrollView {
                         clicked => { root.text-delete-languages(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Text Extractor History Text only, the last 500") : SettingCard {
                     title: "History";
                     subtitle: "Text only, the last 500";
                     PillButton {
@@ -411,11 +468,11 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("Font finder Find fonts online Download fonts from Google Fonts while searching. Off: only the fonts on your computer Downloaded fonts Saved pictures") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Font finder"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Font finder Find fonts online Download fonts from Google Fonts while searching. Off: only the fonts on your computer") : SettingCard {
                     first: true;
                     title: "Find fonts online";
                     subtitle: "Download fonts from Google Fonts while searching. Off: only the fonts on your computer";
@@ -425,7 +482,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { FontFinder.online-changed(on); root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Font finder Downloaded fonts") : SettingCard {
                     title: "Downloaded fonts";
                     subtitle: FontFinder.fonts-info;
                     PillButton {
@@ -458,7 +515,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Font finder Saved pictures") : SettingCard {
                     title: "Saved pictures";
                     subtitle: FontFinder.pictures-info;
                     PillButton {
@@ -469,11 +526,11 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("Screen Ruler Hotkey Your desktop manages it. Change opens System Settings.  Change the tolerance with How much a color must differ to be an edge Mode when it opens The last one you used, or always one Units cm and inches when the screen reports its size Scaled pixels Across screens History Sizes only, the last 500") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Screen Ruler"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Screen Ruler Hotkey Your desktop manages it. Change opens System Settings. ") : SettingCard {
                     first: true;
                     title: "Hotkey";
                     subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
@@ -491,7 +548,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Screen Ruler Change the tolerance with How much a color must differ to be an edge") : SettingCard {
                     title: "Change the tolerance with";
                     subtitle: "How much a color must differ to be an edge";
                     Segmented {
@@ -500,7 +557,7 @@ export component SettingsPage inherits ScrollView {
                         picked(i) => { root.setting-ruler-buttons = i == 1; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Screen Ruler Mode when it opens The last one you used, or always one") : SettingCard {
                     title: "Mode when it opens";
                     subtitle: "The last one you used, or always one";
                     ComboBox {
@@ -509,7 +566,7 @@ export component SettingsPage inherits ScrollView {
                         selected => { root.setting-ruler-start = self.current-index; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Screen Ruler Units cm and inches when the screen reports its size") : SettingCard {
                     title: "Units";
                     subtitle: "cm and inches when the screen reports its size";
                     Segmented {
@@ -518,7 +575,7 @@ export component SettingsPage inherits ScrollView {
                         picked(i) => { root.setting-ruler-units = i; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Screen Ruler Scaled pixels") : SettingCard {
                     title: "Scaled pixels";
                     subtitle: root.setting-ruler-logical ? "Sizes as apps see them. At 200% a 100 px button measures 100 px"
                         : "Screen pixels. At 200% a 100 px button covers 200 screen pixels";
@@ -528,7 +585,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-ruler-logical = on; root.settings-changed(); }
                     }
                 }
-                if root.several-screens : SettingCard {
+                if (root.several-screens) && SettingsSearch.shows("Screen Ruler Across screens") : SettingCard {
                     title: "Across screens";
                     subtitle: root.setting-ruler-cross ? "A measure can go on to the next screen"
                         : "A measure stops at the edge of its screen";
@@ -538,7 +595,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-ruler-cross = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Screen Ruler History Sizes only, the last 500") : SettingCard {
                     title: "History";
                     subtitle: "Sizes only, the last 500";
                     PillButton {
@@ -551,11 +608,11 @@ export component SettingsPage inherits ScrollView {
 
         // Awake: only with GNOME's Caffeine extension installed, which has its own Quick Settings
         // tile (without it Awake's tile always shows)
-        if !root.about-open && Awake.caffeine : VerticalLayout {
+        if !root.about-open && Awake.caffeine && SettingsSearch.shows("Awake Awake in Quick Settings Caffeine has its own tile, so Awake's is hidden until you turn it on") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Awake"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Awake Awake in Quick Settings Caffeine has its own tile, so Awake's is hidden until you turn it on") : SettingCard {
                     first: true;
                     title: "Awake in Quick Settings";
                     subtitle: "Caffeine has its own tile, so Awake's is hidden until you turn it on";
@@ -571,11 +628,11 @@ export component SettingsPage inherits ScrollView {
         // Micro-toys have no page of their own, so their settings show
         // wherever Settings was opened from. Switching one on or off is only
         // on Home (one place for it).
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("Micro-toys Screenshot to clipboard hotkey Your desktop manages it. Change opens System Settings.  Image Resizer: a notification when it's done How many pictures were resized, and where they were saved") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "Micro-toys"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("Micro-toys Screenshot to clipboard hotkey Your desktop manages it. Change opens System Settings. ") : SettingCard {
                     first: true;
                     title: "Screenshot to clipboard hotkey";
                     subtitle: root.hotkey-system-managed ? "Your desktop manages it. Change opens System Settings." : "";
@@ -594,7 +651,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("Micro-toys Image Resizer: a notification when it's done How many pictures were resized, and where they were saved") : SettingCard {
                     title: "Image Resizer: a notification when it's done";
                     subtitle: "How many pictures were resized, and where they were saved";
                     Switch {
@@ -607,11 +664,11 @@ export component SettingsPage inherits ScrollView {
         }
 
         // PowerRename (mockup 08)
-        if !root.about-open : VerticalLayout {
+        if !root.about-open && SettingsSearch.shows("PowerRename In the right-click menu Dolphin, Nautilus, Nemo and Thunar: PowerRename Remember what I searched and replaced In the lists of Search for and Replace with, as I type How many to remember The newest first Start with the options I used last Patterns, case, numbering and the rest. Off: always the defaults") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "PowerRename"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("PowerRename In the right-click menu Dolphin, Nautilus, Nemo and Thunar: PowerRename") : SettingCard {
                     first: true;
                     title: "In the right-click menu";
                     subtitle: "Dolphin, Nautilus, Nemo and Thunar: PowerRename";
@@ -621,7 +678,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { Renamer.toggled(on); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("PowerRename Remember what I searched and replaced In the lists of Search for and Replace with, as I type") : SettingCard {
                     title: "Remember what I searched and replaced";
                     subtitle: "In the lists of Search for and Replace with, as I type";
                     Switch {
@@ -630,7 +687,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { Renamer.remember = on; root.settings-changed(); }
                     }
                 }
-                if Renamer.remember : SettingCard {
+                if (Renamer.remember) && SettingsSearch.shows("PowerRename How many to remember The newest first") : SettingCard {
                     title: "How many to remember";
                     subtitle: "The newest first";
                     Rectangle {
@@ -677,7 +734,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("PowerRename Start with the options I used last Patterns, case, numbering and the rest. Off: always the defaults") : SettingCard {
                     title: "Start with the options I used last";
                     subtitle: "Patterns, case, numbering and the rest. Off: always the defaults";
                     Switch {
@@ -689,11 +746,71 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if !root.about-open : VerticalLayout {
+        // QRunner (v1.3.0 mockup 03)
+        if !root.about-open && SettingsSearch.shows("QRunner Read codes in the frozen screen Color Picker, Text Extractor and Screen Ruler show the QR codes and barcodes they find Use ha.mr when it is online Shorter links and smaller codes. A code made with ha.mr works as long as ha.mr does. Off: always a normal QR Use HTTPS in short links Turn off only for old devices that can not open HTTPS Remember scanned codes In History, Scanned Remember created codes In History, Created") : VerticalLayout {
+            spacing: 10px;
+            SectionLabel { text: "QRunner"; }
+            SettingGroup {
+                if SettingsSearch.shows("QRunner Read codes in the frozen screen Color Picker, Text Extractor and Screen Ruler show the QR codes and barcodes they find") : SettingCard {
+                    first: true;
+                    title: "Read codes in the frozen screen";
+                    subtitle: "Color Picker, Text Extractor and Screen Ruler show the QR codes and barcodes they find";
+                    Switch {
+                        label: "Read codes in the frozen screen";
+                        checked: QRunner.frozen;
+                        toggled(on) => { QRunner.frozen = on; QRunner.settings-changed(); }
+                    }
+                }
+                if SettingsSearch.shows("QRunner Use ha.mr when it is online Shorter links and smaller codes. A code made with ha.mr works as long as ha.mr does. Off: always a normal QR") : SettingCard {
+                    title: "Use ha.mr when it is online";
+                    subtitle: "Shorter links and smaller codes. A code made with ha.mr works as long as ha.mr does. Off: always a normal QR";
+                    Switch {
+                        label: "Use ha.mr when it is online";
+                        checked: QRunner.hamr-on;
+                        toggled(on) => { QRunner.hamr-on = on; QRunner.settings-changed(); }
+                    }
+                }
+                if SettingsSearch.shows("QRunner Use HTTPS in short links Turn off only for old devices that can not open HTTPS") : SettingCard {
+                    title: "Use HTTPS in short links";
+                    subtitle: "Turn off only for old devices that can not open HTTPS";
+                    Switch {
+                        label: "Use HTTPS in short links";
+                        checked: QRunner.https;
+                        toggled(on) => { QRunner.set-https(on); }
+                    }
+                }
+                if SettingsSearch.shows("QRunner Remember scanned codes In History, Scanned") : SettingCard {
+                    title: "Remember scanned codes";
+                    subtitle: "In History, Scanned";
+                    Switch {
+                        label: "Remember scanned codes";
+                        checked: QRunner.keep-scanned;
+                        toggled(on) => { QRunner.keep-scanned = on; QRunner.settings-changed(); }
+                    }
+                }
+                if SettingsSearch.shows("QRunner Remember created codes In History, Created") : SettingCard {
+                    title: "Remember created codes";
+                    subtitle: "In History, Created";
+                    Switch {
+                        label: "Remember created codes";
+                        checked: QRunner.keep-created;
+                        toggled(on) => { QRunner.keep-created = on; QRunner.settings-changed(); }
+                    }
+                }
+            }
+            Text {
+                text: "Each history keeps the last 500 codes. ha.mr is checked only when a code is made, at most once a week while it answers.";
+                color: Skin.text-faint;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+
+        if !root.about-open && SettingsSearch.shows("App Theme Aurora glow A soft glow behind the window in the color you picked last Start on login Minimize to tray on close Keep running in the tray when you close the window Reduce motion Fewer moving things: the font search shows its best guess instead of changing fonts Check for updates  Once a day, after Archtoys starts About Archtoys Version, credits and licences Buy me a coffee If Archtoys saves you time, a one-time tip helps keep it going Report a problem Opens a GitHub issue with the app and system details filled in") : VerticalLayout {
             spacing: 10px;
             SectionLabel { text: "App"; }
             SettingGroup {
-                SettingCard {
+                if SettingsSearch.shows("App Theme") : SettingCard {
                     first: true;
                     title: "Theme";
                     Segmented {
@@ -702,7 +819,7 @@ export component SettingsPage inherits ScrollView {
                         picked(i) => { Skin.theme = i; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App Aurora glow A soft glow behind the window in the color you picked last") : SettingCard {
                     title: "Aurora glow";
                     subtitle: "A soft glow behind the window in the color you picked last";
                     Switch {
@@ -711,7 +828,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-aurora = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App Start on login") : SettingCard {
                     title: "Start on login";
                     Switch {
                         label: "Start on login";
@@ -719,7 +836,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-autostart = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App Minimize to tray on close Keep running in the tray when you close the window") : SettingCard {
                     title: "Minimize to tray on close";
                     subtitle: "Keep running in the tray when you close the window";
                     Switch {
@@ -728,7 +845,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-minimize-tray = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App Reduce motion Fewer moving things: the font search shows its best guess instead of changing fonts") : SettingCard {
                     title: "Reduce motion";
                     subtitle: "Fewer moving things: the font search shows its best guess instead of changing fonts";
                     Switch {
@@ -737,7 +854,7 @@ export component SettingsPage inherits ScrollView {
                         toggled(on) => { root.setting-reduce-motion = on; root.settings-changed(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App Check for updates  Once a day, after Archtoys starts") : SettingCard {
                     title: "Check for updates";
                     subtitle: Updater.check-status != "" ? Updater.check-status : "Once a day, after Archtoys starts";
                     HorizontalLayout {
@@ -756,7 +873,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App About Archtoys Version, credits and licences") : SettingCard {
                     title: "About Archtoys";
                     subtitle: "Version, credits and licences";
                     PillButton {
@@ -767,7 +884,7 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App Buy me a coffee If Archtoys saves you time, a one-time tip helps keep it going") : SettingCard {
                     title: "Buy me a coffee";
                     subtitle: "If Archtoys saves you time, a one-time tip helps keep it going";
                     PillButton {
@@ -775,7 +892,7 @@ export component SettingsPage inherits ScrollView {
                         clicked => { root.buy-coffee(); }
                     }
                 }
-                SettingCard {
+                if SettingsSearch.shows("App Report a problem Opens a GitHub issue with the app and system details filled in") : SettingCard {
                     title: "Report a problem";
                     subtitle: "Opens a GitHub issue with the app and system details filled in";
                     PillButton {
@@ -836,6 +953,11 @@ export component SettingsPage inherits ScrollView {
                     title: "Color names by David Aerne";
                     subtitle: "The color names (meodai/color-names) · MIT";
                     PillButton { text: "Website"; clicked => { root.open-link("https://github.com/meodai/color-names"); } }
+                }
+                SettingCard {
+                    title: "ha.mr by PortalRunner";
+                    subtitle: "QRunner's short links, ported to Rust · MIT";
+                    PillButton { text: "Website"; clicked => { root.open-link("https://github.com/p2r3/ha.mr"); } }
                 }
                 SettingCard {
                     title: "PixelKit by Kuucheen";
