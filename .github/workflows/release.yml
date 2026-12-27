@@ -142,6 +142,7 @@ jobs:
           install -Dm755 target/release/archtoys      staging/archtoys
           install -Dm644 LICENSE                      staging/LICENSE
           install -Dm644 data/colornames-LICENSE.txt  staging/colornames-LICENSE.txt
+          install -Dm644 data/hamr-LICENSE.txt        staging/hamr-LICENSE.txt
           install -Dm644 packaging/archtoys.desktop   staging/archtoys.desktop
           install -Dm644 packaging/io.github.Mujtaba1i.Archtoys.metainfo.xml staging/io.github.Mujtaba1i.Archtoys.metainfo.xml
           cp packaging/archtoys.png packaging/archtoys-*.png staging/

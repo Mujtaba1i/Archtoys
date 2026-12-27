@@ -370,6 +370,184 @@ component HintToast inherits Rectangle {
     }
 }
 
+// A QR code or barcode QRunner found, in this window's logical pixels (v1.3.0 mockups 04, 05).
+export struct QrSpot {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // all of it (Copy, Open), and what the box shows (300 characters at most)
+    text: string,
+    view: string,
+    // "QR code, a link", "Barcode, EAN-13"
+    label: string,
+    // the link's site, "" when it isn't a link (no Open then)
+    host: string,
+    bar: bool,
+}
+
+// One corner of a highlight: two round-capped strokes (the mockups' 5 wide, rounded).
+component QrCorner inherits Rectangle {
+    in property <length> arm;
+    in property <bool> right;
+    in property <bool> bottom;
+    in property <color> ink;
+    width: root.arm;
+    height: root.arm;
+    Rectangle {
+        x: 0;
+        y: root.bottom ? root.arm - 5px : 0;
+        width: root.arm;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.ink;
+    }
+    Rectangle {
+        x: root.right ? root.arm - 5px : 0;
+        y: 0;
+        width: 5px;
+        height: root.arm;
+        border-radius: 2.5px;
+        background: root.ink;
+    }
+}
+
+// A found code: a faint wash and four corners 10 px outside it, that grow in
+// from 114% over 520 ms (the mockups' qrIn).
+component QrHighlight inherits Rectangle {
+    in property <QrSpot> spot;
+    in property <bool> shown: true;
+    property <float> grow: 0.14;
+    property <float> fade: 0;
+    init => {
+        self.grow = 0;
+        self.fade = 1;
+    }
+    animate grow { duration: 520ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate fade { duration: 520ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    // the 600 ms fade of the mockups when it goes and comes back
+    property <float> on: root.shown ? 1 : 0;
+    animate on { duration: 600ms; easing: ease; }
+    opacity: root.fade * root.on;
+    // the corners' frame: 10 outside the code, grown about its middle
+    property <length> half-w: (root.spot.w / 2 + 10px) * (1 + root.grow);
+    property <length> half-h: (root.spot.h / 2 + 10px) * (1 + root.grow);
+    property <length> cx: root.spot.x + root.spot.w / 2;
+    property <length> cy: root.spot.y + root.spot.h / 2;
+    property <length> arm: (root.spot.bar ? 28px : 34px) * (1 + root.grow);
+    Rectangle {
+        x: root.spot.x;
+        y: root.spot.y;
+        width: root.spot.w;
+        height: root.spot.h;
+        border-radius: 10px;
+        background: Skin.aurora-accent.with-alpha(0.08);
+    }
+    // a stroke 5 wide on the frame's line: 2.5 each side
+    QrCorner { ink: Skin.aurora-accent; arm: root.arm + 2.5px; x: root.cx - root.half-w - 2.5px; y: root.cy - root.half-h - 2.5px; }
+    QrCorner { ink: Skin.aurora-accent; arm: root.arm + 2.5px; right: true; x: root.cx + root.half-w + 2.5px - self.width; y: root.cy - root.half-h - 2.5px; }
+    QrCorner { ink: Skin.aurora-accent; arm: root.arm + 2.5px; bottom: true; x: root.cx - root.half-w - 2.5px; y: root.cy + root.half-h + 2.5px - self.height; }
+    QrCorner { ink: Skin.aurora-accent; arm: root.arm + 2.5px; right: true; bottom: true; x: root.cx + root.half-w + 2.5px - self.width; y: root.cy + root.half-h + 2.5px - self.height; }
+}
+
+component QrBoxButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked;
+    height: 42px;
+    border-radius: 10px;
+    background: root.primary ? (touch.has-hover ? Skin.aurora-accent.brighter(0.1) : Skin.aurora-accent) : touch.has-hover ? Skin.pick(#33343a, #e6e7ea) : Skin.pick(#2a2b30, #f0f1f3);
+    border-width: root.primary ? 0 : 1px;
+    border-color: Skin.pick(#383c46, #d5d8de);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: root.primary ? Skin.aurora-ink : Skin.text-main;
+        font-size: 15px;
+        font-weight: root.primary ? 700 : 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// What a hovered code holds, with Open (links only) and Copy (the mockups' dialog).
+component QrBox inherits Rectangle {
+    in property <QrSpot> spot;
+    // the buttons are inside its touch area, so it stays hovered over them
+    out property <bool> hovered: touch.has-hover;
+    property <bool> copied;
+    callback open(string);
+    callback copy(string);
+    width: root.spot.host != "" ? 380px : 340px;
+    height: body.preferred-height;
+    border-radius: 14px;
+    background: Skin.pick(#1a1b1e, #ffffff);
+    border-width: 1px;
+    border-color: Skin.pick(#ecedf024, #16171a24);
+    drop-shadow-blur: 50px;
+    drop-shadow-offset-y: 18px;
+    drop-shadow-color: Skin.real-shadows ? #00000080 : transparent;
+    accessible-role: groupbox;
+    accessible-label: root.spot.label;
+    touch := TouchArea {
+        body := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: root.spot.label;
+                color: Skin.pick(#a9abb3, #5d616b);
+                font-size: 13px;
+            }
+            Text {
+                text: root.spot.view;
+                color: Skin.text-main;
+                font-family: Skin.mono;
+                font-size: root.spot.bar ? 18px : 16px;
+                letter-spacing: root.spot.bar ? 1.08px : 0;
+                wrap: char-wrap;
+            }
+            if root.spot.host != "" : Text {
+                text: "Opens " + root.spot.host + " in your browser";
+                color: #7c7f88;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if root.spot.host != "" : QrBoxButton {
+                    horizontal-stretch: 1;
+                    text: "Open";
+                    primary: true;
+                    clicked => { root.open(root.spot.text); }
+                }
+                QrBoxButton {
+                    horizontal-stretch: 1;
+                    text: root.copied ? "Copied" : "Copy";
+                    clicked => {
+                        root.copy(root.spot.text);
+                        root.copied = true;
+                        copied-timer.running = true;
+                    }
+                }
+            }
+        }
+    }
+    copied-timer := Timer {
+        interval: 1.5s;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.copied = false;
+        }
+    }
+}
+
 // Freeze-frame picker: one window per monitor, each showing its part of the screenshot.
 // No fixed width/height: `width: 1px` would shrink the contents, not the fullscreen window.
 export component FreezePickerWindow inherits Window {
@@ -517,6 +695,69 @@ export component FreezePickerWindow inherits Window {
     // arrow keys: one pixel; Enter picks the point
     callback nudge(int, int);
     callback pick-point();
+
+    // --- QRunner: the codes found in the screenshot (v1.3.0 mockups 04, 05) ---
+    in property <[QrSpot]> qr-spots;
+    // from another toy: the highlights fade after 10 s without hover, and come
+    // back when the mouse rests 4 s on a code. From QRunner's scan they stay.
+    in property <bool> qr-fades;
+    // the pill at the top: "Color Picker", "Click to pick a color, Esc to leave", "2 codes found"
+    in property <string> qr-title;
+    in property <string> qr-hint;
+    in property <string> qr-found;
+    callback qr-open(string);
+    callback qr-copy(string);
+    // the code under the mouse, and the one whose box shows (-1: none)
+    property <int> qr-over: -1;
+    property <int> qr-shown: -1;
+    property <bool> qr-box-hovered;
+    property <bool> qr-faded;
+    // the "2 codes found" pill fades 3 s after it shows
+    property <bool> qr-pill-gone;
+    changed qr-title => { root.qr-pill-gone = false; }
+    Timer {
+        interval: 3s;
+        running: root.ready && root.qr-title != "" && !root.qr-pill-gone;
+        triggered => { root.qr-pill-gone = true; }
+    }
+    changed qr-over => {
+        if root.qr-over >= 0 && !root.qr-faded {
+            root.qr-shown = root.qr-over;
+        } else if root.qr-over < 0 {
+            qr-grace.running = true;
+            qr-grace.restart();
+        }
+    }
+    changed qr-box-hovered => {
+        if !root.qr-box-hovered {
+            qr-grace.running = true;
+            qr-grace.restart();
+        }
+    }
+    // a moment to cross from the code to its box
+    qr-grace := Timer {
+        interval: 300ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.qr-fades && root.qr-over < 0 && !root.qr-box-hovered {
+                root.qr-shown = -1;
+            }
+        }
+    }
+    Timer {
+        interval: 10s;
+        running: root.qr-fades && !root.qr-faded && root.qr-over < 0 && root.qr-shown < 0 && root.qr-spots.length > 0;
+        triggered => { root.qr-faded = true; }
+    }
+    Timer {
+        interval: 4s;
+        running: root.qr-faded && root.qr-over >= 0;
+        triggered => {
+            root.qr-faded = false;
+            root.qr-shown = root.qr-over;
+        }
+    }
 
     Image {
         width: parent.width;
@@ -933,6 +1174,30 @@ export component FreezePickerWindow inherits Window {
         }
     }
 
+    for spot[i] in root.qr-spots : QrHighlight {
+        width: root.width;
+        height: root.height;
+        spot: spot;
+        shown: !root.qr-faded;
+        // the corners' frame counts as the code
+        property <bool> over: root.ready && root.hovered && root.hover-x >= spot.x - 10px && root.hover-x <= spot.x + spot.w + 10px
+            && root.hover-y >= spot.y - 10px && root.hover-y <= spot.y + spot.h + 10px;
+        changed over => {
+            if self.over {
+                root.qr-over = i;
+            } else if root.qr-over == i {
+                root.qr-over = -1;
+            }
+        }
+        // close codes' frames overlap: leaving one while still over another takes that one
+        property <bool> takes: self.over && root.qr-over < 0;
+        changed takes => {
+            if self.takes {
+                root.qr-over = i;
+            }
+        }
+    }
+
     // the pixel the arrow keys moved to
     if root.marker && !root.text-mode : Rectangle {
         x: root.cursor-x - 7px;
@@ -963,6 +1228,56 @@ export component FreezePickerWindow inherits Window {
         property <length> cy: Math.floor(root.cursor-y / 1phx) * 1phx;
         x: Math.clamp(self.cx - 86px, 0px, root.width - self.width);
         y: self.cy + 22px + self.height > root.height ? self.cy - 22px - self.height : self.cy + 22px;
+    }
+
+    if root.qr-shown >= 0 && root.qr-shown < root.qr-spots.length && !root.qr-faded : QrBox {
+        property <QrSpot> at: root.qr-spots[root.qr-shown];
+        spot: self.at;
+        // beside the code (26 from it, the mockups'), else above or under it, on the screen
+        property <length> right-x: self.at.x + self.at.w + 26px;
+        property <length> left-x: self.at.x - 26px - self.width;
+        property <bool> beside: self.right-x + self.width <= root.width - 8px || self.left-x >= 8px;
+        x: self.right-x + self.width <= root.width - 8px ? self.right-x
+            : self.left-x >= 8px ? self.left-x
+            : Math.clamp(self.at.x + (self.at.w - self.width) / 2, 8px, Math.max(8px, root.width - self.width - 8px));
+        y: self.beside ? Math.clamp(self.at.y - 10px, 8px, Math.max(8px, root.height - self.height - 8px))
+            : self.at.y - 26px - self.height >= 8px ? self.at.y - 26px - self.height
+            : Math.min(self.at.y + self.at.h + 26px, root.height - self.height - 8px);
+        changed hovered => { root.qr-box-hovered = self.hovered; }
+        open(text) => { root.qr-open(text); }
+        copy(text) => { root.qr-copy(text); }
+    }
+
+    // "2 codes found": a quick fade 3 s after it shows
+    if root.ready && root.qr-title != "" : Rectangle {
+        opacity: root.qr-pill-gone ? 0 : 1;
+        animate opacity { duration: 250ms; easing: ease-out; }
+        x: (root.width - self.width) / 2;
+        // under the ruler's toolbar
+        y: root.ruler-mode ? 84px : 52px;
+        width: pill.preferred-width;
+        height: 44px;
+        border-radius: 22px;
+        background: Skin.pick(#121315eb, #ffffffeb);
+        border-width: 1px;
+        border-color: Skin.pick(#ecedf01f, #16171a1f);
+        pill := HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 14px;
+            Text { text: root.qr-title; color: Skin.text-main; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+            Text { text: root.qr-hint; color: Skin.pick(#a9abb3, #5d616b); font-size: 15px; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: found.preferred-width + 18px;
+                    height: found.preferred-height + 6px;
+                    border-radius: 6px;
+                    background: Skin.aurora-accent.with-alpha(0.15);
+                    found := Text { text: root.qr-found; color: Skin.aurora-accent; font-size: 13px; font-weight: 600; }
+                }
+            }
+        }
     }
 
     // how to use it (made anew at each pick or capture, so its 7 s start then)

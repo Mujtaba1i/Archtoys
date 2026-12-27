@@ -420,6 +420,10 @@ impl State {
 }
 
 impl Toy for Measure {
+    fn reads_codes(&self) -> Option<(&'static str, &'static str, bool)> {
+        Some(("Screen Ruler", "Esc to leave", true))
+    }
+
     fn window_created(&self, window: &FreezePickerWindow, i: usize) {
         let st = &self.state;
         window.global::<crate::Skin>().set_dark_t(st.dark);

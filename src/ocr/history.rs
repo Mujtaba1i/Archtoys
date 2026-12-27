@@ -227,6 +227,35 @@ fn utc_parts(unix: u64) -> (i64, u32, u32, u32, u32) {
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/// QRunner's (v1.3.0 mockup 02), always with the time: "Today, 9:41", "Yesterday, 19:48",
+/// "Mon 22 Dec, 17:15", or "Mon 22 Dec 2025, 17:15" in another year.
+pub(crate) fn when_with_time(time: u64, now: u64) -> String {
+    with_time_from(local_parts(time), local_parts(now), local_parts(now.saturating_sub(86_400)))
+}
+
+fn with_time_from(t: (i64, u32, u32, u32, u32), today: (i64, u32, u32, u32, u32), yesterday: (i64, u32, u32, u32, u32)) -> String {
+    let (y, m, d, hh, mm) = t;
+    let day = if (y, m, d) == (today.0, today.1, today.2) {
+        "Today".to_string()
+    } else if (y, m, d) == (yesterday.0, yesterday.1, yesterday.2) {
+        "Yesterday".to_string()
+    } else {
+        // the weekday from the days since 1970-01-01, a Thursday (Howard Hinnant's days_from_civil)
+        let (yy, mo) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+        let era = yy.div_euclid(400);
+        let doe = yy - era * 400;
+        let days = era * 146_097 + doe * 365 + doe / 4 - doe / 100 + i64::from((153 * mo + 2) / 5 + d - 1) - 719_468;
+        let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
+        let month = MONTHS[(m - 1) as usize];
+        if y == today.0 {
+            format!("{weekday} {d} {month}")
+        } else {
+            format!("{weekday} {d} {month} {y}")
+        }
+    };
+    format!("{day}, {}", clock(hh, mm))
+}
+
 /// "Today 9:41", "Yesterday", "3 Nov", or "3 Nov 2025" in another year.
 pub(crate) fn when_label(time: u64, now: u64) -> String {
     label_from(local_parts(time), local_parts(now), local_parts(now.saturating_sub(86_400)))
@@ -248,6 +277,19 @@ fn label_from(t: (i64, u32, u32, u32, u32), today: (i64, u32, u32, u32, u32), ye
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qrunner_dates_have_their_weekday_and_time() {
+        let today = (2026, 12, 27, 0, 0);
+        let yesterday = (2026, 12, 26, 0, 0);
+        let at = |t| with_time_from(t, today, yesterday).replace(" PM", "").replace(" AM", "");
+        assert!(at((2026, 12, 27, 14, 32)).starts_with("Today, "));
+        assert!(at((2026, 12, 26, 19, 48)).starts_with("Yesterday, "));
+        assert!(at((2026, 12, 22, 17, 15)).starts_with("Tue 22 Dec, "));
+        assert!(at((2026, 3, 1, 9, 5)).starts_with("Sun 1 Mar, "));
+        assert!(at((2025, 12, 22, 17, 15)).starts_with("Mon 22 Dec 2025, "));
+        assert!(at((1970, 1, 1, 0, 0)).starts_with("Thu 1 Jan 1970, "));
+    }
 
     #[test]
     fn times_follow_the_system_clock() {

@@ -247,6 +247,11 @@ impl State {
 }
 
 impl Toy for TextCapture {
+    /// Not the Screenshot to clipboard Micro-toy: it copies the area at once.
+    fn reads_codes(&self) -> Option<(&'static str, &'static str, bool)> {
+        (!self.screenshot).then_some(("Text Extractor", "Drag over the text to read, Esc to leave", true))
+    }
+
     fn window_created(&self, window: &FreezePickerWindow, _i: usize) {
         window.set_text_mode(true);
         if self.screenshot {

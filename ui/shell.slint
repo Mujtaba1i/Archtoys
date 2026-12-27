@@ -4,6 +4,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Skin, Switch, Keycaps, SectionLabel, ActionButton } from "common.slint";
 import { Awake, AwakeCup } from "awake.slint";
 import { Renamer } from "rename.slint";
+import { QRunner } from "qrunner.slint";
 import { Resizer } from "resize.slint";
 import { Updater } from "update.slint";
 
@@ -68,6 +69,9 @@ export component PageHeader inherits Rectangle {
     in property <string> hotkey;
     // FancyZones: "Hold [Shift] while you drag…" under the title, the button beside both
     in property <bool> zones-hint;
+    // a line under the title instead (QRunner), placed the same way
+    in property <string> subtitle;
+    property <bool> two-lines: root.zones-hint || root.subtitle != "";
     // the Color Picker: a search button left of the hotkey (the same as Ctrl+F)
     in property <bool> search-button;
     callback search();
@@ -101,7 +105,7 @@ export component PageHeader inherits Rectangle {
     Text {
         x: root.pad;
         y: 32px;
-        height: root.action != "" && !root.zones-hint ? 40px : 34px;
+        height: root.action != "" && !root.two-lines ? 40px : 34px;
         width: max(0px, root.width - 2 * root.pad - root.buttons-w - root.actions-w);
         text: root.title;
         color: Skin.text-main;
@@ -116,13 +120,25 @@ export component PageHeader inherits Rectangle {
         y: 70px;
         height: 20px;
     }
+    if root.subtitle != "" : Text {
+        x: root.pad;
+        y: 70px;
+        height: 20px;
+        width: max(0px, root.width - 2 * root.pad - root.buttons-w - root.actions-w);
+        text: root.subtitle;
+        color: Skin.text-muted;
+        font-size: 15px;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.content-opacity;
+    }
     actions := HorizontalLayout {
         visible: root.action != "" && root.content-opacity > 0.01;
         opacity: root.content-opacity;
         width: self.preferred-width;
         x: root.width - self.preferred-width - root.pad - root.buttons-w;
         // beside the title and the line under it (mockup 04), else beside the title
-        y: root.zones-hint ? 42px : 32px;
+        y: root.two-lines ? 42px : 32px;
         height: 40px;
         spacing: 16px;
         if root.search-button : Rectangle {
@@ -438,6 +454,13 @@ export component Sidebar inherits Rectangle {
             active: root.page == 5 && !root.settings-open;
             clicked => { root.navigate(5); }
         }
+        NavItem {
+            open: root.open;
+            icon: @image-url("qrunner.svg");
+            label: "QRunner";
+            active: root.page == 6 && !root.settings-open;
+            clicked => { root.navigate(6); }
+        }
     }
     // a new version, or the update's progress: opens the update dialog
     if Updater.state > 0 : NavItem {
@@ -483,6 +506,8 @@ component ToyRow inherits Rectangle {
     in property <bool> details: true;
     // shown instead of keys when there's no subtitle
     in property <string> how;
+    // the New tag (as on the Micro-toys' rows)
+    in property <bool> new;
     callback clicked;
     height: root.details ? 64px : 56px;
     accessible-role: button;
@@ -526,12 +551,36 @@ component ToyRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Text {
-                text: root.title;
-                color: Skin.text-main;
-                font-size: root.details ? 15px : 16px;
-                font-weight: 500;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: root.title;
+                    color: Skin.text-main;
+                    font-size: root.details ? 15px : 16px;
+                    font-weight: 500;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                // the Micro-toys' New tag: fades away after the first use or 7 days
+                Rectangle {
+                    visible: self.opacity > 0;
+                    opacity: root.new ? 1 : 0;
+                    animate opacity { duration: 700ms; easing: ease; }
+                    width: toy-new.preferred-width + 16px;
+                    height: toy-new.preferred-height + 6px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    background: Skin.aurora-accent.transparentize(0.85);
+                    toy-new := Text {
+                        text: "New";
+                        color: Skin.aurora-accent;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
             }
             if root.details : Text {
                 text: root.subtitle;
@@ -733,8 +782,17 @@ export component HomePage inherits Rectangle {
                         subtitle: "Drop windows into zones on your screen";
                         no-hotkey: true;
                         how: FancyZones.key + "+drag";
-                        last: true;
                         clicked => { root.open-toy(5); }
+                    }
+                    ToyRow {
+                        details: root.details;
+                        icon: @image-url("qrunner.svg");
+                        title: "QRunner";
+                        subtitle: "Read QR codes and barcodes on the screen, and make your own";
+                        no-hotkey: true;
+                        new: QRunner.is-new;
+                        last: true;
+                        clicked => { root.open-toy(6); }
                     }
                 }
             }

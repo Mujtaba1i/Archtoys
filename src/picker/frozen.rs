@@ -115,6 +115,10 @@ impl ColorPick {
 }
 
 impl Toy for ColorPick {
+    fn reads_codes(&self) -> Option<(&'static str, &'static str, bool)> {
+        Some(("Color Picker", "Click to pick a color, Esc to leave", true))
+    }
+
     fn window_created(&self, window: &FreezePickerWindow, _i: usize) {
         window.set_text_mode(false);
         // the wheel and the middle button zoom the magnifier

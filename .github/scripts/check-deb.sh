@@ -25,7 +25,8 @@ for path in \
   ./usr/share/icons/hicolor/256x256/apps/archtoys.png \
   ./usr/share/icons/hicolor/1024x1024/apps/archtoys.png \
   ./usr/share/doc/archtoys/copyright \
-  ./usr/share/doc/archtoys/colornames-LICENSE.txt
+  ./usr/share/doc/archtoys/colornames-LICENSE.txt \
+  ./usr/share/doc/archtoys/hamr-LICENSE.txt
 do
   grep -qF " $path" <<<"$files" \
     || fail "the package does not install $path. Check assets in [package.metadata.deb] in Cargo.toml."

@@ -32,6 +32,11 @@
       <li>Measure a box, the space around a point, a width or a height, in px, cm or inches</li>
       <li>Keep up to three boxes on the screen and copy their sizes at once</li>
     </ul>
+    <p>QRunner:</p>
+    <ul>
+      <li>See the QR codes and barcodes on the frozen screen, open their links or copy them</li>
+      <li>Make QR codes from text or links, with short ha.mr links, and save them as PNG or SVG</li>
+    </ul>
     <p>Awake:</p>
     <ul>
       <li>Keep the computer from sleeping for a set time, until a time of day, or until you turn it off</li>
@@ -45,7 +50,7 @@
     <p>
       Archtoys works offline. Text Extractor uses Tesseract and Image Resizer uses ImageMagick,
       installed when you turn them on, and Text Extractor downloads a language's data the
-      first time it is needed.
+      first time it is needed. QRunner checks that ha.mr answers when it makes a code for a link.
     </p>
   </description>
   <url type="homepage">https://github.com/Mujtaba1i/Archtoys</url>

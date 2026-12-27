@@ -10,17 +10,19 @@ import "fonts/SourceSerif4-Regular.ttf";
 import "fonts/SourceSerif4-Semibold.ttf";
 import { PageHeader, Sidebar, HomePage, ResizeEdges } from "shell.slint";
 import { TextExtractorPage, TextEntry } from "text.slint";
-import { SettingsPage } from "settings.slint";
+import { SettingsPage, SettingsSearch } from "settings.slint";
 import { RulerPage, RulerBar, RulerLabel, RulerFrame, RulerEntry } from "ruler.slint";
 import { FormatsPanel, ColorEditor, SearchBar, ColorPickerPage } from "picker.slint";
 import { Updater, UpdateDialog } from "update.slint";
 import { Awake, AwakePage, UntilDialog } from "awake.slint";
 import { FancyZones, ZonesPage } from "zones.slint";
+import { QRunner, QRunnerPage } from "qrunner.slint";
 import { Resizer, ResizerTurnOn } from "resize.slint";
 import { Desktop, GnomeCard } from "gnome.slint";
 // Rust reaches these through this file
 export { Updater, ReleaseNotes, NoteLine } from "update.slint";
 export { Desktop } from "gnome.slint";
+export { QRunner, QrEntry } from "qrunner.slint";
 export { Awake, AwakePanel } from "awake.slint";
 export { Resizer, ResizePanel, ResizeCustom, ResizeProgress, TurnPic } from "resize.slint";
 export { Renamer, RenameWindow, RenameDone, RenameRow, RenamePreset, RenameFailure, RenameFound } from "rename.slint";
@@ -28,7 +30,7 @@ export { FieldRow, FormatOption, SearchCard, ShadeCell, Skin, Keys } from "commo
 export { TextEntry, FontFinder, FontGuessRow } from "text.slint";
 export { RulerBar, RulerLabel, RulerFrame, RulerEntry } from "ruler.slint";
 export { FancyZones, ZoneRect, ZoneScreen, ZoneLayout, ZoneLine, ZoneEditorWindow, ZoneOverlayWindow } from "zones.slint";
-export { PickerOverlay, PickerShieldWindow, FreezePickerWindow, TextBox } from "freeze.slint";
+export { PickerOverlay, PickerShieldWindow, FreezePickerWindow, TextBox, QrSpot } from "freeze.slint";
 
 export component AppWindow inherits Window {
     title: "Archtoys";
@@ -51,7 +53,7 @@ export component AppWindow inherits Window {
     background: Skin.bg-color;
 
     // --- The frame: the sidebar, and the page with its header ---
-    // 0 Home, 1 Color Picker, 2 Text Extractor, 3 Screen Ruler, 4 Awake, 5 FancyZones
+    // 0 Home, 1 Color Picker, 2 Text Extractor, 3 Screen Ruler, 4 Awake, 5 FancyZones, 6 QRunner
     in-out property <int> page: 0;
     // the whole sidebar on Home, only its icons elsewhere. The page takes the room
     // that's left, the window keeps its width.
@@ -64,7 +66,7 @@ export component AppWindow inherits Window {
     // mockup main: padding 32 40, 40 high header row, then 24 (no button: 34 high title, then
     // 28 on Home, 24 elsewhere). An opened Text Extractor entry draws its own header.
     property <length> header-h: root.page == 2 && !root.settings-open && root.text-state == 2 && root.text-detail >= 0 ? 32px
-        : root.page == 5 && !root.settings-open ? 113px
+        : (root.page == 5 || root.page == 6) && !root.settings-open ? 113px
         : header.action != "" ? 96px : root.page == 0 && !root.settings-open ? 94px : 90px;
     property <length> toy-x: root.nav-w;
     property <length> toy-y: root.header-h;
@@ -424,6 +426,8 @@ export component AppWindow inherits Window {
             root.editor-close();
         }
         root.about-open = false;
+        // Settings opens whole, not still filtered from last time
+        SettingsSearch.query = "";
         root.settings-open = true;
         root.nav-open = false;
         root.settings-opened();
@@ -656,6 +660,11 @@ export component AppWindow inherits Window {
                     opacity: 1 - root.settings-t;
                 }
 
+                // --- QRunner ---
+                if root.page == 6 && root.settings-t < 0.99 : QRunnerPage {
+                    opacity: 1 - root.settings-t;
+                }
+
                 // --- Awake ---
                 if root.page == 4 && root.settings-t < 0.99 : AwakePage {
                     opacity: 1 - root.settings-t;
@@ -842,13 +851,14 @@ export component AppWindow inherits Window {
             pad: root.pad;
             title: root.settings-open ? (root.about-open ? "About Archtoys" : "Settings")
                 : root.page == 2 && root.text-state == 2 && root.text-detail >= 0 ? ""
-                : root.page == 0 ? "Home" : root.page == 1 ? "Color Picker" : root.page == 2 ? "Text Extractor" : root.page == 3 ? "Screen Ruler" : root.page == 4 ? "Awake" : "FancyZones";
+                : root.page == 0 ? "Home" : root.page == 1 ? "Color Picker" : root.page == 2 ? "Text Extractor" : root.page == 3 ? "Screen Ruler" : root.page == 4 ? "Awake" : root.page == 5 ? "FancyZones" : "QRunner";
             // the toy's main button and hotkey (Text Extractor's once it's on)
             property <int> toy: root.settings-open ? 0 : root.page == 2 && (root.text-state != 2 || root.text-detail >= 0) ? 0 : root.page;
-            action: self.toy == 1 ? "Pick a color" : self.toy == 2 ? "Extract text" : self.toy == 3 ? "Measure" : self.toy == 5 ? "Edit the layout" : "";
-            action-label: self.toy == 1 ? "Pick a color from the screen" : self.toy == 2 ? "Extract text from the screen" : self.toy == 3 ? "Measure on the screen" : self.toy == 5 ? "Edit the layout of the selected screen" : "";
-            action-icon: self.toy == 1 ? @image-url("pick-button.svg") : self.toy == 2 ? @image-url("text.svg") : self.toy == 5 ? @image-url("pen.svg") : root.ruler-icon;
+            action: self.toy == 1 ? "Pick a color" : self.toy == 2 ? "Extract text" : self.toy == 3 ? "Measure" : self.toy == 5 ? "Edit the layout" : self.toy == 6 ? "Scan the screen" : "";
+            action-label: self.toy == 1 ? "Pick a color from the screen" : self.toy == 2 ? "Extract text from the screen" : self.toy == 3 ? "Measure on the screen" : self.toy == 5 ? "Edit the layout of the selected screen" : self.toy == 6 ? "Scan the screen for QR codes and barcodes" : "";
+            action-icon: self.toy == 1 ? @image-url("pick-button.svg") : self.toy == 2 ? @image-url("text.svg") : self.toy == 5 ? @image-url("pen.svg") : self.toy == 6 ? @image-url("scan.svg") : root.ruler-icon;
             zones-hint: self.toy == 5;
+            subtitle: self.toy == 6 ? "Read QR codes and barcodes on the screen, and make your own" : "";
             hotkey: self.toy == 1 ? (root.hotkey-system-managed ? root.hotkey-display : root.setting-hotkey)
                 : self.toy == 2 ? (root.hotkey-system-managed ? root.text-hotkey-display : root.setting-text-hotkey)
                 : self.toy == 3 ? (root.hotkey-system-managed ? root.ruler-hotkey-display : root.setting-ruler-hotkey) : "";
@@ -861,6 +871,8 @@ export component AppWindow inherits Window {
                     root.ruler-measure();
                 } else if self.toy == 5 {
                     FancyZones.edit();
+                } else if self.toy == 6 {
+                    QRunner.scan();
                 }
             }
             content-opacity: root.page == 1 ? 1 - root.search-t : 1;

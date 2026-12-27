@@ -62,4 +62,5 @@ WRAP
 
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 data/colornames-LICENSE.txt "${pkgdir}/usr/share/licenses/${pkgname}/colornames-LICENSE.txt"
+  install -Dm644 data/hamr-LICENSE.txt "${pkgdir}/usr/share/licenses/${pkgname}/hamr-LICENSE.txt"
 }

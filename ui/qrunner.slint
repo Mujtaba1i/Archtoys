@@ -1,0 +1,668 @@
+// QRunner's page (v1.3.0 mockups 01 and 02): make a QR code, and the history of made and
+// scanned codes. Rust (src/qrunner/page.rs) fills `QRunner` and answers its callbacks.
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Skin, Segmented, SettingCard, SettingGroup, Switch } from "common.slint";
+
+export struct QrEntry {
+    text: string,
+    // "Made today, 14:32" or "QR code, found in Color Picker, today, 15:01"
+    meta: string,
+    // "ha.mr" or "Normal" on made codes, "" on scanned ones
+    tag: string,
+    // a QR code's picture, or none: a barcode's bars are drawn instead
+    picture: image,
+    is-qr: bool,
+    can-open: bool,
+}
+
+export global QRunner {
+    // Home's New tag: until the first use, or 7 days
+    in property <bool> is-new;
+    // the page header's "Scan the screen": the frozen screen, its highlights stay
+    callback scan();
+
+    // --- Create (mockup 01) ---
+    in-out property <string> text;
+    // the link has more than one part after "?": the warning and "Remove them"
+    in property <bool> tracking;
+    in property <image> code;
+    // the line under the code, and whether ha.mr made it (the accent color)
+    in property <string> status;
+    in property <bool> shortened;
+    // ha.mr's text link and "15% shorter than the link" ("": no short link)
+    in property <string> short-link;
+    in property <string> saved;
+    in property <bool> https: true;
+    in property <bool> emoji;
+    // Settings, QRunner (mockup 03): Rust reads them on settings-changed
+    in-out property <bool> frozen: true;
+    in-out property <bool> hamr-on: true;
+    in-out property <bool> keep-scanned: true;
+    in-out property <bool> keep-created: true;
+    callback settings-changed();
+    // 0 L to 3 H, the least the code may take
+    in property <int> level: 1;
+    // there's a code to copy or save
+    in property <bool> has-code;
+    callback edited(string);
+    callback remove-tracking();
+    callback set-https(bool);
+    callback set-emoji(bool);
+    callback set-level(int);
+    callback copy-image();
+    callback save-png();
+    callback save-svg();
+    callback copy-short();
+
+    // --- History (mockup 02) ---
+    in-out property <int> tab;
+    // 0 Created, 1 Scanned
+    in-out property <int> list;
+    in property <[QrEntry]> entries;
+    in property <int> created-count;
+    in property <int> scanned-count;
+    in-out property <string> search;
+    callback searched(string);
+    callback show(int);
+    callback open(int);
+    callback copy(int);
+    callback save(int);
+    callback delete(int);
+    callback clear();
+}
+
+// The mockups' 44 high buttons: the accent one (Copy image) and the quiet ones.
+component BigButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 44px;
+    border-radius: 10px;
+    background: root.accent
+        ? (touch.pressed ? Skin.aurora-accent.darker(0.15) : touch.has-hover ? Skin.aurora-accent.darker(0.07) : Skin.aurora-accent)
+        : (touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.surface-hover : Skin.pick(#2a2b30, #f0f0ee));
+    animate background { duration: 120ms; }
+    border-width: root.accent ? 0px : 1px;
+    border-color: Skin.pick(#383c46, #16171a1f);
+    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: root.accent ? Skin.aurora-ink : Skin.text-main;
+        font-size: 15px;
+        font-weight: root.accent ? 700 : 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A history row's small button (Open, Copy, Save).
+component RowButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: label.preferred-width + 24px;
+    height: 34px;
+    border-radius: 8px;
+    background: touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.surface-hover : Skin.control;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        color: Skin.text-main;
+        font-size: 14px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Created or Scanned, with how many.
+component ListChip inherits Rectangle {
+    in property <string> text;
+    in property <int> count;
+    in property <bool> selected;
+    callback clicked;
+    width: row.preferred-width + 32px;
+    height: 38px;
+    border-radius: 9px;
+    background: root.selected ? Skin.control : touch.has-hover ? Skin.control.transparentize(0.5) : Skin.control.transparentize(1);
+    animate background { duration: 120ms; }
+    border-width: 1px;
+    border-color: root.selected ? Skin.pick(#ecedf02e, #16171a2e) : Skin.pick(#ecedf014, #16171a14);
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        x: 16px;
+        width: self.preferred-width;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: root.selected ? Skin.text-main : Skin.text-muted;
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.count;
+            color: root.selected ? Skin.text-main : Skin.text-muted;
+            font-family: Skin.mono;
+            font-size: 13px;
+            opacity: 0.8;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component CreateTab inherits Rectangle {
+    // the room inside the scroll area, its 40 side margins left out (the scroll bar sits in the right one)
+    property <length> w: scroll.visible-width - 80px;
+    // the narrow window puts the code under the options
+    property <bool> stacked: root.w < 760px;
+    property <length> right-w: 380px;
+    property <length> left-w: root.stacked ? root.w : root.w - 28px - root.right-w;
+
+    scroll := ScrollView {
+        content-width: self.visible-width;
+        content-height: (root.stacked ? left.preferred-height + 28px + right.preferred-height : max(left.preferred-height, right.preferred-height)) + 32px;
+        left := VerticalLayout {
+            x: 40px;
+            y: 0;
+            width: root.left-w;
+            spacing: 16px;
+            alignment: start;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Text or link";
+                    color: Skin.text-muted;
+                    font-size: 15px;
+                }
+                Rectangle {
+                    height: 88px;
+                    border-radius: 10px;
+                    background: Skin.pick(#0f1012, #ffffff);
+                    border-width: field.has-focus ? 1.5px : 1px;
+                    border-color: field.has-focus ? Skin.aurora-accent : Skin.border-strong;
+                    field := TextInput {
+                        x: 14px;
+                        y: 12px;
+                        width: parent.width - 28px;
+                        height: parent.height - 24px;
+                        text <=> QRunner.text;
+                        color: Skin.text-main;
+                        font-family: Skin.mono;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                        single-line: false;
+                        accessible-label: "Text or link";
+                        edited => { QRunner.edited(self.text); }
+                    }
+                    if QRunner.text == "" : Text {
+                        x: 14px;
+                        y: 12px;
+                        text: "Type or paste a link or any text";
+                        color: Skin.text-faint;
+                        font-family: Skin.mono;
+                        font-size: 15px;
+                    }
+                }
+            }
+            if QRunner.tracking : Rectangle {
+                height: warn-row.preferred-height;
+                border-radius: 12px;
+                background: Skin.pick(#f0b84a1a, #f0b84a26);
+                border-width: 1px;
+                border-color: Skin.pick(#f0b84a59, #c48a1a66);
+                warn-row := HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("warn.svg");
+                            width: 20px;
+                            height: 20px;
+                            colorize: Skin.pick(#f0b84a, #a8740f);
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "This link has extra parts after the ? that often only track clicks. Removing them makes the code smaller.";
+                        color: Skin.pick(#e8dcc2, #4a3a14);
+                        font-size: 14px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: remove-label.preferred-width + 28px;
+                            height: 36px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Skin.pick(#f0b84a80, #a8740f99);
+                            background: remove-touch.has-hover ? Skin.pick(#f0b84a1a, #f0b84a26) : transparent;
+                            accessible-role: button;
+                            accessible-label: "Remove them";
+                            accessible-action-default => { QRunner.remove-tracking(); }
+                            remove-label := Text {
+                                text: "Remove them";
+                                color: Skin.pick(#f0b84a, #8a5e0a);
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+                            remove-touch := TouchArea { clicked => { QRunner.remove-tracking(); } }
+                        }
+                    }
+                }
+            }
+            if QRunner.short-link != "" : SettingGroup {
+                SettingCard {
+                    first: true;
+                    min-height: 66px;
+                    title: "Use HTTPS";
+                    subtitle: "In the short link and the code";
+                    Switch {
+                        checked: QRunner.https;
+                        label: "Use HTTPS";
+                        toggled(on) => { QRunner.set-https(on); }
+                    }
+                }
+                SettingCard {
+                    min-height: 66px;
+                    title: "Emoji in the short link";
+                    subtitle: "Only the short link, the QR code stays letters";
+                    Switch {
+                        checked: QRunner.emoji;
+                        label: "Emoji in the short link";
+                        toggled(on) => { QRunner.set-emoji(on); }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Error correction";
+                    color: Skin.text-muted;
+                    font-size: 15px;
+                }
+                Segmented {
+                    tall: 48px;
+                    fill: true;
+                    options: ["L  7%", "M  15%", "Q  25%", "H  30%"];
+                    selected: QRunner.level;
+                    picked(i) => { QRunner.set-level(i); }
+                }
+                Text {
+                    text: "QRunner uses a stronger level when it fits in the same size.";
+                    color: Skin.text-faint;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        right := VerticalLayout {
+            x: 40px + (root.stacked ? 0px : root.left-w + 28px);
+            y: root.stacked ? left.preferred-height + 28px : 0px;
+            width: root.stacked ? min(root.w, root.right-w) : root.right-w;
+            spacing: 14px;
+            alignment: start;
+            // the mockup's: 26 around a 300 code
+            Rectangle {
+                height: 352px;
+                border-radius: 14px;
+                background: #ffffff;
+                if QRunner.has-code : Image {
+                    width: 300px;
+                    height: 300px;
+                    source: QRunner.code;
+                    image-rendering: pixelated;
+                    accessible-role: image;
+                    accessible-label: "The QR code";
+                }
+                if !QRunner.has-code : Text {
+                    width: parent.width - 60px;
+                    text: QRunner.status == "" ? "Your code shows here" : QRunner.status;
+                    color: #7a7c84;
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            if QRunner.has-code : HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: QRunner.shortened ? Skin.aurora-accent : Skin.text-muted;
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: QRunner.status;
+                    color: QRunner.shortened ? Skin.aurora-accent : Skin.text-muted;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+            }
+            if QRunner.short-link != "" : VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Short link";
+                        color: Skin.text-muted;
+                        font-size: 15px;
+                    }
+                    Text {
+                        text: QRunner.saved;
+                        color: Skin.aurora-accent;
+                        font-size: 14px;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 44px;
+                        border-radius: 10px;
+                        background: Skin.pick(#0f1012, #ffffff);
+                        border-width: 1px;
+                        border-color: Skin.border-strong;
+                        TextInput {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            text: QRunner.short-link;
+                            read-only: true;
+                            single-line: true;
+                            color: Skin.text-main;
+                            font-family: Skin.mono;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            accessible-label: "Short link";
+                        }
+                    }
+                    copy-short := BigButton {
+                        property <bool> copied;
+                        width: 92px;
+                        text: self.copied ? "Copied" : "Copy";
+                        clicked => {
+                            QRunner.copy-short();
+                            self.copied = true;
+                        }
+                        Timer {
+                            interval: 1.5s;
+                            running: copy-short.copied;
+                            triggered => { copy-short.copied = false; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                copy-image := BigButton {
+                    property <bool> copied;
+                    horizontal-stretch: 1;
+                    accent: true;
+                    enabled: QRunner.has-code;
+                    text: self.copied ? "Copied" : "Copy image";
+                    clicked => {
+                        QRunner.copy-image();
+                        self.copied = true;
+                    }
+                    Timer {
+                        interval: 1.5s;
+                        running: copy-image.copied;
+                        triggered => { copy-image.copied = false; }
+                    }
+                }
+                BigButton {
+                    horizontal-stretch: 1;
+                    enabled: QRunner.has-code;
+                    text: "Save PNG";
+                    clicked => { QRunner.save-png(); }
+                }
+                BigButton {
+                    horizontal-stretch: 1;
+                    enabled: QRunner.has-code;
+                    text: "Save SVG";
+                    clicked => { QRunner.save-svg(); }
+                }
+            }
+        }
+    }
+}
+
+component HistoryTab inherits Rectangle {
+    VerticalLayout {
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-bottom: 32px;
+        spacing: 18px;
+        HorizontalLayout {
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 6px;
+                ListChip {
+                    text: "Created";
+                    count: QRunner.created-count;
+                    selected: QRunner.list == 0;
+                    clicked => { QRunner.list = 0; QRunner.searched(QRunner.search); }
+                }
+                ListChip {
+                    text: "Scanned";
+                    count: QRunner.scanned-count;
+                    selected: QRunner.list == 1;
+                    clicked => { QRunner.list = 1; QRunner.searched(QRunner.search); }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 40px;
+                border-radius: 10px;
+                background: Skin.pick(#0f1012, #ffffff);
+                border-width: 1px;
+                border-color: search.has-focus ? Skin.aurora-accent : Skin.border-strong;
+                Image {
+                    x: 14px;
+                    source: @image-url("search.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Skin.text-faint;
+                }
+                search := TextInput {
+                    x: 40px;
+                    width: parent.width - 54px;
+                    text <=> QRunner.search;
+                    single-line: true;
+                    color: Skin.text-main;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    accessible-label: "Search the history";
+                    edited => { QRunner.searched(self.text); }
+                }
+                if QRunner.search == "" : Text {
+                    x: 40px;
+                    text: "Search the history";
+                    color: Skin.text-faint;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                width: clear-label.preferred-width + 32px;
+                height: 40px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Skin.border-strong;
+                background: clear-touch.has-hover ? Skin.control : transparent;
+                accessible-role: button;
+                accessible-label: "Clear history";
+                accessible-action-default => { QRunner.clear(); }
+                clear-label := Text {
+                    text: "Clear history";
+                    color: Skin.text-muted;
+                    font-size: 14px;
+                }
+                clear-touch := TouchArea { clicked => { QRunner.clear(); } }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 12px;
+            background: Skin.surface;
+            border-width: 1px;
+            border-color: Skin.border;
+            clip: true;
+            if QRunner.entries.length == 0 : Text {
+                text: QRunner.search != "" ? "Nothing matches" : QRunner.list == 0 ? "The codes you make show here" : "The codes you scan show here";
+                color: Skin.text-faint;
+                font-size: 15px;
+            }
+            ListView {
+                for e[i] in QRunner.entries : Rectangle {
+                    height: 72px;
+                    background: row-touch.has-hover ? Skin.surface-hover.transparentize(0.5) : transparent;
+                    row-touch := TouchArea { clicked => { QRunner.show(i); } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 16px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 48px;
+                                height: 48px;
+                                border-radius: 8px;
+                                background: #ffffff;
+                                Image {
+                                    width: e.is-qr ? 40px : 40px;
+                                    height: e.is-qr ? 40px : 28px;
+                                    source: e.is-qr ? e.picture : @image-url("barcode.svg");
+                                    image-rendering: pixelated;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: e.text;
+                                color: Skin.text-main;
+                                font-family: Skin.mono;
+                                font-size: 15px;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: e.meta;
+                                color: Skin.text-faint;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                        }
+                        if e.tag != "" : VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: tag.preferred-width + 18px;
+                                height: 22px;
+                                border-radius: 6px;
+                                background: e.tag == "ha.mr" ? Skin.aurora-accent.transparentize(0.85) : Skin.control;
+                                tag := Text {
+                                    text: e.tag;
+                                    color: e.tag == "ha.mr" ? Skin.aurora-accent : Skin.text-muted;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: center;
+                            if e.can-open : VerticalLayout {
+                                alignment: center;
+                                RowButton { text: "Open"; clicked => { QRunner.open(i); } }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                RowButton { text: "Copy"; clicked => { QRunner.copy(i); } }
+                            }
+                            if e.is-qr : VerticalLayout {
+                                alignment: center;
+                                RowButton { text: "Save"; clicked => { QRunner.save(i); } }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 8px;
+                                    background: delete-touch.has-hover ? Skin.control : transparent;
+                                    accessible-role: button;
+                                    accessible-label: "Delete from the history";
+                                    accessible-action-default => { QRunner.delete(i); }
+                                    Image {
+                                        source: @image-url("close.svg");
+                                        width: 14px;
+                                        height: 14px;
+                                        colorize: Skin.text-faint;
+                                    }
+                                    delete-touch := TouchArea { clicked => { QRunner.delete(i); } }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Skin.pick(#ecedf00f, #16171a12);
+                    }
+                }
+            }
+        }
+        Text {
+            text: QRunner.list == 1
+                ? "The last 500 scanned codes, the newest first. The oldest goes when a new one comes."
+                : "The last 500 created codes, the newest first. Click one to see it big, copy it or save it again.";
+            color: Skin.text-faint;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component QRunnerPage inherits Rectangle {
+    // the mockups' main: padding 40 at the sides (inside each tab's scroll area), 32 at the bottom
+    VerticalLayout {
+        spacing: 22px;
+        HorizontalLayout {
+            padding-left: 40px;
+            alignment: start;
+            Segmented {
+                tall: 44px;
+                options: ["Create", "History"];
+                selected: QRunner.tab;
+                picked(i) => { QRunner.tab = i; }
+            }
+        }
+        if QRunner.tab == 0 : CreateTab { vertical-stretch: 1; }
+        if QRunner.tab == 1 : HistoryTab { vertical-stretch: 1; }
+    }
+}

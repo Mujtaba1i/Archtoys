@@ -168,9 +168,16 @@ pub(crate) trait Toy {
     fn gave_up(&self, _s: &Rc<Session>) {}
     /// The windows have been up for 150 ms and it hasn't ended.
     fn shown(&self, _s: &Rc<Session>) {}
+    /// QRunner reads the codes on this frozen screen: the pill's title and hint, and
+    /// whether the highlights fade (from another toy) or stay (QRunner's own scan).
+    fn reads_codes(&self) -> Option<(&'static str, &'static str, bool)> {
+        None
+    }
 }
 
 pub(crate) struct Session {
+    /// tells a late answer (QRunner's scan) from an older frozen screen
+    pub(crate) serial: u64,
     pub(crate) shot: Screenshot,
     image: slint::Image,
     pub(crate) ui_weak: slint::Weak<AppWindow>,
@@ -495,6 +502,8 @@ impl Session {
                 }
             });
         }
+        window.on_qr_open(|text| crate::qrunner::frozen::open(&text));
+        window.on_qr_copy(|text| crate::ui_state::copy_text_async(text.to_string()));
         window.window().on_close_requested(move || {
             if let Some(s) = weak.upgrade() {
                 s.cancel();
@@ -652,6 +661,9 @@ impl Session {
                 self.shot.width,
                 self.shot.height
             );
+            if let Some((title, hint, fades)) = self.toy.reads_codes() {
+                crate::qrunner::frozen::scan(&self, title, hint, fades);
+            }
             // show the magnifier at once, where the mouse is (no need to move it)
             let under_mouse = self
                 .windows
@@ -671,7 +683,9 @@ impl Session {
 /// if the screenshot cannot be used.
 pub(crate) fn show(ui_weak: slint::Weak<AppWindow>, toy: Rc<dyn Toy>, shot: Screenshot, fallback: Box<dyn FnOnce()>) {
     let buffer = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&shot.rgba, shot.width, shot.height);
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let session = Rc::new(Session {
+        serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         shot,
         image: slint::Image::from_rgba8(buffer),
         ui_weak,
