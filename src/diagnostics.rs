@@ -82,13 +82,36 @@ fn clean(line: &str, home: &str, user: &str, host: &str) -> String {
     // the computer's name first: it often has the user's name in it ("alicepc")
     for (name, with) in [(host, "<computer>"), (user, "<user>")] {
         if name.len() >= 3 {
-            line = line.replace(name, with);
+            line = replace_word(&line, name, with);
         }
     }
     match line.char_indices().nth(LINE_CHARS) {
         Some((cut, _)) => format!("{}…", &line[..cut]),
         None => line,
     }
+}
+
+/// `name` as a word of its own, not inside another (v1.3.0 hotfix 2: a user named "runner" made
+/// "src/qrunner/scan.rs" "src/q<user>/scan.rs")
+fn replace_word(line: &str, name: &str, with: &str) -> String {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(name) {
+        let after = &rest[at + name.len()..];
+        if word(rest[..at].chars().next_back().or(out.chars().next_back())) || word(after.chars().next()) {
+            // inside a longer word: keep its first character, look again after it
+            let step = at + rest[at..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&rest[..step]);
+            rest = &rest[step..];
+        } else {
+            out.push_str(&rest[..at]);
+            out.push_str(with);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn crash_path() -> std::path::PathBuf {
@@ -336,6 +359,12 @@ mod tests {
             "can't read ~/.config/x: <user>@<computer> said no"
         );
         assert_eq!(clean(&"x".repeat(500), "", "", "").chars().count(), LINE_CHARS + 1);
+        // only as a word of its own: a user named "runner" (CI's) and Archtoys' own "qrunner"
+        assert_eq!(
+            clean("runner@ci: src/qrunner/scan.rs, runner_x runners (runner)", "/home/runner", "runner", "ci-box"),
+            "<user>@ci: src/qrunner/scan.rs, runner_x runners (<user>)"
+        );
+        assert_eq!(clean("pc-alice alice.txt", "", "alice", "pc-alice"), "<computer> <user>.txt");
         for i in 0..15 {
             remember(&format!("message {i}"));
         }
