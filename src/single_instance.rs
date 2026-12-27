@@ -206,6 +206,11 @@ impl Remote {
         rx.recv_timeout(std::time::Duration::from_millis(200)).unwrap_or_default()
     }
 
+    /// The drag script: KWin grew Archtoys' bar into the strip (zones::show_compact).
+    fn kde_zones_grown(&self) {
+        let _ = slint::invoke_from_event_loop(crate::zones::kde_grown);
+    }
+
     /// The drag script: dropped at `step` (as KdeZoneDrag says it). Answers where it goes, "x,y,w,h" ("" nowhere).
     fn kde_zone_drop(&self, step: &str) -> String {
         let drag = crate::zones::kde_drag(step);

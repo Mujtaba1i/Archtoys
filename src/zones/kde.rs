@@ -352,8 +352,11 @@ const DRAG_JS: &str = r#"const svc = ["io.github.Mujtaba1i.Archtoys", "/io/githu
 const rect = g => [g.x, g.y, g.width, g.height].map(Math.round).join(",");
 const nums = t => { const n = String(t || "").split(",").map(Number); return n.length === 4 && n[2] > 0 ? n : null; };
 let dragged = null;
-// Archtoys' small window (the bar, or the strip), and where its last answer put it
+// Archtoys' small window (the bar, or the strip), and where its last answer put it.
+// v1.3.0: all of them, newest last: a quick drag can close one after the next opened,
+// and the one showing must stay placed
 let zones = null;
+let smalls = [];
 let panel = null;
 let panelText = "";
 // at most ~30 steps a second (v1.0.2: one D-Bus round trip per move made dragging heavy)
@@ -449,9 +452,15 @@ function watch(w) {
         w.skipTaskbar = true;
         w.skipSwitcher = true;
         w.skipPager = true;
+        smalls.push(w);
         zones = w;
         placeZones();
-        w.frameGeometryChanged.connect(() => { if (w === zones) placeZones(); });
+        w.frameGeometryChanged.connect(() => {
+            if (w !== zones) return;
+            placeZones();
+            // v1.3.0: the bar grew (past half the strip): Archtoys keeps it as the strip
+            if (w.frameGeometry.height > 60) callDBus(svc[0], svc[1], svc[2], "KdeZonesGrown");
+        });
         return;
     }
     if (!w.normalWindow) return;
@@ -466,7 +475,11 @@ function watch(w) {
 (workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(watch);
 (workspace.windowAdded || workspace.clientAdded).connect(watch);
 (workspace.windowRemoved || workspace.clientRemoved).connect(w => {
-    if (w === zones) zones = null;
+    smalls = smalls.filter(o => o !== w);
+    if (w === zones) {
+        zones = smalls.length ? smalls[smalls.length - 1] : null;
+        placeZones();
+    }
     if (w === target) target = null;
     before.delete(String(w.internalId));
 });
@@ -567,12 +580,14 @@ mod tests {
         // the zone is lit by Archtoys' own see-through window
         assert!(!DRAG_JS.contains("hideOutline"));
         assert!(DRAG_JS.contains("lit = answer[2] === \"1\" ? nums(answer[0]) : null;") && DRAG_JS.contains("w.opacity = 0.35;"));
-        assert!(DRAG_JS.contains("zones = w;") && DRAG_JS.contains("if (w === zones) zones = null;"));
+        assert!(DRAG_JS.contains("zones = w;") && DRAG_JS.contains("smalls = smalls.filter(o => o !== w);"));
         assert!(DRAG_JS.contains("workspace.cursorPosChanged.connect(() => { if (dragged) step(dragged); })"));
         assert!(DRAG_JS.contains("interactiveMoveResizeStepped || w.clientStepUserMovedResized"));
         assert!(DRAG_JS.contains("w.caption === \"Archtoys Zones\""));
         // v1.2.0: the bar grows into the strip, kept centred
-        assert!(DRAG_JS.contains("w.frameGeometryChanged.connect(() => { if (w === zones) placeZones(); });"));
+        assert!(DRAG_JS.contains("w.frameGeometryChanged.connect(() => {") && DRAG_JS.contains("\"KdeZonesGrown\");"));
+        // v1.3.0: one closed after the next opened leaves the open one placed
+        assert!(DRAG_JS.contains("zones = smalls.length ? smalls[smalls.length - 1] : null;"));
         // v1.2.0: a window dropped in a zone here gets its size back when it's dropped on none
         assert!(DRAG_JS.contains("{ restore(w); return; }") && DRAG_JS.contains("before.set(String(w.internalId)"));
     }

@@ -123,9 +123,8 @@ thread_local! {
     static PERSIST: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static EDITOR: RefCell<Option<Edit>> = const { RefCell::new(None) };
     static OVERLAY: RefCell<Option<Overlay>> = const { RefCell::new(None) };
-    /// KDE Plasma (Wayland): the tab and the strip, a window each at its own
-    /// size: KWin moves a window at once, but a resize waits for the app's next
-    /// frame (on a headless KWin it never came), so they're never resized (v1.0.2)
+    /// KDE Plasma (Wayland): the bar, which grows itself into the strip, and the strip's own
+    /// window, only when the grow didn't land (a headless KWin applies no resize the app makes)
     static KDE_TAB: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     static KDE_STRIP: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     /// KDE (v1.1.0): the zone under the pointer lit on the screen, and its size
@@ -992,9 +991,10 @@ fn ensure_overlay(ui: &AppWindow, cell: &mut Option<Overlay>, layer: bool) {
 /// but a resize KWin asks for waits for the app's next frame (a headless KWin
 /// never got one), so the strip is a window of its own made at its full size.
 /// The grow from 06 to 07 (v1.2.0): the bar's window resizes itself step by
-/// step for 300 ms (the app's own resize, KWin only keeps it centred), then
-/// the strip's window shows over it at the same place and size and the bar's
-/// goes. If the grow stalls, the strip still shows when the time is up.
+/// step for 300 ms (the app's own resize, KWin only keeps it centred) and stays
+/// as the strip once KWin says it grew (v1.3.0: the strip's own window over it
+/// opened a second time, with KWin's open animation). If the grow stalls, the
+/// strip's own window shows when the time is up.
 fn show_compact(ui: &AppWindow, shown: Option<&Shown>) {
     let snap = shown.map(|s| (s.snap_layout, s.snap_zone));
     let strip_up = KDE_STRIP.with(|c| c.borrow().as_ref().is_some_and(|o| o.shown));
@@ -1011,6 +1011,7 @@ fn show_compact(ui: &AppWindow, shown: Option<&Shown>) {
                 g.set(g.get().wrapping_add(1));
                 g.get()
             });
+            KDE_LANDED.with(|l| l.set(false));
             grow_step(n, std::time::Instant::now());
         }
     }
@@ -1022,6 +1023,13 @@ thread_local! {
     static KDE_GROW: Cell<u32> = const { Cell::new(0) };
     static KDE_GROWING: Cell<bool> = const { Cell::new(false) };
     static KDE_TAB_GROWN: Cell<bool> = const { Cell::new(false) };
+    /// KWin said the bar's window grew (kde_grown)
+    static KDE_LANDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The drag script: KWin made Archtoys' bar more than half the strip's height.
+pub(crate) fn kde_grown() {
+    KDE_LANDED.with(|l| l.set(true));
 }
 
 /// The strip closed: no more grow steps, and a grown bar's window goes (it's
@@ -1043,26 +1051,32 @@ fn grow_step(n: u32, start: std::time::Instant) {
     }
     let (to_w, to_h) = strip_size();
     let t = (start.elapsed().as_secs_f32() / GROW.as_secs_f32()).min(1.0);
+    let e = ease(t);
+    let size = slint::LogicalSize::new(TAB.0 + (to_w - TAB.0) * e, TAB.1 + (to_h - TAB.1) * e);
+    KDE_TAB.with(|c| {
+        if let Some(o) = c.borrow().as_ref().filter(|o| o.shown) {
+            KDE_TAB_GROWN.with(|g| g.set(true));
+            o.window.window().set_size(size);
+        }
+    });
     if t < 1.0 {
-        let e = ease(t);
-        let size = slint::LogicalSize::new(TAB.0 + (to_w - TAB.0) * e, TAB.1 + (to_h - TAB.1) * e);
-        KDE_TAB.with(|c| {
-            if let Some(o) = c.borrow().as_ref().filter(|o| o.shown) {
-                KDE_TAB_GROWN.with(|g| g.set(true));
-                o.window.window().set_size(size);
-            }
-        });
         slint::Timer::single_shot(std::time::Duration::from_millis(16), move || grow_step(n, start));
         return;
     }
-    // grown: the strip's own window over it (what the bar shows now), the bar's goes after KWin's open animation
-    let snap = KDE_TAB.with(|c| c.borrow().as_ref().map(|o| (o.window.get_snap_layout(), o.window.get_snap_zone())));
-    let Some(ui) = main_window() else { return };
-    show_small(&ui, &KDE_STRIP, Some(snap.unwrap_or((-1, -1))), (to_w, to_h));
+    // KWin's word that it grew comes over D-Bus: a moment for it, else the strip's own window
     slint::Timer::single_shot(std::time::Duration::from_millis(250), move || {
-        if KDE_GROW.with(|g| g.get()) == n {
-            hide_in(&KDE_TAB);
+        if KDE_GROW.with(|g| g.get()) != n || KDE_LANDED.with(|l| l.get()) {
+            return;
         }
+        let snap = KDE_TAB.with(|c| c.borrow().as_ref().map(|o| (o.window.get_snap_layout(), o.window.get_snap_zone())));
+        let Some(ui) = main_window() else { return };
+        show_small(&ui, &KDE_STRIP, Some(snap.unwrap_or((-1, -1))), (to_w, to_h));
+        // the bar's goes after KWin's open animation
+        slint::Timer::single_shot(std::time::Duration::from_millis(250), move || {
+            if KDE_GROW.with(|g| g.get()) == n {
+                hide_in(&KDE_TAB);
+            }
+        });
     });
 }
 
