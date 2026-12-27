@@ -404,6 +404,10 @@ class GnomeShell(KDE):
         self.pos = (0, 0)
         self.draw()
         self.send("move 5 5")
+        # GNOME 51 makes the session's keyboard on its first key and drops that key (issue #80): a Shift
+        # tap first, so the checks' first Esc isn't the one lost
+        self.send("key 42 1")
+        self.send("key 42 0")
         time.sleep(1.0)
 
     def close(self):
@@ -1135,7 +1139,7 @@ def main():
 AT = {
     "menu": (32, 34),  # the logo: opens or closes the sidebar
     "home_picker_card": (380, 155),  # the Color Picker row
-    "home_micro_switch": (921, 488),  # Screenshot to clipboard's switch (descriptions hidden, v1.1.0)
+    "home_micro_switch": (921, 544),  # Screenshot to clipboard's switch (descriptions hidden, v1.1.0; v1.3.0: under QRunner's row)
     "side_awake": (72, 254),  # Awake in the open sidebar (Home)
     "pick": (890, 52),
     "history": [(446, 616), (490, 616), (534, 616), (578, 616)],
@@ -1177,11 +1181,14 @@ AT = {
 # section, so everything below is lower by that, and the window is taller by as much
 HOME_SECTION = 117
 SETTINGS_SHIFT = HOME_SECTION + ((121 if HELPER else 100) if GNOME else 100 if GNOME_X11 else 0)
+# v1.3.0: the search field at the top (40 px and its gap) moves what's under it, not the end
+SEARCH_FIELD = 64
+SETTINGS_TOP = {"s_gradient", "s_autocopy", "s_minimize", "s_show_name", "s_formats"}
 # the Screen Ruler's section: a notch scrolls 120 px on X11, 60 on GNOME (Wayland). The notches closest
 # to X11's 1200 px plus the rows above, RULER_DY for the rest
 NOTCH = 60 if GNOME else 120
-RULER_NOTCHES = round((1200 + SETTINGS_SHIFT) / NOTCH)
-RULER_DY = 1200 + SETTINGS_SHIFT - RULER_NOTCHES * NOTCH
+RULER_NOTCHES = round((1200 + SETTINGS_SHIFT + SEARCH_FIELD) / NOTCH)
+RULER_DY = 1200 + SETTINGS_SHIFT + SEARCH_FIELD - RULER_NOTCHES * NOTCH
 
 
 def R(name):
@@ -1193,7 +1200,8 @@ def R(name):
 def S(name):
     """Where a Settings control is (the GNOME rows above it counted)."""
     x, y = AT[name]
-    return x, y + SETTINGS_SHIFT
+    # the ones at the top are under the search field, the ones scrolled to the end aren't
+    return x, y + SETTINGS_SHIFT + (SEARCH_FIELD if name in SETTINGS_TOP else 0)
 
 
 PICKER = {"last_page": 1, "last_color": [45, 92, 118],
@@ -1528,7 +1536,8 @@ def first_checks():
     wx, wy, _, _ = app.geometry()
     xdo("mousemove", wx + 300, wy + 300)
     top = None if WAYLAND else settled(app.win)
-    for _ in range(40):
+    # 80 notches: 4800 px on GNOME (60 a notch), past the end since v1.3.0's search and QRunner section
+    for _ in range(80):
         xdo("click", 5)
     settled(app.win, top)  # scrolled all the way (a click on its way lands on another switch)
     app.shot("settings-end")
@@ -1845,7 +1854,7 @@ def kde_snap_checks():
         for i in range(1, 11):
             xdo("mousemove", grab[0] - 160 + (top[0] - grab[0] + 160) * i // 10, grab[1] + 160 - (grab[1] + 160 - top[1]) * i // 10)
             time.sleep(0.05)
-        # the bar grows into the strip (698 x 125), whose own window takes over
+        # the bar grows into the strip (698 x 125): kept as it once KWin says it grew, else the strip's own window (v1.3.0)
         strip = wait_for(lambda: (lambda z: z if z and z[3] >= 120 else None)(frame("Archtoys Zones")), 3)
         placed, kept = None, None
         if strip:
@@ -2963,7 +2972,10 @@ def awake_tile_checks():
     monitor = subprocess.Popen(["dbus-monitor", "--session", "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
                                stdout=open(log, "w"), stderr=subprocess.STDOUT)
     wait_for(lambda: os.path.getsize(log) > 0, 5)  # it says it's listening first
-    notes = lambda: open(log, errors="replace").read().count("Awake's tile is hidden")
+    # the calls sent to the service: GNOME 51 has its own process own the name, which passes each note
+    # on to GNOME Shell with a second Notify (issue #80)
+    notes = lambda: sum("destination=org.freedesktop.Notifications " in call and "Awake's tile is hidden" in call
+                        for call in open(log, errors="replace").read().split("method call ")[1:])
     try:
         app = App(PICKER)
 
