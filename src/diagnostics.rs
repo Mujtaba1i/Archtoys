@@ -91,6 +91,51 @@ fn clean(line: &str, home: &str, user: &str, host: &str) -> String {
     }
 }
 
+fn crash_path() -> std::path::PathBuf {
+    crate::ocr::lang::app_data_dir().join("last-crash.txt")
+}
+
+/// The panic hook: why Archtoys crashed, cleaned like the messages, kept for the next report.
+pub fn save_crash(info: &std::panic::PanicHookInfo) {
+    let payload = info.payload();
+    let reason =
+        payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default();
+    let place = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+    let thread = std::thread::current().name().unwrap_or("a thread").to_string();
+    let note = crash_note_text(crate::ocr::history::now(), &thread, &place, &reason);
+    let path = crash_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, note);
+}
+
+/// The file: when (seconds), the version, then where and why, each line cleaned.
+fn crash_note_text(at: u64, thread: &str, place: &str, reason: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
+    let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let why: Vec<String> =
+        format!("{thread} panicked at {place}\n{reason}").lines().take(6).map(|l| clean(l, &home, &user, host.trim())).collect();
+    format!("{at}\n{}\n{}\n", env!("CARGO_PKG_VERSION"), why.join("\n"))
+}
+
+/// The last crash for a report: "<details>…</details>", or "" when there was none.
+fn crash_section(note: &str, now: u64) -> String {
+    let mut lines = note.lines();
+    let (Some(at), Some(version)) = (lines.next().and_then(|t| t.trim().parse::<u64>().ok()), lines.next()) else { return String::new() };
+    let why: Vec<&str> = lines.collect();
+    if why.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n<details><summary>The last crash (Archtoys {}, {})</summary>\n\n```\n{}\n```\n</details>\n",
+        version.trim(),
+        crate::ocr::history::when_label(at, now),
+        why.join("\n").replace("```", "'''")
+    )
+}
+
 /// The recent messages, oldest first.
 fn recent_messages() -> Vec<String> {
     RECENT.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
@@ -210,7 +255,9 @@ pub fn issue_url(screens: &Screens) -> String {
             recent.join("\n").replace("```", "'''")
         )
     };
-    let body = format!("{}{messages}\n### What is broken\n\n\n### How to reproduce it\n\n\n### What you expected\n\n", info(screens));
+    let crash = std::fs::read_to_string(crash_path()).map(|note| crash_section(&note, crate::ocr::history::now())).unwrap_or_default();
+    let body =
+        format!("{}{messages}{crash}\n### What is broken\n\n\n### How to reproduce it\n\n\n### What you expected\n\n", info(screens));
     concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new?body=").to_string() + &percent_encode(&body)
 }
 
@@ -231,12 +278,33 @@ fn percent_encode(text: &str) -> String {
 pub fn open_issue_page(screens: &Screens) -> std::io::Result<()> {
     let mut command = crate::launch::outside_command("xdg-open");
     command.arg(issue_url(screens));
-    crate::launch::spawn_and_reap(command)
+    crate::launch::spawn_and_reap(command)?;
+    // reported once: the next report doesn't carry an old crash
+    let _ = std::fs::remove_file(crash_path());
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crash_note_and_its_section() {
+        let note = crash_note_text(1_800_000_000, "main", "src/qrunner/scan.rs:42:9", "index out of bounds\nsecond line");
+        let mut lines = note.lines();
+        assert_eq!(lines.next(), Some("1800000000"));
+        assert_eq!(lines.next(), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(lines.next(), Some("main panicked at src/qrunner/scan.rs:42:9"));
+        let section = crash_section(&note, 1_800_000_000);
+        assert!(
+            section.contains("<summary>The last crash (Archtoys ") && section.contains("index out of bounds\nsecond line"),
+            "{section}"
+        );
+        assert_eq!(crash_section("", 0), "");
+        assert_eq!(crash_section("not a time\n1.3.0\nwhy", 0), "");
+        assert_eq!(crash_section("5\n1.3.0\n", 0), "");
+        assert!(!crash_section("5\n1.3.0\nhas ``` inside", 0).contains("```\n```"));
+    }
 
     #[test]
     fn reads_the_distro_name() {

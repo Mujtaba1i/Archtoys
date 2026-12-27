@@ -130,6 +130,7 @@ mod names;
 mod ocr;
 mod picker;
 mod portal;
+mod qrunner;
 mod rename;
 mod resize;
 mod ruler;
@@ -212,6 +213,7 @@ pub(crate) fn bring_to_front(ui: &AppWindow) {
 }
 
 /// With no font installed the text library panics deep inside: say how to fix it.
+/// Any other crash leaves its reason for the next "Report a bug".
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -223,6 +225,7 @@ fn install_panic_hook() {
             );
             std::process::exit(1);
         }
+        diagnostics::save_crash(info);
         default_hook(info);
     }));
 }
@@ -482,6 +485,12 @@ fn main() -> Result<(), slint::PlatformError> {
         rename::refresh_menus();
         let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
         awake::install(&ui, move || {
+            if let Some(ui) = save_ui.upgrade() {
+                persist_config(&ui, &save_history);
+            }
+        });
+        let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
+        qrunner::install(&ui, move || {
             if let Some(ui) = save_ui.upgrade() {
                 persist_config(&ui, &save_history);
             }
@@ -821,6 +830,7 @@ fn main() -> Result<(), slint::PlatformError> {
             match page {
                 0 => ocr::ensure_history(&ui), // Home shows the latest text
                 2 => ocr::page_shown(&ui),
+                6 => qrunner::page_shown(),
                 _ => {}
             }
             persist_config(&ui, &w_history); // reopen on this page
@@ -903,6 +913,7 @@ fn main() -> Result<(), slint::PlatformError> {
             match ui.get_page() {
                 0 => ocr::ensure_history(&ui),
                 2 => ocr::page_shown(&ui),
+                6 => qrunner::page_shown(),
                 _ => {}
             }
         }
