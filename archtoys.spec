@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.2.1
+Version:        1.3.0
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -186,6 +186,27 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Sun Dec 27 2026 Mujtaba1i <mujtaba1i@github> - 1.3.0-1
+- FancyZones: on GNOME 51, the zones show again while dragging a window with Shift
+- Updates: a change's details show as sub-points under it, in the release notes and the update dialog
+- CI: a failed Color names run opens an issue, and the next good run closes it
+- CI: the update notes code is formatted as cargo fmt wants
+- Packages: every download on the release comes with signed proof of where it was built
+- CI: Color names opens its pull request as its own app, so CI runs on it without an approval
+- CI: the Tesseract install check waits longer between tries when a mirror fails
+- CI: Scorecard skips the 7 unmaintained libraries that come through Slint, ksni and zbus 5
+- Color Picker: color names updated from meodai/color-names v14.90.0 (32008 names)
+- Packages: x11rb 0.13 again, the version winit, arboard and softbuffer use, so it is built once
+- QRunner: a new toy that reads QR codes and barcodes on the screen and makes QR codes
+- Settings: a search at the top finds any setting by its name or description
+- App: when Archtoys crashes, the reason is kept and Report a problem adds it to the bug report
+- FancyZones: on KDE, the Snap Assistant opens once, not twice at the end of its animation
+- CI: the GNOME check passes on GNOME 51 (issue #80)
+- SECURITY.md, how to report a security problem privately
+- README with QRunner, the install section as a table, and a privacy note about ha.mr
+- CI: zbus's security advisory RUSTSEC-2026-0724 waits until 2027-02-28
+- App: bug reports hide your user name only where it is a word of its own
+
 * Wed Dec 23 2026 Mujtaba1i <mujtaba1i@github> - 1.2.1-1
 - CI: a draft made public by hand still gets the AUR, APT, Flathub and the checks
 - CI: copr-cli installed pinned by hash, and the package check's image pull gets 3 tries
