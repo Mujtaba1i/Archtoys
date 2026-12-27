@@ -35,6 +35,7 @@ The small jobs that need a separate app each on Linux, done by one native app wi
 | [**Text Extractor**](https://github.com/Mujtaba1i/Archtoys/wiki/Text-Extractor) | Copy the text in any part of the screen, even from pictures and videos, and find its font | `Ctrl+Super+T` | All |
 | [**Screen Ruler**](https://github.com/Mujtaba1i/Archtoys/wiki/Screen-Ruler) | Measure a box, a gap, a width or a height in pixels, centimeters or inches | `Ctrl+Super+M` | All |
 | [**FancyZones**](https://github.com/Mujtaba1i/Archtoys/wiki/FancyZones) | Cut each screen into zones and drop windows into them | `Shift` while dragging | KDE Plasma, GNOME with the helper, X11 |
+| [**QRunner**](https://github.com/Mujtaba1i/Archtoys/wiki/QRunner) | Read the QR codes and barcodes on the screen, and make QR codes with short links | in the app | All |
 | [**Awake**](https://github.com/Mujtaba1i/Archtoys/wiki/Awake) | Keep the computer from sleeping for as long as you choose | tray | All |
 | [**PowerRename**](https://github.com/Mujtaba1i/Archtoys/wiki/PowerRename) | Rename many files at once, with a live preview and Undo | right-click | Dolphin, Nautilus, Nemo, Thunar |
 | [**Image Resizer**](https://github.com/Mujtaba1i/Archtoys/wiki/Image-Resizer) | Resize, convert, rotate or shrink many pictures at once | right-click | Dolphin, Nautilus, Nemo, Thunar |
@@ -74,6 +75,10 @@ Give each screen its own layout: halves, columns, or your own from the editor. H
 
 <img src="docs/screenshots/FancyZones.png" width="1200" alt="FancyZones: a window dragged to the top of the screen opens the Snap Assistant, a strip of layouts, and the zone under the pointer is lit">
 
+### QRunner
+
+Color Picker, Text Extractor and Screen Ruler show the QR codes and barcodes on the frozen screen: hover one to open its link or copy what it says. **Scan the screen** in QRunner does the same on its own. Make QR codes from any text or link: links are packed into a short [ha.mr](https://github.com/p2r3/ha.mr) link, so the code comes out smaller and easier to scan. Copy the picture or save it as PNG or SVG. QRunner keeps the last 500 codes you made and the last 500 you scanned.
+
 ### PowerRename
 
 Select files in your file manager and right-click **PowerRename**. Type what to find and what to put instead, and every new name shows in a preview as you type. **S.P.R** (Smart Pattern Recognition) suggests what the names share. Number files, change case, add the date a photo was taken. Names that would clash are never renamed over, and **Undo** puts everything back.
@@ -94,14 +99,23 @@ Downloading something big, or reading without touching the mouse? Keep the compu
 
 ## Install
 
-**Fedora**
+| Distribution | Package | Updates |
+|---|---|---|
+| [Fedora](#fedora) | COPR repository | `sudo dnf upgrade`, or the Update button in Archtoys |
+| [openSUSE Tumbleweed and Leap 16](#opensuse-tumbleweed-and-leap-16) | COPR repository | `sudo zypper update`, or the Update button |
+| [Arch and derivatives](#arch-and-derivatives) | AUR, prebuilt or built from source | `paru -Syu`, or the Update button |
+| [Debian, Ubuntu, Mint](#debian-ubuntu-mint) | APT repository, or a `.deb` | With your system's updates, or the Update button |
+| [Any distribution](#any-distribution-appimage) | AppImage | Archtoys updates the AppImage itself |
+| [Any distribution](#any-distribution-tarball) | Tarball | The Update button opens the release page |
+
+### Fedora
 
 ```sh
 sudo dnf copr enable mujtaba1i/archtoys
 sudo dnf install archtoys
 ```
 
-**openSUSE Tumbleweed and Leap 16**
+### openSUSE Tumbleweed and Leap 16
 
 ```sh
 # Tumbleweed
@@ -115,14 +129,18 @@ sudo zypper install archtoys
 
 Updates come with `sudo zypper refresh && sudo zypper update`, or from the Update button in Archtoys.
 
-**Arch and derivatives** (`yay` works too)
+### Arch and derivatives
+
+`yay` works too.
 
 ```sh
 paru -S archtoys-bin   # prebuilt
 paru -S archtoys       # built from source
 ```
 
-**Debian, Ubuntu, Mint** (updates come with your system's)
+### Debian, Ubuntu, Mint
+
+Updates come with your system's.
 
 ```sh
 sudo curl -fsSL -o /usr/share/keyrings/archtoys.gpg https://mujtaba1i.github.io/archtoys-apt/archtoys.gpg
@@ -132,7 +150,7 @@ sudo apt update && sudo apt install archtoys
 
 Or install the `.deb` from [Releases](https://github.com/Mujtaba1i/Archtoys/releases/latest).
 
-**Any distribution: AppImage**
+### Any distribution: AppImage
 
 Download `Archtoys-<version>-x86_64.AppImage` from [Releases](https://github.com/Mujtaba1i/Archtoys/releases/latest), then:
 
@@ -143,7 +161,7 @@ chmod +x Archtoys-*-x86_64.AppImage
 
 Archtoys updates the AppImage itself, and AppImageUpdate works too.
 
-**Any distribution: tarball**
+### Any distribution: tarball
 
 Download `archtoys-linux-x86_64.tar.gz` from [Releases](https://github.com/Mujtaba1i/Archtoys/releases/latest), then:
 
@@ -173,6 +191,7 @@ No telemetry, no accounts, no ads. Archtoys goes online only for these:
 - **Update check**: once a day after it starts, it asks GitHub for the newest release. Turn it off in Settings.
 - **Text Extractor**: turning it on installs Tesseract from your distribution's own packages (your desktop asks for the password, Archtoys never sees it). A language your system doesn't have is downloaded from Tesseract's GitHub the first time it's needed. What you capture is read on your computer and never sent anywhere.
 - **Find font**: downloads the Google Fonts index (renewed monthly) and the few fonts it compares, from GitHub.
+- **QRunner**: when you make a code for a link, it checks that ha.mr answers, at most once a week while it does. QRunner packs the short link on your computer and sends nothing to ha.mr. Whoever scans the code or opens the short link visits ha.mr, which unpacks it and sends them on. Turn it off in Settings. Reading codes on the screen never goes online.
 
 ## Roadmap
 
@@ -190,6 +209,6 @@ Archtoys is free. If it saves you time, an optional tip on [Ko-fi](https://mujta
 
 ## Credits and license
 
-Inspired by [Microsoft PowerToys](https://github.com/microsoft/PowerToys). Archtoys is an independent project, not affiliated with Microsoft. The Screen Ruler owes ideas to [PixelKit](https://github.com/Kuucheen/PixelKit) (MIT), Awake to [Vorssaint](https://github.com/vorssaint/vorssaint-utils), and the GNOME helper to domferr's [Tiling Shell](https://github.com/domferr/tilingshell) and [Linux-PowerToys](https://github.com/domferr/Linux-PowerToys), written for Archtoys with no code copied. Color names from [meodai/color-names](https://github.com/meodai/color-names) ([MIT](data/colornames-LICENSE.txt)), text reading by [Tesseract](https://github.com/tesseract-ocr/tesseract) (Apache-2.0), interface by [Slint](https://slint.dev), fonts IBM Plex and Source Serif 4 ([OFL](ui/fonts/OFL.txt)). The full list is in the app: **Settings > About Archtoys > Open-source licences**.
+Inspired by [Microsoft PowerToys](https://github.com/microsoft/PowerToys). Archtoys is an independent project, not affiliated with Microsoft. The Screen Ruler owes ideas to [PixelKit](https://github.com/Kuucheen/PixelKit) (MIT), Awake to [Vorssaint](https://github.com/vorssaint/vorssaint-utils), and the GNOME helper to domferr's [Tiling Shell](https://github.com/domferr/tilingshell) and [Linux-PowerToys](https://github.com/domferr/Linux-PowerToys), written for Archtoys with no code copied. Color names from [meodai/color-names](https://github.com/meodai/color-names) ([MIT](data/colornames-LICENSE.txt)), QRunner's short links from PortalRunner's [ha.mr](https://github.com/p2r3/ha.mr) ([MIT](data/hamr-LICENSE.txt)), text reading by [Tesseract](https://github.com/tesseract-ocr/tesseract) (Apache-2.0), interface by [Slint](https://slint.dev), fonts IBM Plex and Source Serif 4 ([OFL](ui/fonts/OFL.txt)). The full list is in the app: **Settings > About Archtoys > Open-source licences**.
 
 Archtoys is [MIT](LICENSE) licensed. © 2026 Mujtaba1i
