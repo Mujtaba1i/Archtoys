@@ -38,3 +38,9 @@ reason = "zvariant was merged into zbus 6, not a security hole. zbus 5 stays whi
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-03-25
 reason = "zvariant_derive was merged into zbus 6, not a security hole. zbus 5 stays while Slint and ksni use it"
+
+# A security hole this time, not an "unmaintained" notice (v1.3.0, deny.toml says why it waits)
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+ignoreUntil = 2027-02-28
+reason = "zbus 5 stops answering after a message with an unknown header field, fixed only in zbus 6.9. Slint 1.19 needs zbus 5. On the session bus only a program running as the user can send one, and it could close Archtoys as well"
