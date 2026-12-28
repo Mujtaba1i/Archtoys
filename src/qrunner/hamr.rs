@@ -446,6 +446,226 @@ fn to_text(mut n: Big, alphabet: Alphabet) -> String {
     out
 }
 
+/// The dictionaries the other way round, code to text, for expand() (decompress's inverted copies).
+struct Decode {
+    tld: HashMap<String, String>,
+    sld: HashMap<String, String>,
+    domain: HashMap<String, String>,
+    path: HashMap<String, String>,
+}
+
+fn decode() -> &'static Decode {
+    static DECODE: OnceLock<Decode> = OnceLock::new();
+    DECODE.get_or_init(|| {
+        let d = data();
+        let flip = |m: &HashMap<String, String>| m.iter().map(|(k, v)| (v.clone(), k.clone())).collect();
+        Decode {
+            tld: flip(&d.tld),
+            sld: d.sld.iter().map(|(k, v)| (v.clone(), k.clone())).collect(),
+            domain: flip(&d.domain),
+            path: flip(&d.path),
+        }
+    })
+}
+
+impl Big {
+    fn odd(&self) -> bool {
+        self.0.first().is_some_and(|l| l & 1 == 1)
+    }
+    /// number & 1, then number >>= 1
+    fn take_bit(&mut self) -> bool {
+        self.div_rem(2) == 1
+    }
+    fn above_one(&self) -> bool {
+        self.0.len() > 1 || self.0.first().is_some_and(|&l| l > 1)
+    }
+}
+
+/// huffmanDecode: bits from the low end until they make a code of `lookup`.
+fn unhuffman(n: &mut Big, lookup: &HashMap<String, String>) -> Result<String, String> {
+    let mut code = String::new();
+    loop {
+        code.push(if n.take_bit() { '1' } else { '0' });
+        if let Some(text) = lookup.get(&code) {
+            return Ok(text.clone());
+        }
+        if code.len() > 20 {
+            return Err("not a ha.mr link".into());
+        }
+    }
+}
+
+/// ha.mr's decompress(): the link a payload stands for. Each step follows docs/compress.js.
+pub fn decompress(payload: &str, alphabet: Alphabet) -> Result<String, String> {
+    let d = decode();
+    let symbols: Vec<&str> = match alphabet {
+        Alphabet::Ascii => ASCII.split("").filter(|s| !s.is_empty()).collect(),
+        Alphabet::Qr => QR.split("").filter(|s| !s.is_empty()).collect(),
+        Alphabet::Emoji => data().emoji.iter().map(String::as_str).collect(),
+    };
+    // stringToNumber: from the end, the longest symbol first (the emoji are listed that way)
+    let mut n = Big(Vec::new());
+    let mut rest = payload;
+    while !rest.is_empty() {
+        let i = symbols.iter().position(|s| rest.ends_with(s)).ok_or("not a ha.mr link")?;
+        n.mul_add(symbols.len() as u32, i as u32 + 1);
+        rest = &rest[..rest.len() - symbols[i].len()];
+    }
+    // the version, unused so far
+    while n.take_bit() {}
+    let port = n.take_bit().then(|| n.div_rem(65536));
+    let tld = unhuffman(&mut n, &d.tld)?;
+    let www = n.take_bit();
+    let https = n.take_bit();
+    // only a 1 is taken here: a 0 is the "index.php" bit's place, taken below
+    let mut index = "";
+    if n.odd() {
+        n.take_bit();
+        index = if n.odd() { "/index.php" } else { "/index.html" };
+    }
+    n.take_bit();
+    let mut subdomain = String::new();
+    let domain = if n.take_bit() {
+        let sub = n.take_bit();
+        let sld = unhuffman(&mut n, &d.sld)?;
+        while sub && n.above_one() {
+            match unhuffman(&mut n, &d.domain)? {
+                end if end == "END" => break,
+                c => subdomain += &c,
+            }
+        }
+        sld
+    } else {
+        let mut domain = unhuffman(&mut n, &d.domain)?;
+        if domain == "END" {
+            let mut low = 0u128;
+            for (i, limb) in n.0.iter().take(4).enumerate() {
+                low |= (*limb as u128) << (32 * i);
+            }
+            n.0.drain(..n.0.len().min(4));
+            domain = format!("[{}]", std::net::Ipv6Addr::from(low));
+        } else {
+            while n.above_one() {
+                match unhuffman(&mut n, &d.domain)? {
+                    end if end == "END" => break,
+                    c => domain += &c,
+                }
+            }
+        }
+        domain
+    };
+    let mut kind = n.div_rem(3);
+    let mut path = String::new();
+    let mut param = 0;
+    while n.above_one() {
+        match kind {
+            0 => path.push('/'),
+            2 => path.push('#'),
+            _ => {
+                path.push(if param % 2 == 1 {
+                    '='
+                } else if param == 0 {
+                    '?'
+                } else {
+                    '&'
+                });
+                param += 1;
+            }
+        }
+        match n.div_rem(SUBALPHABETS.len() as u32 + 1) as usize {
+            0 => {
+                while n.above_one() {
+                    let c = unhuffman(&mut n, &d.path)?;
+                    if c == "#" && kind != 2 {
+                        break;
+                    }
+                    path += &c;
+                    if c == "%" {
+                        path += &format!("{:02x}", n.div_rem(256));
+                    }
+                }
+            }
+            v => {
+                let letters = SUBALPHABETS[v - 1].as_bytes();
+                while n.above_one() {
+                    let i = n.div_rem(letters.len() as u32 + 1) as usize;
+                    if i == 0 {
+                        break;
+                    }
+                    path.push(letters[i - 1] as char);
+                }
+            }
+        }
+        // inside a query's key and value: no change of part
+        if param % 2 == 1 {
+            continue;
+        }
+        if n.odd() {
+            if kind == 0 {
+                n.take_bit();
+                kind = if n.odd() { 2 } else { 1 };
+            } else {
+                kind = 2;
+            }
+        }
+        n.take_bit();
+    }
+    let split = path.find(['?', '#']).unwrap_or(path.len());
+    Ok(format!(
+        "{}{}{subdomain}{domain}{}{}{}{index}{}",
+        if https { "https://" } else { "http://" },
+        if www { "www." } else { "" },
+        if tld.is_empty() { String::new() } else { format!(".{tld}") },
+        port.map(|p| format!(":{p}")).unwrap_or_default(),
+        &path[..split],
+        &path[split..],
+    ))
+}
+
+/// The link a ha.mr link leads to, as ha.mr's page finds it (main.js): "ha.mr#..." in the ASCII
+/// or the emoji alphabet, "HA.MR/..." (a QR code's) in the QR one. None for anything else.
+pub fn expand(link: &str) -> Option<String> {
+    let t = link.trim();
+    let lower = t.to_ascii_lowercase();
+    let at = ["https://www.ha.mr", "http://www.ha.mr", "https://ha.mr", "http://ha.mr", "www.ha.mr", "ha.mr"]
+        .iter()
+        .find(|p| lower.starts_with(*p))?
+        .len();
+    let (payload, qr) = match t.as_bytes().get(at) {
+        Some(b'#') => (&t[at + 1..], false),
+        Some(b'/') => (&t[at + 1..], true),
+        _ => return None,
+    };
+    // decodeURIComponent, then no spaces
+    let mut bytes = Vec::new();
+    let mut i = 0;
+    while i < payload.len() {
+        let b = payload.as_bytes()[i];
+        match (b, payload.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(v)) => {
+                bytes.push(v);
+                i += 3;
+            }
+            _ => {
+                bytes.push(b);
+                i += 1;
+            }
+        }
+    }
+    let payload = String::from_utf8(bytes).ok()?.replace(' ', "");
+    if payload.trim().is_empty() {
+        return None;
+    }
+    let alphabet = if qr {
+        Alphabet::Qr
+    } else if payload.chars().all(|c| ASCII.contains(c)) {
+        Alphabet::Ascii
+    } else {
+        Alphabet::Emoji
+    };
+    decompress(&payload, alphabet).ok()
+}
+
 /// What QRunner checks before shortening, as ha.mr's page does: only http and https, no
 /// user name or password. A link without "http://" gets it.
 pub fn check(input: &str) -> Result<url::Url, &'static str> {
@@ -552,6 +772,31 @@ mod tests {
             }
         }
         assert_eq!(n, 46 * 3);
+    }
+
+    #[test]
+    fn expands_back_to_the_link() {
+        assert_eq!(expand("https://ha.mr#OhvUjZg4]p;g").as_deref(), Some("https://github.com/p2r3/ha.mr"));
+        assert_eq!(expand("HTTPS://HA.MR/9KK/TR/NJ82/S4$").as_deref(), Some("https://github.com/p2r3/ha.mr"));
+        assert_eq!(expand("http://ha.mr#.Uk6").as_deref(), Some("http://example.com"));
+        assert_eq!(expand("https://example.com/ha.mr"), None);
+        assert_eq!(expand("https://ha.mr"), None);
+        assert_eq!(expand("https://ha.mr#"), None);
+        // every link ha.mr itself shortened: its payloads in all three alphabets give it back
+        let vectors = include_str!("hamr-vectors.txt");
+        for line in vectors.lines().filter(|l| !l.starts_with('#')) {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f[1] == "ERROR" {
+                continue;
+            }
+            for (i, a) in [Alphabet::Ascii, Alphabet::Qr, Alphabet::Emoji].into_iter().enumerate() {
+                let back = decompress(f[i + 1], a).unwrap_or_else(|e| panic!("{} with {a:?}: {e}", f[0]));
+                assert_eq!(compress(&back, a).as_deref(), Ok(f[i + 1]), "{} with {a:?} came back as {back}", f[0]);
+            }
+            let hash = format!("https://ha.mr#{}", f[1]);
+            let qr = format!("HTTPS://HA.MR/{}", f[2]);
+            assert_eq!(expand(&hash), expand(&qr), "{}", f[0]);
+        }
     }
 
     #[test]

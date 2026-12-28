@@ -136,7 +136,8 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
     g.on_remove_tracking(|| {
         let Some(ui) = app() else { return };
         let g = ui.global::<QRunner>();
-        if let Ok(url) = hamr::check(g.get_text().trim()) {
+        let text = g.get_text().trim().to_string();
+        if let Ok(url) = hamr::check(&hamr::expand(&text).unwrap_or(text)) {
             g.set_text(hamr::without_query(&url).into());
             make_code();
         }
@@ -190,6 +191,8 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
     g.on_searched(|_| show_history());
     g.on_show(|i| {
         let Some(text) = row(i, |m| Some(m.text.clone()), |s| (!s.kind.starts_with("Barcode")).then(|| s.text.clone())) else { return };
+        // a ha.mr code goes back in as the link it leads to
+        let text = hamr::expand(&text).unwrap_or(text);
         let Some(ui) = app() else { return };
         let g = ui.global::<QRunner>();
         g.set_text(text.into());
@@ -304,14 +307,19 @@ fn make_code() {
     let text = g.get_text().trim().to_string();
     let s = settings();
     let level = s.level as usize;
-    let link = as_link(&text);
+    // a ha.mr link (HA.MR or ha.mr) is shortened from the link it leads to, never shortened
+    // again: one that doesn't decode makes a normal QR as it is
+    let expanded = hamr::expand(&text);
+    let undecoded = expanded.is_none() && hamr::check(&text).is_ok_and(|u| u.host_str().is_some_and(|h| h == "ha.mr" || h == "www.ha.mr"));
+    let source = expanded.unwrap_or_else(|| text.clone());
+    let link = if undecoded { None } else { as_link(&source) };
     g.set_tracking(link.as_ref().is_some_and(hamr::tracking));
 
     let mut short = None;
     let mut status = String::new();
     if let (Some(_), true) = (&link, s.hamr) {
         if now().saturating_sub(s.hamr_ok_at) < WEEK {
-            match hamr::shorten(&text, s.https, s.emoji) {
+            match hamr::shorten(&source, s.https, s.emoji) {
                 Ok(sh) => short = Some(sh),
                 Err(_) => status = "ha.mr can't shorten this link, made a normal QR".into(),
             }
