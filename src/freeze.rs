@@ -646,7 +646,9 @@ impl Session {
                 }
                 return;
             };
+            let scan_only = self.toy.reads_codes().is_some_and(|(_, _, fades)| !fades);
             for ((window, _), rect) in self.windows.borrow().iter().zip(&rects) {
+                window.set_qr_scan(scan_only);
                 window.set_clip_x(((rect.x - fit.x) * fit.sx).round() as i32);
                 window.set_clip_y(((rect.y - fit.y) * fit.sy).round() as i32);
                 window.set_clip_width((rect.w * fit.sx).round() as i32);

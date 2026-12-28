@@ -479,6 +479,21 @@ component QrBoxButton inherits Rectangle {
 // What a hovered code holds, with Open (links only) and Copy (the mockups' dialog).
 component QrBox inherits Rectangle {
     in property <QrSpot> spot;
+    // clicked in Scan the screen: a pin in the corner, it stays while the mouse crosses other codes
+    in property <bool> pinned;
+    // the screen it's placed on
+    in property <length> screen-width;
+    in property <length> screen-height;
+    // beside the code (26 from it, the mockups'), else above or under it, on the screen
+    property <length> right-x: root.spot.x + root.spot.w + 26px;
+    property <length> left-x: root.spot.x - 26px - self.width;
+    property <bool> beside: self.right-x + self.width <= root.screen-width - 8px || self.left-x >= 8px;
+    x: self.right-x + self.width <= root.screen-width - 8px ? self.right-x
+        : self.left-x >= 8px ? self.left-x
+        : Math.clamp(root.spot.x + (root.spot.w - self.width) / 2, 8px, Math.max(8px, root.screen-width - self.width - 8px));
+    y: self.beside ? Math.clamp(root.spot.y - 10px, 8px, Math.max(8px, root.screen-height - self.height - 8px))
+        : root.spot.y - 26px - self.height >= 8px ? root.spot.y - 26px - self.height
+        : Math.min(root.spot.y + root.spot.h + 26px, root.screen-height - self.height - 8px);
     // the buttons are inside its touch area, so it stays hovered over them
     out property <bool> hovered: touch.has-hover;
     property <bool> copied;
@@ -537,6 +552,16 @@ component QrBox inherits Rectangle {
                 }
             }
         }
+    }
+    if root.pinned : Image {
+        x: root.width - 18px - self.width;
+        y: 16px;
+        width: 18px;
+        height: 18px;
+        source: @image-url("pin.svg");
+        colorize: Skin.aurora-accent;
+        accessible-role: image;
+        accessible-label: "Pinned";
     }
     copied-timer := Timer {
         interval: 1.5s;
@@ -704,17 +729,53 @@ export component FreezePickerWindow inherits Window {
     // the pill at the top: "Color Picker", "Click to pick a color, Esc to leave", "2 codes found"
     in property <string> qr-title;
     in property <string> qr-hint;
+    // QRunner's Scan: its own hint is in the pill, the color picker's isn't shown
+    in property <bool> qr-scan;
     in property <string> qr-found;
     callback qr-open(string);
     callback qr-copy(string);
     // the code under the mouse, and the one whose box shows (-1: none)
     property <int> qr-over: -1;
     property <int> qr-shown: -1;
+    // QRunner's Scan: the codes clicked, oldest first, their boxes stay while the mouse crosses
+    // others (-1: none). A 4th click lets the oldest go.
+    property <int> qr-pin0: -1;
+    property <int> qr-pin1: -1;
+    property <int> qr-pin2: -1;
+    function qr-pinned(i: int) -> bool {
+        i >= 0 && (i == root.qr-pin0 || i == root.qr-pin1 || i == root.qr-pin2)
+    }
+    function qr-unpin(i: int) {
+        if root.qr-pin0 == i {
+            root.qr-pin0 = root.qr-pin1;
+            root.qr-pin1 = root.qr-pin2;
+        } else if root.qr-pin1 == i {
+            root.qr-pin1 = root.qr-pin2;
+        }
+        root.qr-pin2 = -1;
+    }
+    function qr-pin(i: int) {
+        if root.qr-pin0 < 0 {
+            root.qr-pin0 = i;
+        } else if root.qr-pin1 < 0 {
+            root.qr-pin1 = i;
+        } else if root.qr-pin2 < 0 {
+            root.qr-pin2 = i;
+        } else {
+            root.qr-unpin(root.qr-pin0);
+            root.qr-pin2 = i;
+        }
+    }
     property <bool> qr-box-hovered;
     property <bool> qr-faded;
     // the "2 codes found" pill fades 3 s after it shows
     property <bool> qr-pill-gone;
-    changed qr-title => { root.qr-pill-gone = false; }
+    changed qr-title => {
+        root.qr-pill-gone = false;
+        root.qr-pin0 = -1;
+        root.qr-pin1 = -1;
+        root.qr-pin2 = -1;
+    }
     Timer {
         interval: 3s;
         running: root.ready && root.qr-title != "" && !root.qr-pill-gone;
@@ -797,7 +858,20 @@ export component FreezePickerWindow inherits Window {
             }
         }
         clicked => {
-            if !root.text-mode {
+            if !root.qr-fades && root.qr-spots.length > 0 {
+                // QRunner's Scan: a click on a code keeps its box open (3 at most), a click on
+                // one kept lets it go, a click elsewhere lets them all go
+                if root.qr-over < 0 {
+                    root.qr-pin0 = -1;
+                    root.qr-pin1 = -1;
+                    root.qr-pin2 = -1;
+                } else if root.qr-pinned(root.qr-over) {
+                    root.qr-unpin(root.qr-over);
+                } else {
+                    root.qr-pin(root.qr-over);
+                    root.qr-shown = root.qr-over;
+                }
+            } else if !root.text-mode {
                 root.pick-at(self.mouse-x, self.mouse-y);
             }
         }
@@ -1230,19 +1304,23 @@ export component FreezePickerWindow inherits Window {
         y: self.cy + 22px + self.height > root.height ? self.cy - 22px - self.height : self.cy + 22px;
     }
 
-    if root.qr-shown >= 0 && root.qr-shown < root.qr-spots.length && !root.qr-faded : QrBox {
-        property <QrSpot> at: root.qr-spots[root.qr-shown];
-        spot: self.at;
-        // beside the code (26 from it, the mockups'), else above or under it, on the screen
-        property <length> right-x: self.at.x + self.at.w + 26px;
-        property <length> left-x: self.at.x - 26px - self.width;
-        property <bool> beside: self.right-x + self.width <= root.width - 8px || self.left-x >= 8px;
-        x: self.right-x + self.width <= root.width - 8px ? self.right-x
-            : self.left-x >= 8px ? self.left-x
-            : Math.clamp(self.at.x + (self.at.w - self.width) / 2, 8px, Math.max(8px, root.width - self.width - 8px));
-        y: self.beside ? Math.clamp(self.at.y - 10px, 8px, Math.max(8px, root.height - self.height - 8px))
-            : self.at.y - 26px - self.height >= 8px ? self.at.y - 26px - self.height
-            : Math.min(self.at.y + self.at.h + 26px, root.height - self.height - 8px);
+    // the codes kept open (QRunner's Scan)
+    for pin in [root.qr-pin0, root.qr-pin1, root.qr-pin2] : Rectangle {
+        if pin >= 0 && pin < root.qr-spots.length : QrBox {
+            spot: root.qr-spots[pin];
+            pinned: true;
+            screen-width: root.width;
+            screen-height: root.height;
+            open(text) => { root.qr-open(text); }
+            copy(text) => { root.qr-copy(text); }
+        }
+    }
+
+    // the code under the mouse, when it isn't kept open already
+    if root.qr-shown >= 0 && root.qr-shown < root.qr-spots.length && !root.qr-faded && !root.qr-pinned(root.qr-shown) : QrBox {
+        spot: root.qr-spots[root.qr-shown];
+        screen-width: root.width;
+        screen-height: root.height;
         changed hovered => { root.qr-box-hovered = self.hovered; }
         open(text) => { root.qr-open(text); }
         copy(text) => { root.qr-copy(text); }
@@ -1281,7 +1359,7 @@ export component FreezePickerWindow inherits Window {
     }
 
     // how to use it (made anew at each pick or capture, so its 7 s start then)
-    if root.ready && !root.ruler-mode : HintToast {
+    if root.ready && !root.ruler-mode && !root.qr-scan : HintToast {
         width: root.width;
         height: root.height;
         kind: !root.text-mode ? 0 : root.quick-copy ? 2 : 1;
