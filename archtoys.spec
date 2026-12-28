@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.3.1
+Version:        1.3.2
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -186,6 +186,13 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Mon Dec 28 2026 Mujtaba1i <mujtaba1i@github> - 1.3.2-1
+- QRunner: a ha.mr code shows the link it leads to (#86)
+- Archtoys no longer does at every start what it only needs later
+- CI: the benchmark's text capture row measures, and QRunner has its rows (#87)
+- CI: pull requests skip the RPM jobs (#88)
+- CI: fuzz tests with ClusterFuzzLite (#88)
+
 * Mon Dec 28 2026 Mujtaba1i <mujtaba1i@github> - 1.3.1-1
 - QRunner: reads hard codes, and a code's box fits the code
 - QRunner: in Scan the screen, click codes to keep up to 3 boxes open
