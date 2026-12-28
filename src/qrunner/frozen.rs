@@ -1,5 +1,5 @@
 //! The codes on a frozen screen: read once on a thread when its windows are laid out,
-//! then highlighted (ui/freeze.slint, QrHighlight). The gray copy and the reader's
+//! then highlighted (ui/freeze.slint, QrHighlight). The gray copies and the reader's
 //! memory go with the thread.
 use super::scan::{self, Found};
 use crate::freeze::{self, Aside, Session, Toy};
@@ -20,9 +20,8 @@ pub(crate) fn scan(s: &Rc<Session>, title: &'static str, hint: &'static str, fad
     let (w, h, serial) = (s.shot.width, s.shot.height, s.serial);
     let rgba = s.shot.rgba.clone();
     let started = std::thread::Builder::new().name("qrunner-scan".into()).spawn(move || {
-        let gray = scan::gray(&rgba, w, h);
+        let found = scan::scan_screen(&rgba, w, h);
         drop(rgba);
-        let found = scan::scan(gray, w, h);
         let _ = slint::invoke_from_event_loop(move || show(serial, found, title, hint, fades));
     });
     if let Err(err) = started {
@@ -116,7 +115,7 @@ struct Scan {
 
 impl Toy for Scan {
     fn reads_codes(&self) -> Option<(&'static str, &'static str, bool)> {
-        Some(("QRunner", "Hover a code to read it, Esc to leave", false))
+        Some(("QRunner", "Hover a code to read it, click to keep up to 3 open, Esc to leave", false))
     }
 
     fn cancelled(&self, s: &Rc<Session>) {
