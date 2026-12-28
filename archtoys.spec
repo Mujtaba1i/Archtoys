@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.3.0
+Version:        1.3.1
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -186,6 +186,14 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Mon Dec 28 2026 Mujtaba1i <mujtaba1i@github> - 1.3.1-1
+- QRunner: reads hard codes, and a code's box fits the code
+- QRunner: in Scan the screen, click codes to keep up to 3 boxes open
+- QRunner: a ha.mr link is never shortened again
+- CI: the AppImage update check finds its .zsync with the workflow's token
+- CI: the benchmark's text capture row and leak test measure again
+- README with the install commands in one table, and QRunner's screenshot
+
 * Sun Dec 27 2026 Mujtaba1i <mujtaba1i@github> - 1.3.0-1
 - FancyZones: on GNOME 51, the zones show again while dragging a window with Shift
 - Updates: a change's details show as sub-points under it, in the release notes and the update dialog
