@@ -509,8 +509,11 @@ jobs:
   # openSUSE Leap 16, the three COPR builds (the Fedora names are as before).
   # openSUSE's RPM jobs run only by hand (Run workflow): the release builds them in
   # COPR anyway, openSUSE is optional there, and they cost 6 jobs a push.
+  # v1.3.2: pull requests skip them all (this job skipped skips the three that need it):
+  # they run on main, by hand and in the release.
   rpm-targets:
     name: RPM targets
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
       distros: ${{ steps.pick.outputs.distros }}
