@@ -79,6 +79,10 @@ Give each screen its own layout: halves, columns, or your own from the editor. H
 
 Color Picker, Text Extractor and Screen Ruler show the QR codes and barcodes on the frozen screen: hover one to open its link or copy what it says. **Scan the screen** in QRunner does the same on its own. Make QR codes from any text or link: links are packed into a short [ha.mr](https://github.com/p2r3/ha.mr) link, so the code comes out smaller and easier to scan. Copy the picture or save it as PNG or SVG. QRunner keeps the last 500 codes you made and the last 500 you scanned.
 
+<div align="center">
+<img src="docs/screenshots/QRunner.png" width="720" alt="QRunner: a QR code made from a link, with its short ha.mr link, and the buttons to copy or save it">
+</div>
+
 ### PowerRename
 
 Select files in your file manager and right-click **PowerRename**. Type what to find and what to put instead, and every new name shows in a preview as you type. **S.P.R** (Smart Pattern Recognition) suggests what the names share. Number files, change case, add the date a photo was taken. Names that would clash are never renamed over, and **Undo** puts everything back.
@@ -99,48 +103,43 @@ Downloading something big, or reading without touching the mouse? Keep the compu
 
 ## Install
 
-| Distribution | Package | Updates |
-|---|---|---|
-| [Fedora](#fedora) | COPR repository | `sudo dnf upgrade`, or the Update button in Archtoys |
-| [openSUSE Tumbleweed and Leap 16](#opensuse-tumbleweed-and-leap-16) | COPR repository | `sudo zypper update`, or the Update button |
-| [Arch and derivatives](#arch-and-derivatives) | AUR, prebuilt or built from source | `paru -Syu`, or the Update button |
-| [Debian, Ubuntu, Mint](#debian-ubuntu-mint) | APT repository, or a `.deb` | With your system's updates, or the Update button |
-| [Any distribution](#any-distribution-appimage) | AppImage | Archtoys updates the AppImage itself |
-| [Any distribution](#any-distribution-tarball) | Tarball | The Update button opens the release page |
-
-### Fedora
+<table>
+<tr><th>Distribution</th><th>Install</th></tr>
+<tr><td><b>Fedora</b></td><td>
 
 ```sh
 sudo dnf copr enable mujtaba1i/archtoys
 sudo dnf install archtoys
 ```
 
-### openSUSE Tumbleweed and Leap 16
+</td></tr>
+<tr><td><b>openSUSE Tumbleweed</b></td><td>
 
 ```sh
-# Tumbleweed
 sudo zypper addrepo https://copr.fedorainfracloud.org/coprs/mujtaba1i/archtoys/repo/opensuse-tumbleweed/mujtaba1i-archtoys-opensuse-tumbleweed.repo
-# Leap 16
-sudo zypper addrepo https://copr.fedorainfracloud.org/coprs/mujtaba1i/archtoys/repo/opensuse-leap-16.0/mujtaba1i-archtoys-opensuse-leap-16.0.repo
-
 sudo zypper --gpg-auto-import-keys refresh
 sudo zypper install archtoys
 ```
 
-Updates come with `sudo zypper refresh && sudo zypper update`, or from the Update button in Archtoys.
+</td></tr>
+<tr><td><b>openSUSE Leap 16</b></td><td>
 
-### Arch and derivatives
+```sh
+sudo zypper addrepo https://copr.fedorainfracloud.org/coprs/mujtaba1i/archtoys/repo/opensuse-leap-16.0/mujtaba1i-archtoys-opensuse-leap-16.0.repo
+sudo zypper --gpg-auto-import-keys refresh
+sudo zypper install archtoys
+```
 
-`yay` works too.
+</td></tr>
+<tr><td><b>Arch and derivatives</b></td><td>
 
 ```sh
 paru -S archtoys-bin   # prebuilt
 paru -S archtoys       # built from source
 ```
 
-### Debian, Ubuntu, Mint
-
-Updates come with your system's.
+</td></tr>
+<tr><td><b>Debian, Ubuntu, Mint</b></td><td>
 
 ```sh
 sudo curl -fsSL -o /usr/share/keyrings/archtoys.gpg https://mujtaba1i.github.io/archtoys-apt/archtoys.gpg
@@ -148,29 +147,26 @@ echo "deb [signed-by=/usr/share/keyrings/archtoys.gpg] https://mujtaba1i.github.
 sudo apt update && sudo apt install archtoys
 ```
 
-Or install the `.deb` from [Releases](https://github.com/Mujtaba1i/Archtoys/releases/latest).
-
-### Any distribution: AppImage
-
-Download `Archtoys-<version>-x86_64.AppImage` from [Releases](https://github.com/Mujtaba1i/Archtoys/releases/latest), then:
+</td></tr>
+<tr><td><b>Any distribution</b><br>AppImage from <a href="https://github.com/Mujtaba1i/Archtoys/releases/latest">Releases</a></td><td>
 
 ```sh
 chmod +x Archtoys-*-x86_64.AppImage
 ./Archtoys-*-x86_64.AppImage
 ```
 
-Archtoys updates the AppImage itself, and AppImageUpdate works too.
-
-### Any distribution: tarball
-
-Download `archtoys-linux-x86_64.tar.gz` from [Releases](https://github.com/Mujtaba1i/Archtoys/releases/latest), then:
+</td></tr>
+<tr><td><b>Any distribution</b><br>Tarball from <a href="https://github.com/Mujtaba1i/Archtoys/releases/latest">Releases</a></td><td>
 
 ```sh
 mkdir archtoys && tar -xzf archtoys-linux-x86_64.tar.gz -C archtoys
 ./archtoys/archtoys
 ```
 
-More about each package and how updates work: [Install](https://github.com/Mujtaba1i/Archtoys/wiki/Install) and [Updates](https://github.com/Mujtaba1i/Archtoys/wiki/Updates) in the wiki.
+</td></tr>
+</table>
+
+The `.deb`, updates and more: [Install](https://github.com/Mujtaba1i/Archtoys/wiki/Install) in the wiki.
 
 ## Desktop support
 
