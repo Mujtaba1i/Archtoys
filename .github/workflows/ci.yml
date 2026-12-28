@@ -426,7 +426,7 @@ jobs:
           chmod +x bin/archtoys
           sudo apt-get update
           sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxcb-shm0-dev \
-            libxkbcommon-x11-0 libxcursor1 libxi6 fonts-dejavu-core xvfb xdotool tesseract-ocr time imagemagick
+            libxkbcommon-x11-0 libxcursor1 libxi6 fonts-dejavu-core xvfb xdotool tesseract-ocr time imagemagick dbus
 
       - name: Main's commit
         id: main
@@ -466,8 +466,9 @@ jobs:
           COLD: 5
           RUNS: 6
           PICKS: 5
+        # a session bus: `archtoys --extract` reaches the running copy through it
         run: |
-          xvfb-run -a -s "-screen 0 1280x1024x24" \
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" \
             bash .github/scripts/bench.sh "$PWD/bin/archtoys" "$PWD/main-bin/archtoys"
 
   appimage:

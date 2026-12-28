@@ -16,7 +16,7 @@
 #
 # package-check.yml SAVEs runs on several machines and puts them together (FROM), so one busy
 # machine is evened out by the others.
-# Needs xdotool. Quit Archtoys first: only one copy can run at a time.
+# Needs xdotool and a session bus (dbus-run-session). Quit Archtoys first: only one copy can run at a time.
 
 set -u
 NEW=${1:-./target/release/archtoys}
@@ -38,6 +38,9 @@ trap 'rm -rf "$OUT"' EXIT
 
 die() { echo "bench: $*" >&2; exit 1; }
 [ -n "${FROM:-}" ] || [ -x "$NEW" ] || die "no binary at $NEW (run cargo build --release --locked)"
+# `archtoys --pick` and `--extract` reach the running copy over the session bus: without one they
+# quit, and the text capture row and the leak test measured nothing (until v1.3.0 hotfix 3)
+[ -n "${FROM:-}" ] || [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || die "no session bus: run it under dbus-run-session"
 FROM=${FROM:-}
 SAVE=${SAVE:-}
 if [ -z "$FROM" ] && [ "${ONLY_WAYLAND:-0}" != 1 ]; then  # FROM and Wayland-only runs need no X11

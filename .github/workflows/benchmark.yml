@@ -41,7 +41,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrender1 \
             libgl1 libegl1 libwayland-client0 libwayland-egl1 libfontconfig1 fonts-dejavu-core libgl1-mesa-dri \
-            xvfb xdotool tesseract-ocr time python3-xlib imagemagick >/dev/null   # tesseract, time: text extraction rows, imagemagick: Image Resizer rows, python3-xlib: leak test
+            xvfb xdotool tesseract-ocr time python3-xlib imagemagick dbus >/dev/null   # tesseract, time: text extraction rows, imagemagick: Image Resizer rows, python3-xlib: leak test, dbus: the running copy's rows
 
       - name: Download this release and the three before
         id: get
@@ -79,8 +79,9 @@ jobs:
         run: |
           mkdir -p bench
           printf 'NEW_LABEL=%q\nOLD_LABEL=%q\nOLDER_LABEL=%q\nOLDEST_LABEL=%q\n' "$NEW_LABEL" "$OLD_LABEL" "$OLDER_LABEL" "$OLDEST_LABEL" > bench/labels.env
-          # this machine's table goes to its log, the summary gets both machines' table
-          env -u GITHUB_STEP_SUMMARY SAVE="$PWD/bench" xvfb-run -a -s "-screen 0 1280x1024x24" \
+          # this machine's table goes to its log, the summary gets both machines' table.
+          # A session bus: `archtoys --extract` reaches the running copy through it (v1.3.0 hotfix 3)
+          env -u GITHUB_STEP_SUMMARY SAVE="$PWD/bench" dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" \
             bash .github/scripts/bench.sh "$RUNNER_TEMP/$TAG/archtoys" "$RUNNER_TEMP/$OLD_LABEL/archtoys" \
               ${OLDER_LABEL:+"$RUNNER_TEMP/$OLDER_LABEL/archtoys"} ${OLDEST_LABEL:+"$RUNNER_TEMP/$OLDEST_LABEL/archtoys"}
 
