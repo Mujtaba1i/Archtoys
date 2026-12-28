@@ -1,0 +1,79 @@
+# ClusterFuzzLite (v1.3.2): fuzz tests feed made-up input to the code that reads text from
+# outside (fuzz/: scanned ha.mr codes, typed colors, the color search) until something panics
+# or an assert in them fails.
+#   pull requests: 5 minutes on what the change touches, beside the CI workflow. A crash fails
+#   the check and shows the input that caused it.
+#   Mondays: 2 hours on main, growing the inputs kept between runs (GitHub artifacts). Crashes
+#   go to the Security tab (code scanning).
+name: Fuzzing
+
+on:
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pr:
+    name: Fuzzing (5 minutes)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: fuzz-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: read   # the inputs the weekly run kept
+    steps:
+      - name: Build the fuzz tests
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: rust
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: address
+
+      - name: Run them
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 300
+          mode: code-change
+          sanitizer: address
+
+  weekly:
+    name: Fuzzing (2 hours)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read            # the inputs the last run kept
+      security-events: write   # crashes to code scanning
+    steps:
+      - name: Build the fuzz tests
+        id: build
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: rust
+          sanitizer: address
+
+      - name: Run them
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 7200
+          mode: batch
+          sanitizer: address
+          output-sarif: true
+
+      - name: Crashes to the Security tab
+        if: always() && steps.build.outcome == 'success' && hashFiles('cifuzz-sarif/results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: cifuzz-sarif/results.sarif
+          checkout_path: cifuzz-sarif
+          category: fuzzing

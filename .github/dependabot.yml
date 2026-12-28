@@ -55,3 +55,21 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "Bump"
+
+  # ClusterFuzzLite (v1.3.2): its build image, pinned by digest, and the fuzz tests' libraries
+  - package-ecosystem: docker
+    directory: /.clusterfuzzlite
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "Bump"
+
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: monthly
+    groups:
+      fuzz-libraries:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Bump"

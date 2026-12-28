@@ -1,0 +1,49 @@
+# ClusterFuzzLite's fuzz tests (v1.3.2): Archtoys is a program, not a library, so each target
+# takes in the source files it tests (#[path]), the ones that read text from outside and need
+# nothing else of the app. .clusterfuzzlite/build.sh builds them, ci-fuzz.yml runs them.
+[package]
+name = "archtoys-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# what those files use, as Archtoys has them
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+url = "2.5.9"
+
+# its own workspace, apart from Archtoys
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+# a scanned code's text: ha.mr links read back, and made again
+[[bin]]
+name = "hamr"
+path = "fuzz_targets/hamr.rs"
+test = false
+doc = false
+bench = false
+
+# a pasted or typed color in any of the nine fields
+[[bin]]
+name = "color"
+path = "fuzz_targets/color.rs"
+test = false
+doc = false
+bench = false
+
+# the Color Picker's search box
+[[bin]]
+name = "search"
+path = "fuzz_targets/search.rs"
+test = false
+doc = false
+bench = false
