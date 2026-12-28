@@ -312,9 +312,9 @@ PY
 }
 
 # Updates like AppImageUpdate and Gear Lever do, via the update information and the .zsync.
-# Releases before 1.1.1 have none, so they get the one 1.1.1 embeds (-u).
+# Releases before 1.1.1 have none, so they get the one 1.1.1 embeds.
 appimage_zsync_update() {
-  local tool=/opt/appimageupdatetool info n
+  local tool=/opt/appimageupdatetool info
   curl -fsSL --retry 3 -o "$tool" \
     "https://github.com/AppImageCommunity/AppImageUpdate/releases/download/2.0.0-alpha-1-20251018/appimageupdatetool-x86_64.AppImage" \
     || fail "could not download appimageupdatetool"
@@ -323,25 +323,30 @@ appimage_zsync_update() {
   chmod +x "$tool"
   # no APPIMAGE_EXTRACT_AND_RUN: with it the runtime would start the app instead
   info="$(/opt/archtoys.AppImage --appimage-updateinformation 2>/dev/null | tr -d '\0' || true)"
-  local args=()
   if [ -z "$info" ]; then
     info="gh-releases-zsync|Mujtaba1i|Archtoys|latest|Archtoys-*-x86_64.AppImage.zsync"
     echo "$PREV has no update information (it came before 1.1.1), so it is given: $info"
-    args=(-u "$info")
   else
     echo "$PREV's update information: $info"
   fi
-  # runners share addresses, so GitHub's API rate limit can refuse: retry after a minute
-  for n in 1 2 3; do
-    if APPIMAGE_EXTRACT_AND_RUN=1 "$tool" "${args[@]}" -O /opt/archtoys.AppImage > /tmp/update.log 2>&1; then
-      cat /tmp/update.log
-      return 0
-    fi
-    cat /tmp/update.log
-    [ "$n" = 3 ] && fail_log /tmp/update.log "appimageupdatetool failed 3 times:"
-    echo "::warning::appimageupdatetool failed ($n of 3), most likely GitHub's API limit or the network. Trying again in 60 s"
-    sleep 60
+  # The tool asks GitHub's API without a token, and runners share addresses: GitHub refused it 3
+  # times in a row (HTTP 403, v1.3.0). So the .zsync is found here the way the tool finds it (the
+  # files matching "*" and the pattern, the highest name first) in /release.json, which the
+  # workflow fetched with its token, and the tool updates from that file
+  case "$info" in
+    "gh-releases-zsync|Mujtaba1i|Archtoys|latest|"*) ;;
+    *) fail "unexpected update information: $info" ;;
+  esac
+  local pattern="*${info##*|}" url="" u
+  for u in $(grep -o '"browser_download_url": *"[^"]*"' /release.json | sed 's/.*"\(https:[^"]*\)"/\1/'); do
+    # shellcheck disable=SC2053 # the pattern is a glob on purpose, like the tool's fnmatch
+    if [[ ${u##*/} == $pattern ]] && [[ $u > $url ]]; then url="$u"; fi
   done
+  [ -n "$url" ] || fail "no file of v$VERSION matches the update information's pattern $pattern"
+  echo "The update information leads to $url"
+  APPIMAGE_EXTRACT_AND_RUN=1 "$tool" -u "zsync|$url" -O /opt/archtoys.AppImage > /tmp/update.log 2>&1 \
+    || fail_log /tmp/update.log "appimageupdatetool failed:"
+  cat /tmp/update.log
 }
 
 # PREV must update itself to VERSION with `archtoys --update`, reading this release from ARCHTOYS_UPDATE_API
