@@ -7,7 +7,7 @@ export struct QrEntry {
     text: string,
     // "Made today, 14:32" or "QR code, found in Color Picker, today, 15:01"
     meta: string,
-    // "ha.mr" or "Normal" on made codes, "" on scanned ones
+    // "ha.mr" or "Normal" on made codes, "ha.mr" on scanned ha.mr codes (v1.3.2), else ""
     tag: string,
     // a QR code's picture, or none: a barcode's bars are drawn instead
     picture: image,
@@ -25,6 +25,10 @@ export global QRunner {
     in-out property <string> text;
     // the link has more than one part after "?": the warning and "Remove them"
     in property <bool> tracking;
+    // a ha.mr link typed or pasted (v1.3.2): the link it leads to, shown under the field
+    in property <string> leads-to;
+    callback copy-leads-to();
+    callback open-leads-to();
     in property <image> code;
     // the line under the code, and whether ha.mr made it (the accent color)
     in property <string> status;
@@ -215,6 +219,54 @@ component CreateTab inherits Rectangle {
                         color: Skin.text-faint;
                         font-family: Skin.mono;
                         font-size: 15px;
+                    }
+                }
+            }
+            if QRunner.leads-to != "" : HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Leads to";
+                    color: Skin.text-muted;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 44px;
+                    border-radius: 10px;
+                    background: Skin.pick(#0f1012, #ffffff);
+                    border-width: 1px;
+                    border-color: Skin.border-strong;
+                    TextInput {
+                        x: 14px;
+                        width: parent.width - 28px;
+                        text: QRunner.leads-to;
+                        read-only: true;
+                        single-line: true;
+                        color: Skin.text-main;
+                        font-family: Skin.mono;
+                        font-size: 15px;
+                        vertical-alignment: center;
+                        accessible-label: "Leads to";
+                    }
+                }
+                BigButton {
+                    width: 92px;
+                    text: "Open";
+                    clicked => { QRunner.open-leads-to(); }
+                }
+                copy-leads := BigButton {
+                    property <bool> copied;
+                    width: 92px;
+                    text: self.copied ? "Copied" : "Copy";
+                    clicked => {
+                        QRunner.copy-leads-to();
+                        self.copied = true;
+                    }
+                    Timer {
+                        interval: 1.5s;
+                        running: copy-leads.copied;
+                        triggered => { copy-leads.copied = false; }
                     }
                 }
             }

@@ -188,6 +188,16 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
         }
     });
 
+    g.on_copy_leads_to(|| {
+        if let Some(ui) = app() {
+            crate::ui_state::copy_text_async(ui.global::<QRunner>().get_leads_to().to_string());
+        }
+    });
+    g.on_open_leads_to(|| {
+        if let Some(ui) = app() {
+            open(&ui.global::<QRunner>().get_leads_to());
+        }
+    });
     g.on_searched(|_| show_history());
     g.on_show(|i| {
         let Some(text) = row(i, |m| Some(m.text.clone()), |s| (!s.kind.starts_with("Barcode")).then(|| s.text.clone())) else { return };
@@ -200,12 +210,12 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
         make_code();
     });
     g.on_open(|i| {
-        if let Some(text) = row(i, |m| Some(m.text.clone()), |s| Some(s.text.clone())) {
+        if let Some(text) = row(i, |m| Some(m.text.clone()), |s| Some(full(&s.text))) {
             open(&text);
         }
     });
     g.on_copy(|i| {
-        if let Some(text) = row(i, |m| Some(m.text.clone()), |s| Some(s.text.clone())) {
+        if let Some(text) = row(i, |m| Some(m.text.clone()), |s| Some(full(&s.text))) {
             crate::ui_state::copy_text_async(text);
         }
     });
@@ -311,6 +321,7 @@ fn make_code() {
     // again: one that doesn't decode makes a normal QR as it is
     let expanded = hamr::expand(&text);
     let undecoded = expanded.is_none() && hamr::check(&text).is_ok_and(|u| u.host_str().is_some_and(|h| h == "ha.mr" || h == "www.ha.mr"));
+    g.set_leads_to(expanded.clone().unwrap_or_default().into());
     let source = expanded.unwrap_or_else(|| text.clone());
     let link = if undecoded { None } else { as_link(&source) };
     g.set_tracking(link.as_ref().is_some_and(hamr::tracking));
@@ -446,6 +457,12 @@ fn opened(text: &str) -> String {
     url::Url::parse(text.trim()).map_or_else(|_| text.trim().to_string(), String::from)
 }
 
+/// A scanned code's text as shown, opened and copied: a ha.mr link becomes the link it leads to
+/// (v1.3.2), what can't be read back stays as it is.
+fn full(text: &str) -> String {
+    hamr::expand(text).unwrap_or_else(|| text.to_string())
+}
+
 /// The history row `i` as shown: `made` on Created, `seen` on Scanned.
 fn row<R>(i: i32, made: impl FnOnce(&history::Made) -> Option<R>, seen: impl FnOnce(&history::Seen) -> Option<R>) -> Option<R> {
     let at = SHOWN.with(|s| s.borrow().get(i as usize).copied())?;
@@ -461,8 +478,10 @@ fn show_history() {
     let scanned = g.get_list() == 1;
     let t = now();
     let (rows, shown, made_n, seen_n) = with_history(|h| {
+        // scanned ha.mr codes are shown, and searched, as the links they lead to
+        let seen: Vec<String> = if scanned { h.seen.iter().map(|s| full(&s.text)).collect() } else { Vec::new() };
         let shown = if scanned {
-            history::matching(h.seen.iter().map(|s| s.text.as_str()), &search)
+            history::matching(seen.iter().map(String::as_str), &search)
         } else {
             history::matching(h.made.iter().map(|m| m.text.as_str()), &search)
         };
@@ -472,13 +491,14 @@ fn show_history() {
                 if scanned {
                     let s = &h.seen[i];
                     let is_qr = !s.kind.starts_with("Barcode");
+                    let text = &seen[i];
                     QrEntry {
-                        text: s.text.clone().into(),
+                        text: text.clone().into(),
                         meta: format!("{}, found in {}, {}", s.kind, s.from, crate::ocr::history::when_with_time(s.at, t)).into(),
-                        tag: "".into(),
+                        tag: if *text != s.text { "ha.mr" } else { "" }.into(),
                         picture: if is_qr { thumb(&s.text) } else { Image::default() },
                         is_qr,
-                        can_open: scan::is_link(&s.text),
+                        can_open: scan::is_link(text),
                     }
                 } else {
                     let m = &h.made[i];
@@ -562,6 +582,56 @@ pub(crate) fn remember_scanned(found: &[scan::Found], from: &str) {
         history::save(h);
     });
     show_history();
+}
+
+/// `archtoys --qr-speed` (bench.sh): making codes, and reading a 1920 x 1080 screen with codes
+/// and without (every frozen screen is read, so a screen without codes matters most).
+pub fn speed_report() -> Vec<(String, f64)> {
+    use std::time::Instant;
+    let ms = |start: Instant| start.elapsed().as_secs_f64() * 1e3;
+    let mut lines = Vec::new();
+    let link = "https://www.example.com/blog/2026/12/a-long-article-about-qr-codes?ref=home";
+    let start = Instant::now();
+    std::hint::black_box(hamr::shorten(link, true, false).ok());
+    lines.push(("the first ha.mr link (reads its data)".into(), ms(start)));
+    let start = Instant::now();
+    for i in 0..100 {
+        let short = hamr::shorten(&format!("{link}&n={i}"), true, false).map(|s| s.qr).unwrap_or_default();
+        std::hint::black_box(qr::make(&short, 1).ok());
+    }
+    lines.push(("a code from a link with ha.mr (average of 100)".into(), ms(start) / 100.0));
+    let (w, h) = (1920usize, 1080usize);
+    // a light page with 6 codes, 5 pixels a module
+    let mut rgba = vec![235u8; w * h * 4];
+    for i in 0..6 {
+        let Ok(code) = qr::make(&format!("https://example.com/page/{i}"), 1) else { continue };
+        let (x0, y0, s) = (100 + (i % 3) * 600, 150 + (i / 3) * 450, 5);
+        for (k, dark) in code.dark.iter().enumerate() {
+            let (cx, cy) = (x0 + (k % code.width) * s, y0 + (k / code.width) * s);
+            for y in cy..cy + s {
+                rgba[(y * w + cx) * 4..(y * w + cx + s) * 4].fill(if *dark { 20 } else { 255 });
+            }
+        }
+    }
+    let start = Instant::now();
+    let found = scan::scan_screen(&rgba, w as u32, h as u32).len();
+    lines.push((format!("reading a 1920 x 1080 screen with 6 codes ({found} found)"), ms(start)));
+    // no codes: text-like strokes in a few colors
+    let plain: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            let ink = y % 24 < 12 && (x * 7 + y / 24 * 13) % 29 < 11;
+            if ink {
+                [40, 40 + (x % 3 * 40) as u8, 90, 255]
+            } else {
+                [250, 250, 250, 255]
+            }
+        })
+        .collect();
+    let start = Instant::now();
+    std::hint::black_box(scan::scan_screen(&plain, w as u32, h as u32));
+    lines.push(("reading a 1920 x 1080 screen without codes".into(), ms(start)));
+    lines
 }
 
 #[cfg(test)]

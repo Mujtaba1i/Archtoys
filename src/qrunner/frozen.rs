@@ -75,6 +75,11 @@ fn show(serial: u64, found: Vec<Found>, title: &str, hint: &str, fades: bool) {
             }
             let (x0, y0) = layout.to_window(i, f.x as f32, f.y as f32);
             let (x1, y1) = layout.to_window(i, (f.x + f.w) as f32, (f.y + f.h) as f32);
+            // a ha.mr code shows, opens and copies the link it leads to (v1.3.2), its short link beside
+            let full = super::hamr::expand(&f.text);
+            let short = if full.is_some() { f.text.clone() } else { String::new() };
+            let text = full.unwrap_or_else(|| f.text.clone());
+            let f = &Found { link: scan::is_link(&text), text, ..f.clone() };
             let (label, host) = label(f);
             spots[i].push(QrSpot {
                 x: x0,
@@ -86,6 +91,7 @@ fn show(serial: u64, found: Vec<Found>, title: &str, hint: &str, fades: bool) {
                 label: label.into(),
                 host: host.into(),
                 bar: !f.kind.starts_with("QR"),
+                short: short.into(),
             });
         }
         for ((window, _), spots) in windows.iter().zip(spots) {

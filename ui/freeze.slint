@@ -384,6 +384,8 @@ export struct QrSpot {
     // the link's site, "" when it isn't a link (no Open then)
     host: string,
     bar: bool,
+    // a ha.mr code (v1.3.2): its short link as scanned, and `text` the link it leads to
+    short: string,
 }
 
 // One corner of a highlight: two round-capped strokes (the mockups' 5 wide, rounded).
@@ -497,6 +499,7 @@ component QrBox inherits Rectangle {
     // the buttons are inside its touch area, so it stays hovered over them
     out property <bool> hovered: touch.has-hover;
     property <bool> copied;
+    property <bool> copied-short;
     callback open(string);
     callback copy(string);
     width: root.spot.host != "" ? 380px : 340px;
@@ -527,6 +530,26 @@ component QrBox inherits Rectangle {
                 letter-spacing: root.spot.bar ? 1.08px : 0;
                 wrap: char-wrap;
             }
+            if root.spot.short != "" : HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 0;
+                    width: tag.preferred-width + 16px;
+                    height: 22px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 11px;
+                    background: Skin.aurora-accent.with-alpha(0.15);
+                    tag := Text { text: "Shortened by ha.mr"; color: Skin.aurora-accent; font-size: 12px; font-weight: 600; }
+                }
+                Text {
+                    text: root.spot.short;
+                    color: #7c7f88;
+                    font-family: Skin.mono;
+                    font-size: 12px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
             if root.spot.host != "" : Text {
                 text: "Opens " + root.spot.host + " in your browser";
                 color: #7c7f88;
@@ -550,6 +573,15 @@ component QrBox inherits Rectangle {
                         copied-timer.running = true;
                     }
                 }
+                if root.spot.short != "" : QrBoxButton {
+                    horizontal-stretch: 1;
+                    text: root.copied-short ? "Copied" : "Copy short";
+                    clicked => {
+                        root.copy(root.spot.short);
+                        root.copied-short = true;
+                        copied-timer.running = true;
+                    }
+                }
             }
         }
     }
@@ -569,6 +601,7 @@ component QrBox inherits Rectangle {
         triggered => {
             self.running = false;
             root.copied = false;
+            root.copied-short = false;
         }
     }
 }
