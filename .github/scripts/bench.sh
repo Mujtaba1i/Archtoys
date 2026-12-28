@@ -279,7 +279,7 @@ resize_batch() {
 }
 
 # the raw files SAVE keeps and FROM puts together
-RAW=(cold runs picks texts fonts size leak fourks rulers used zones idle2 renames resizes)
+RAW=(cold runs picks texts fonts size leak fourks rulers used zones idle2 renames resizes qrs)
 # drop_outliers FILE LABEL: drops and lists runs whose time is outside 1.5 times the middle half's spread
 drop_outliers() {
   local file=$1 label=$2
@@ -345,6 +345,11 @@ summarize() {
     # PowerRename: times in microseconds, then peak memory (KB)
     c=1; for m in rn_p100 rn_r100 rn_p1000 rn_r1000 rn_p10000 rn_r10000 rn_deep rn_spr_deep rn_spr_many rn_peak; do
       if [ -s "$OUT/$key.renames" ]; then awk -v c=$c '{ print ($c == "" ? -1 : $c) }' "$OUT/$key.renames" | median > "$OUT/$key.$m"; else echo -1 > "$OUT/$key.$m"; fi
+      c=$((c + 1))
+    done
+    # QRunner (v1.3.2): times in microseconds
+    c=1; for m in qr_first qr_make qr_codes qr_plain; do
+      if [ -s "$OUT/$key.qrs" ]; then awk -v c=$c '{ print ($c == "" ? -1 : $c) }' "$OUT/$key.qrs" | median > "$OUT/$key.$m"; else echo -1 > "$OUT/$key.$m"; fi
       c=$((c + 1))
     done
     for m in "3 zones_idle" "10 zones_wakeups" "11 zones_busiest"; do
@@ -484,15 +489,21 @@ used() {
         echo "-1 -1 -1 -1 $window -1" >> "$OUT/$key.used"; wait "$pid" 2>/dev/null; continue
       fi
       # untimed first capture: it also asks apt about a Tesseract update (650 KB written)
+      # the frozen screen's window, matched by its name's start like the leak test's (v1.3.2): with
+      # the whole name, "Archtoys Picker" alone, this row stayed empty on GitHub's machines
       HOME="$home" hand_over "$bin" --extract
-      for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys Picker$' >/dev/null 2>&1 && break; sleep 0.01; done
+      for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && break; sleep 0.01; done
       sleep 0.5; xdotool key Escape; sleep 3
       w0=$(awk '$1 == "write_bytes:" { print $2 }' "/proc/$pid/io" 2>/dev/null)
       t0=$(now_ms); shown=-1
       HOME="$home" hand_over "$bin" --extract
-      for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys Picker$' >/dev/null 2>&1 && { shown=$(( $(now_ms) - t0 )); break; }; sleep 0.01; done
+      for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && { shown=$(( $(now_ms) - t0 )); break; }; sleep 0.01; done
+      if [ "$shown" -lt 0 ]; then
+        echo "   $key: no frozen screen within 5 s. Its windows: $(for w in $(xdotool search --onlyvisible --name '^Archtoys' 2>/dev/null); do printf '[%s] ' "$(xdotool getwindowname "$w")"; done). It said:" >&2
+        tail -5 "$OUT/app.log" | sed 's/^/     /' >&2
+      fi
       sleep 0.5; xdotool key Escape
-      for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker$' >/dev/null 2>&1 || break; sleep 0.01; done
+      for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 || break; sleep 0.01; done
       sleep 1.5
       w1=$(awk '$1 == "write_bytes:" { print $2 }' "/proc/$pid/io" 2>/dev/null)
       # on X11 the hotkey opens the live picker, "Archtoys Picker Shield": match the name's start
@@ -588,6 +599,17 @@ rename_speed() {
     done
   done
 }
+# qr_speed KEYS...: --qr-speed, QRunner making codes and reading made-up screens. PICKS runs each.
+qr_speed() {
+  local r key
+  for r in $(seq 1 "$PICKS"); do
+    for key in $(in_turns "$r" "$@"); do
+      grep -aq -- '--qr-speed' "${BIN[$key]}" || continue
+      echo "   $key, QRunner speed $r of $PICKS" >&2
+      env -u WAYLAND_DISPLAY timeout 120 "${BIN[$key]}" --qr-speed 2>/dev/null | awk '/^numbers:/ { $1 = ""; print substr($0, 2) }' >> "$OUT/$key.qrs"
+    done
+  done
+}
 get() { cat "$OUT/$1.$2"; }
 
 declare -A BIN=([new]="$NEW" [old]="$OLD" [older]="$OLDER" [oldest]="$OLDEST" [new-wl]="$NEW" [old-wl]="$OLD" [older-wl]="$OLDER" [oldest-wl]="$OLDEST")
@@ -648,6 +670,7 @@ else
   resize_batch "${KEYS[@]}"
   ruler_speed "${KEYS[@]}"
   rename_speed "${KEYS[@]}"
+  qr_speed "${KEYS[@]}"
   [ "$LEAK" -gt 0 ] && leak "${KEYS[@]}"
   [ "$FOURK" = 1 ] && fourk "${KEYS[@]}"
   used "${KEYS[@]}"
@@ -764,6 +787,12 @@ row() { # name formatter metric [key-suffix]
     row "PowerRename: S.P.R on 2000 names sharing many patterns" msus rn_spr_many
     row "PowerRename: peak memory (all of the above)" mb rn_peak
   fi
+  if [ -s "$OUT/new.qrs" ]; then
+    row "QRunner: the first ha.mr link (reads its data)" msus qr_first
+    row "QRunner: a code from a link with ha.mr" msus qr_make
+    row "QRunner: reading a 1920 x 1080 screen with 6 codes" msus qr_codes
+    row "QRunner: reading a 1920 x 1080 screen without codes (each frozen screen)" msus qr_plain
+  fi
   if [ "$FOURK" = 1 ] || [ -s "$OUT/new.fourks" ]; then
     row "4K screen: Screen Ruler shown after (archtoys --measure)" ms fourk
     row "4K screen: Screen Ruler peak memory" mb fourk_peak
@@ -805,6 +834,8 @@ if [ "$HAVE_OLD" = 1 ]; then
   warn_if_worse "Pick from the hotkey" "$(get new hotkey)" "$(get old hotkey)" 30 40 "$(get old hotkey) ms" "$(get new hotkey) ms"
   warn_if_worse "Memory after 2 minutes idle" "$(get new idle2_rss)" "$(get old idle2_rss)" 10 10240 "$(mb "$(get old idle2_rss)")" "$(mb "$(get new idle2_rss)")"
   warn_if_worse "Reading a test image" "$(get new text)" "$(get old text)" 30 150 "$(get old text) ms" "$(get new text) ms"
+  # each frozen screen is read for codes (v1.3.2): microseconds, warned from 30% and 20 ms worse
+  warn_if_worse "QRunner reading a screen without codes" "$(get new qr_plain)" "$(get old qr_plain)" 30 20000 "$(msus "$(get old qr_plain)")" "$(msus "$(get new qr_plain)")"
   warn_if_worse "Image Resizer on $RESIZE_FILES pictures" "$(get new resize)" "$(get old resize)" 30 500 "$(get old resize) ms" "$(get new resize) ms"
   if [ "$(get new leak_all)" != -1 ] && [ "$(get old leak_all)" != -1 ]; then
     warn_if_worse "Memory growth in the leak test" "$(get new leak_all)" "$(get old leak_all)" 0 20480 "$(grow "$(get old leak_all)")" "$(grow "$(get new leak_all)")"
