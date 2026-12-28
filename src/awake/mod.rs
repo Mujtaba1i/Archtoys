@@ -449,12 +449,24 @@ pub(crate) fn install(ui: &AppWindow, persist: impl Fn() + 'static) {
             eprintln!("awake: KWin can't put the tray's small window by the mouse ({err})");
         }
     }
-    // the clock's format, asked once (it starts a program)
+}
+
+/// The clock's format for the hour fields, asked once when Awake's page or tray window
+/// first shows (v1.3.2), not at every start: it starts a program.
+pub(crate) fn ask_clock() {
+    thread_local!(static ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    let Some(ui) = main_ui() else { return };
+    if ASKED.with(|a| a.replace(true)) {
+        return;
+    }
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let twelve = clock::system_uses_12_hours();
+        let twelve = clock::system_12h_cached();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.global::<Awake>().set_twelve_hour(twelve);
+            if let Some(panel) = panel_handle() {
+                panel.global::<Awake>().set_twelve_hour(twelve);
+            }
             render();
         });
     });
@@ -506,6 +518,7 @@ fn close_panel() {
 /// A click on the tray icon: Awake's small window, over the tray, or away
 /// again when it's already open.
 pub(crate) fn toggle_panel(x: i32, y: i32) {
+    ask_clock();
     let open = PANEL.with(|p| p.borrow().as_ref().is_some_and(|p| p.window().is_visible()));
     if open {
         close_panel();

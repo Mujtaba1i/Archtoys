@@ -48,7 +48,8 @@ impl Entry {
 }
 
 thread_local! {
-    static HISTORY: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+    // read from disk at its first use (v1.3.2): the page shown or a measure saved, not at start
+    static HISTORY: RefCell<Vec<Entry>> = RefCell::new(load());
     /// the colors picked, for the lines' color
     static PICKS: RefCell<Option<HistoryStore>> = const { RefCell::new(None) };
     /// the history entry the card shows (0: the newest)
@@ -86,9 +87,14 @@ fn save(entries: &[Entry]) {
 }
 
 pub(crate) fn install(ui: &AppWindow, picks: &HistoryStore, save: impl Fn() + 'static) {
-    HISTORY.with(|h| *h.borrow_mut() = load());
     PICKS.with(|p| *p.borrow_mut() = Some(picks.clone()));
     SAVE.with(|s| *s.borrow_mut() = Some(Box::new(save)));
+    let (r, g, b) = line_color();
+    ui.set_ruler_line(Color::from_rgb_u8(r, g, b));
+}
+
+/// Its page shown: the history, read the first time.
+pub(crate) fn page_shown(ui: &AppWindow) {
     refresh(ui);
 }
 

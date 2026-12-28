@@ -336,6 +336,16 @@ fn main() -> Result<(), slint::PlatformError> {
         println!("numbers: {} {peak}", us.join(" "));
         std::process::exit(0);
     }
+    if args.iter().any(|a| a == "--qr-speed") {
+        let lines = qrunner::speed_report();
+        for (what, ms) in &lines {
+            println!("{ms:>10.3} ms  {what}");
+        }
+        // for bench.sh: the times in microseconds
+        let us: Vec<String> = lines.iter().map(|(_, ms)| format!("{:.0}", ms * 1000.0)).collect();
+        println!("numbers: {}", us.join(" "));
+        std::process::exit(0);
+    }
     if args.iter().any(|a| a == "--update") {
         std::process::exit(update::cli(args.iter().any(|a| a == "--dry-run")));
     }
@@ -422,10 +432,14 @@ fn main() -> Result<(), slint::PlatformError> {
             start_color = (r, g, b);
         }
     }
-    // the keyring's history key, asked early and off the UI thread (vault.rs)
-    std::thread::spawn(|| {
-        vault::key();
-    });
+    // the keyring's history key, asked early and off the UI thread (vault.rs), only when a
+    // history will be read or written (v1.3.2): Text Extractor on, or a history saved before
+    let data = ocr::lang::app_data_dir();
+    if ocr::enabled() || ["text-history.atv", "qrunner-history.atv"].iter().any(|f| data.join(f).exists()) {
+        std::thread::spawn(|| {
+            vault::key();
+        });
+    }
     // the GNOME helper lets captures leave the pointer out, the window keep its place
     gnome::startup();
     {
@@ -830,6 +844,8 @@ fn main() -> Result<(), slint::PlatformError> {
             match page {
                 0 => ocr::ensure_history(&ui), // Home shows the latest text
                 2 => ocr::page_shown(&ui),
+                3 => ruler::page_shown(&ui),
+                4 => awake::ask_clock(),
                 6 => qrunner::page_shown(),
                 _ => {}
             }
@@ -913,6 +929,8 @@ fn main() -> Result<(), slint::PlatformError> {
             match ui.get_page() {
                 0 => ocr::ensure_history(&ui),
                 2 => ocr::page_shown(&ui),
+                3 => ruler::page_shown(&ui),
+                4 => awake::ask_clock(),
                 6 => qrunner::page_shown(),
                 _ => {}
             }
