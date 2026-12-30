@@ -67,6 +67,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-2204
+        # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # a release build, so the app tests and the timings are the app's
       - name: Build
@@ -78,6 +80,17 @@ jobs:
           path: target/release/archtoys
           retention-days: 3
           if-no-files-found: error
+
+      # main's binary, for the pull requests' benchmark (v1.3.3): saved here, where every pull
+      # request can read it. Saved by a pull request, only that one could
+      - name: Main's binary for the pull requests
+        if: github.event_name == 'push'
+        run: mkdir -p main-bin && cp target/release/archtoys main-bin/
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push'
+        with:
+          path: main-bin/archtoys
+          key: archtoys-main-${{ github.sha }}
 
   unit-tests:
     name: Unit tests
@@ -98,6 +111,9 @@ jobs:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+        # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test
         run: cargo test --locked
@@ -122,6 +138,9 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+        # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: "Code: formatting (cargo fmt)"
         if: ${{ !cancelled() }}
@@ -155,7 +174,9 @@ jobs:
           name: archtoys
           path: bin
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # restored on every run, saved on main only (v1.3.3): a pull request's copy served only itself
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apt
         with:
           path: ~/apt-cache
           key: apt-${{ github.job }}-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -166,6 +187,12 @@ jobs:
           chmod +x bin/archtoys
           bash .github/scripts/apt-cached.sh xvfb x11-xserver-utils xdotool feh picom dbus openbox xclip python3-xlib python3-pil python3-gi imagemagick \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core fonts-noto-core fonts-liberation2 tesseract-ocr
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        with:
+          path: ~/apt-cache
+          key: ${{ steps.apt.outputs.cache-primary-key }}
 
       # bytes and memory, not time: the same on every run, so it can fail a pull request
       - name: Startup budget (what starting reads and keeps, against the latest release)
@@ -204,7 +231,9 @@ jobs:
           path: bin
 
       # about 500 MB of packages, kept between runs
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # restored on every run, saved on main only (v1.3.3): a pull request's copy served only itself
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apt
         with:
           path: ~/apt-cache
           key: apt-${{ github.job }}-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -215,6 +244,12 @@ jobs:
           chmod +x bin/archtoys
           bash .github/scripts/apt-cached.sh libxkbcommon-x11-0 kwin-wayland qdbus-qt5 dbus breeze xdg-desktop-portal-kde \
             plasma-wayland-protocols libwayland-dev wl-clipboard python3-pil tesseract-ocr fonts-dejavu-core fonts-noto-core fonts-liberation2
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        with:
+          path: ~/apt-cache
+          key: ${{ steps.apt.outputs.cache-primary-key }}
 
       # KWin's fake mouse and keyboard, for the end-to-end checks
       - name: Build wayland-input
@@ -342,7 +377,9 @@ jobs:
           name: archtoys
           path: bin
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # restored on every run, saved on main only (v1.3.3): a pull request's copy served only itself
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apt
         with:
           path: ~/apt-cache
           key: apt-${{ github.job }}-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -353,6 +390,12 @@ jobs:
           chmod +x bin/archtoys
           bash .github/scripts/apt-cached.sh tesseract-ocr imagemagick fonts-dejavu-core fonts-liberation2 fonts-noto-core pango1.0-tools \
             libxkbcommon-x11-0
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        with:
+          path: ~/apt-cache
+          key: ${{ steps.apt.outputs.cache-primary-key }}
 
       # English at 14 px and up must come back 90% right, Arabic below that only warns
       - name: Text Extractor accuracy
@@ -383,15 +426,16 @@ jobs:
           status=$?
           set -e
           worst=$(grep -oP '^worst: \K[0-9.]+' <<<"$out" || true)
+          runs=$(grep -oP '^worst: .*median of \K[0-9]+' <<<"$out" || echo 7)
           slowest=$(grep -P '^\s*[0-9.]+ ms ' <<<"$out" | sort -rn | head -5 || true)
           {
             if [ -z "$worst" ]; then
               echo "### ⚠️ Search speed: the test didn't run"
               echo '```'; tail -n 30 <<<"$out"; echo '```'
             elif [ "$status" -eq 0 ]; then
-              echo "### ✅ Search speed: slowest keystroke ${worst} ms (budget 5 ms; each the median of 7 timings, in the real build)"
+              echo "### ✅ Search speed: slowest keystroke ${worst} ms (budget 5 ms; each the median of ${runs} timings, in the real build)"
             else
-              echo "### ⚠️ Search speed: slowest keystroke ${worst} ms, over the 5 ms budget (each the median of 7 timings, in the real build)"
+              echo "### ⚠️ Search speed: slowest keystroke ${worst} ms, over the 5 ms budget (each the median of ${runs} timings, in the real build)"
             fi
             if [ -n "$slowest" ]; then
               echo; echo "Slowest keystrokes (time, results, text typed so far):"
@@ -404,7 +448,8 @@ jobs:
             echo "::warning title=Search speed::Slowest keystroke took ${worst} ms (budget 5 ms); see the run summary"
           fi
 
-  # main's binary is built once per main commit and cached. Reports only, never fails.
+  # main's binary comes from main's own CI run (the cache), built here only when that's missing.
+  # Reports only, never fails.
   benchmark:
     name: "Benchmark: this pull request vs main"
     if: github.event_name == 'pull_request'
@@ -434,7 +479,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: echo "sha=$(git rev-parse "origin/$BASE_REF")" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: main-binary
         with:
           path: main-bin/archtoys
@@ -447,6 +492,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.main-binary.outputs.cache-hit != 'true'
+        with:
+          shared-key: release-2204
+          save-if: false
 
       - name: Build main (only when it isn't in the cache)
         if: steps.main-binary.outputs.cache-hit != 'true'
@@ -778,6 +826,27 @@ jobs:
         run: bash .github/scripts/tesseract-install-test.sh "$IMAGE" "$DISTRO" preinstalled
 
   # main only: a pull request shows its failures on itself
+  # v1.3.3 (#89): deletes the caches nothing restores again (one a newer cache replaced, a closed
+  # pull request's), after the jobs that save theirs, so the 10 GB keeps the ones CI needs
+  tidy-cache:
+    name: Tidy the cache
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, accuracy]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write   # deletes caches
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Delete the caches nothing restores again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/cache-tidy.sh
+
   report:
     name: Report
     if: ${{ !cancelled() && github.event_name == 'push' }}
