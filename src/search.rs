@@ -425,15 +425,19 @@ fn correct(text: &str) -> Option<String> {
 /// Per keystroke, timed on the real build.
 pub const SPEED_BUDGET_MS: f64 = 5.0;
 
-/// Median of 7 runs per keystroke, so one hiccup of a busy machine doesn't decide.
-/// `archtoys --search-speed` prints it for the CI Speed job.
+/// Timings per keystroke (v1.3.3: 7 before), the median kept: a steady number on a busy machine.
+/// About 30 seconds in all.
+pub const SPEED_RUNS: usize = 500;
+
+/// The median of `SPEED_RUNS` timings per keystroke, so one hiccup of a busy machine doesn't
+/// decide. `archtoys --search-speed` prints it for the CI Speed job.
 pub fn speed_report() -> (f64, Vec<String>) {
     search("warm up"); // the first touch of the index pages it in
     let mut worst = 0.0f64;
     let mut lines = Vec::new();
     for query in ["red", "dark red", "blue sky", "pnik", "a l orange", "xqzvw", "#FF46A2", "turquoise", "midnight b"] {
         for end in 1..=query.len() {
-            let mut times: Vec<f64> = (0..7)
+            let mut times: Vec<f64> = (0..SPEED_RUNS)
                 .map(|_| {
                     let start = std::time::Instant::now();
                     std::hint::black_box(search(&query[..end]));

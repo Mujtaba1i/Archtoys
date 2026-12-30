@@ -314,7 +314,7 @@ fn main() -> Result<(), slint::PlatformError> {
         for line in &lines {
             println!("{line}");
         }
-        println!("worst: {worst:.3} ms (budget {} ms)", search::SPEED_BUDGET_MS);
+        println!("worst: {worst:.3} ms (budget {} ms, the median of {} timings each)", search::SPEED_BUDGET_MS, search::SPEED_RUNS);
         std::process::exit(if worst < search::SPEED_BUDGET_MS { 0 } else { 1 });
     }
     if args.iter().any(|a| a == "--ruler-speed") {
