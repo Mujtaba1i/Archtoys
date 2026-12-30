@@ -225,29 +225,52 @@ component CreateTab inherits Rectangle {
             if QRunner.leads-to != "" : HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: "Leads to";
+                    text: "To";
                     color: Skin.text-muted;
                     font-size: 15px;
                     vertical-alignment: center;
                 }
+                // a long link scrolls sideways: with the bar under it, and following the cursor when
+                // it's selected or moved with the keyboard (#93)
                 Rectangle {
                     horizontal-stretch: 1;
-                    height: 44px;
+                    height: 52px;
                     border-radius: 10px;
                     background: Skin.pick(#0f1012, #ffffff);
                     border-width: 1px;
                     border-color: Skin.border-strong;
-                    TextInput {
-                        x: 14px;
-                        width: parent.width - 28px;
-                        text: QRunner.leads-to;
-                        read-only: true;
-                        single-line: true;
-                        color: Skin.text-main;
-                        font-family: Skin.mono;
-                        font-size: 15px;
-                        vertical-alignment: center;
-                        accessible-label: "Leads to";
+                    clip: true;
+                    leads-scroll := ScrollView {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        content-width: Math.max(self.visible-width, leads-text.preferred-width + 28px);
+                        content-height: self.visible-height;
+                        leads-text := TextInput {
+                            x: 14px;
+                            y: 0;
+                            width: self.preferred-width;
+                            height: 42px;
+                            text: QRunner.leads-to;
+                            read-only: true;
+                            single-line: true;
+                            color: Skin.text-main;
+                            font-family: Skin.mono;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                            accessible-label: "Leads to";
+                            // a new link starts at its beginning
+                            changed text => { leads-scroll.content-x = 0; }
+                            // as Slint's own LineEdit: the cursor kept 14 px inside the visible part
+                            cursor-position-changed(p) => {
+                                if self.x + p.x + leads-scroll.content-x > leads-scroll.visible-width - 14px {
+                                    leads-scroll.content-x = leads-scroll.visible-width - 14px - self.x - p.x;
+                                } else if self.x + p.x + leads-scroll.content-x < 14px {
+                                    leads-scroll.content-x = Math.min(0px, 14px - self.x - p.x);
+                                }
+                            }
+                        }
                     }
                 }
                 BigButton {
