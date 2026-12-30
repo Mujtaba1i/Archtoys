@@ -1,6 +1,6 @@
 [package]
 name = "archtoys"
-version = "1.3.2"
+version = "1.3.3"
 edition = "2021"
 description = "PowerToys-style tools for Linux: color picker, text extractor, screen ruler"
 license = "MIT"

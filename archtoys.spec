@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.3.2
+Version:        1.3.3
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -186,6 +186,15 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Wed Dec 30 2026 Mujtaba1i <mujtaba1i@github> - 1.3.3-1
+- QRunner: a long link under To scrolls (#93)
+- CI: the search speed test times each keystroke 500 times
+- CI: the benchmark's text capture, QRunner and PowerRename rows measure (#90, #91, #92)
+- CI: fuzzing reports what it ran and found, on 7 parts of the app (#94)
+- CI: the Actions cache keeps what gets used (#89)
+- CI runs again, its cache settings were in the wrong place
+- the D-Bus library's security fixes (RUSTSEC-2026-0740, RUSTSEC-2026-0741)
+
 * Mon Dec 28 2026 Mujtaba1i <mujtaba1i@github> - 1.3.2-1
 - QRunner: a ha.mr code shows the link it leads to (#86)
 - Archtoys no longer does at every start what it only needs later

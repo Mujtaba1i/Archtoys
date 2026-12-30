@@ -85,6 +85,19 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.3" date="2026-12-30">
+      <description>
+        <ul>
+          <li>QRunner: a long link under To scrolls (#93)</li>
+          <li>CI: the search speed test times each keystroke 500 times</li>
+          <li>CI: the benchmark's text capture, QRunner and PowerRename rows measure (#90, #91, #92)</li>
+          <li>CI: fuzzing reports what it ran and found, on 7 parts of the app (#94)</li>
+          <li>CI: the Actions cache keeps what gets used (#89)</li>
+          <li>CI runs again, its cache settings were in the wrong place</li>
+          <li>the D-Bus library's security fixes (RUSTSEC-2026-0740, RUSTSEC-2026-0741)</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.3.2" date="2026-12-28">
       <description>
         <ul>
