@@ -67,8 +67,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-2204
-        # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+          # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # a release build, so the app tests and the timings are the app's
       - name: Build
@@ -112,8 +112,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-        # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+          # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test
         run: cargo test --locked
@@ -139,8 +139,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-        # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+          # saved on main only (v1.3.3): each pull request saved its own 1 to 2 GB that nothing else read
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: "Code: formatting (cargo fmt)"
         if: ${{ !cancelled() }}
