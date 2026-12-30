@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Benchmarks Archtoys builds side by side (start, idle, memory, each toy) and warns when the
-# new one is clearly worse or above 100 MB. It never fails: it reports.
+# new one is clearly worse or above 100 MB. It fails only when a measurement that should work didn't.
 #
 #   bash .github/scripts/bench.sh               # ./target/release/archtoys vs /usr/bin/archtoys
 #   bash .github/scripts/bench.sh NEW OLD       # any two binaries (OLD is optional)
@@ -43,6 +43,11 @@ die() { echo "bench: $*" >&2; exit 1; }
 [ -n "${FROM:-}" ] || [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || die "no session bus: run it under dbus-run-session"
 FROM=${FROM:-}
 SAVE=${SAVE:-}
+# each run's HOME holds its own settings and histories. GitHub's machines set XDG_CONFIG_HOME
+# (/home/runner/.config), which Archtoys follows before HOME: every run shared one config, Text
+# Extractor stayed off so the text capture row was empty, and each version left settings for the
+# next in the leak test (v1.3.3)
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
 if [ -z "$FROM" ] && [ "${ONLY_WAYLAND:-0}" != 1 ]; then  # FROM and Wayland-only runs need no X11
   command -v xdotool >/dev/null || die "install xdotool first (sudo dnf install xdotool)"
   ps -C archtoys -o stat= | grep -qv '^Z' && die "Archtoys is running. Quit it (tray icon > Quit) first."
@@ -279,7 +284,7 @@ resize_batch() {
 }
 
 # the raw files SAVE keeps and FROM puts together
-RAW=(cold runs picks texts fonts size leak fourks rulers used zones idle2 renames resizes qrs)
+RAW=(cold runs picks texts fonts size leak fourks rulers used zones idle2 renames resizes qrs problems)
 # drop_outliers FILE LABEL: drops and lists runs whose time is outside 1.5 times the middle half's spread
 drop_outliers() {
   local file=$1 label=$2
@@ -405,16 +410,19 @@ at_least() {
 # hand_over BIN [ARGS]: a second start passes ARGS to the running copy and quits. With no copy
 # running it never quits (the bench hung for hours), so 10 s at most.
 hand_over() { timeout -k 2 10 "$@" >/dev/null 2>&1; }
-leak_one() {  # BIN FLAG: FLAG on the running copy, then Esc
-  local i
+# problem KEY TEXT: a measurement that should have worked and didn't. The report lists it and the run fails.
+problem() { echo "   $1: $2" >&2; echo "$(label_of "$1"): $2" >> "$OUT/$1.problems"; }
+leak_one() {  # BIN FLAG: FLAG on the running copy, then Esc. Fails when nothing opened.
+  local i shown=1
   hand_over "$1" "$2"
-  for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && break; sleep 0.01; done
+  for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && { shown=0; break; }; sleep 0.01; done
   sleep 0.3; xdotool key Escape
   for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 || break; sleep 0.01; done
   sleep 0.2
+  return "$shown"
 }
 leak() {
-  local key bin pid i n flag line home
+  local key bin pid i n flag line home missed
   for key in "$@"; do
     bin=${BIN[$key]}
     home="$OUT/leak-home-$key"
@@ -427,7 +435,10 @@ leak() {
     line="$(kb "$pid" VmRSS status || echo -1)"
     for flag in --pick --extract --measure; do
       if at_least "$bin" 0.7.4 && kill -0 "$pid" 2>/dev/null; then
-        for n in $(seq 1 "$LEAK"); do HOME="$home" leak_one "$bin" "$flag"; done
+        missed=0
+        for n in $(seq 1 "$LEAK"); do HOME="$home" leak_one "$bin" "$flag" || missed=$((missed + 1)); done
+        # its growth would measure nothing (the captures before v1.3.3 on GitHub's machines)
+        [ "$missed" = 0 ] || problem "$key" "leak test: archtoys $flag opened nothing $missed times of $LEAK"
         sleep 2
         line="$line $(kb "$pid" VmRSS status || echo -1)"
       else
@@ -499,8 +510,7 @@ used() {
       HOME="$home" hand_over "$bin" --extract
       for i in $(seq 1 500); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 && { shown=$(( $(now_ms) - t0 )); break; }; sleep 0.01; done
       if [ "$shown" -lt 0 ]; then
-        echo "   $key: no frozen screen within 5 s. Its windows: $(for w in $(xdotool search --onlyvisible --name '^Archtoys' 2>/dev/null); do printf '[%s] ' "$(xdotool getwindowname "$w")"; done). It said:" >&2
-        tail -5 "$OUT/app.log" | sed 's/^/     /' >&2
+        problem "$key" "no frozen screen within 5 s of archtoys --extract (its windows: $(for w in $(xdotool search --onlyvisible --name '^Archtoys' 2>/dev/null); do printf '[%s] ' "$(xdotool getwindowname "$w")"; done)it said: $(tail -3 "$OUT/app.log" | tr '\n' ' '))"
       fi
       sleep 0.5; xdotool key Escape
       for i in $(seq 1 300); do xdotool search --onlyvisible --name '^Archtoys Picker' >/dev/null 2>&1 || break; sleep 0.01; done
@@ -588,14 +598,26 @@ ruler_speed() {
     env -u WAYLAND_DISPLAY timeout 5 "${BIN[$key]}" --ruler-speed 2>/dev/null | awk '/^worst:/ { printf "%d\n", $2 * 1000 }' >> "$OUT/$key.rulers"
   done
 }
+# speed_numbers KEY FLAG: the "numbers:" line FLAG prints, or a problem with what it said instead
+speed_numbers() {
+  local out
+  out=$(env -u WAYLAND_DISPLAY timeout 120 "${BIN[$1]}" "$2" 2>&1)
+  if grep -q '^numbers: .' <<< "$out"; then
+    awk '/^numbers:/ { $1 = ""; print substr($0, 2) }' <<< "$out"
+  else
+    problem "$1" "$2 gave no numbers ($(tail -2 <<< "$out" | tr '\n' ' '))"
+  fi
+}
 # rename_speed KEYS...: --rename-speed, PowerRename on made-up files. PICKS runs each.
 rename_speed() {
   local r key
   for r in $(seq 1 "$PICKS"); do
     for key in $(in_turns "$r" "$@"); do
-      grep -aq -- '--rename-speed' "${BIN[$key]}" || continue
+      # by version (v1.3.3): a release build has no "--rename-speed" text to grep, the compiler turns
+      # the flag's check into number compares, so these rows were skipped without a word
+      at_least "${BIN[$key]}" 1.2.0 || continue
       echo "   $key, PowerRename speed $r of $PICKS" >&2
-      env -u WAYLAND_DISPLAY timeout 120 "${BIN[$key]}" --rename-speed 2>/dev/null | awk '/^numbers:/ { $1 = ""; print substr($0, 2) }' >> "$OUT/$key.renames"
+      speed_numbers "$key" --rename-speed >> "$OUT/$key.renames"
     done
   done
 }
@@ -604,9 +626,9 @@ qr_speed() {
   local r key
   for r in $(seq 1 "$PICKS"); do
     for key in $(in_turns "$r" "$@"); do
-      grep -aq -- '--qr-speed' "${BIN[$key]}" || continue
+      at_least "${BIN[$key]}" 1.3.2 || continue
       echo "   $key, QRunner speed $r of $PICKS" >&2
-      env -u WAYLAND_DISPLAY timeout 120 "${BIN[$key]}" --qr-speed 2>/dev/null | awk '/^numbers:/ { $1 = ""; print substr($0, 2) }' >> "$OUT/$key.qrs"
+      speed_numbers "$key" --qr-speed >> "$OUT/$key.qrs"
     done
   done
 }
@@ -821,6 +843,13 @@ for key in new old older oldest; do
   fi
   FAILED+=("$key")
 done
+# measurements that should have worked (v1.3.3): listed once each, and the run fails at the end
+PROBLEMS=0
+for key in new old older oldest; do
+  [ -s "$OUT/$key.problems" ] || continue
+  PROBLEMS=1
+  while read -r line; do WARNINGS+=("$line"); done < <(sort -u "$OUT/$key.problems")
+done
 if [ "$HAVE_OLD" = 1 ]; then
   n_size=$(get new size) o_size=$(get old size)
   warn_if_worse "Binary size" "$n_size" "$o_size" 5 256 "$(mb "$o_size")" "$(mb "$n_size")"
@@ -953,4 +982,6 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   } >> "$GITHUB_STEP_SUMMARY"
   for w in "${WARNINGS[@]}"; do echo "::warning title=Benchmark::$w"; done
 fi
+# a machine saving its runs goes on (its files must reach the report), the report fails
+[ "$PROBLEMS" = 0 ] || [ -n "$SAVE" ] || die "a measurement failed (the warnings above say which)"
 exit 0
