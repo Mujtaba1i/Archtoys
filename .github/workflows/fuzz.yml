@@ -1,10 +1,13 @@
-# ClusterFuzzLite (v1.3.2): fuzz tests feed made-up input to the code that reads text from
-# outside (fuzz/: scanned ha.mr codes, typed colors, the color search) until something panics
-# or an assert in them fails.
-#   pull requests: 5 minutes on what the change touches, beside the CI workflow. A crash fails
-#   the check and shows the input that caused it.
-#   Mondays: 2 hours on main, growing the inputs kept between runs (GitHub artifacts). Crashes
-#   go to the Security tab (code scanning).
+# Fuzz tests (v1.3.2) feed made-up input to the code that reads text from outside until something
+# panics or an assert in them fails (fuzz/: scanned ha.mr codes, typed colors, the color search,
+# and since v1.3.3 the QR scanner, Tesseract's output, PowerRename's patterns and the installer's
+# package manager lines).
+#   pull requests: 5 minutes, beside the CI workflow.
+#   Mondays: 4 hours on main (2 before v1.3.3, for 7 targets now: about 34 minutes each), growing
+#   the inputs kept between runs (the fuzz-corpus artifact).
+# ClusterFuzzLite builds them (sanitizer, bad build check). fuzz-run.sh runs them and writes the
+# summary, 0 crashes too (v1.3.3: ClusterFuzzLite's runner left it in the log). A crash fails the
+# run, its input is in the fuzz-crashes artifact, and the weekly run puts it in the Security tab.
 name: Fuzzing
 
 on:
@@ -29,6 +32,10 @@ jobs:
       contents: read
       actions: read   # the inputs the weekly run kept
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Build the fuzz tests
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
@@ -36,44 +43,76 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           sanitizer: address
 
+      - name: Get the inputs the last run on main kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/fuzz-corpus.sh corpus
+
       - name: Run them
-        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        # the sanitizer's memory layout needs the older address randomness
+        run: |
+          sudo sysctl -qw vm.mmap_rnd_bits=28
+          bash .github/scripts/fuzz-run.sh build-out 300 corpus crashes
+
+      - name: Keep the inputs that crashed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          fuzz-seconds: 300
-          mode: code-change
-          sanitizer: address
+          name: fuzz-crashes
+          path: crashes
+          if-no-files-found: ignore
 
   weekly:
-    name: Fuzzing (2 hours)
+    name: Fuzzing (4 hours)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     permissions:
       contents: read
       actions: read            # the inputs the last run kept
       security-events: write   # crashes to code scanning
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Build the fuzz tests
-        id: build
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           language: rust
           sanitizer: address
 
+      - name: Get the inputs the last run kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/fuzz-corpus.sh corpus
+
       - name: Run them
-        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        id: run
+        run: |
+          sudo sysctl -qw vm.mmap_rnd_bits=28
+          bash .github/scripts/fuzz-run.sh build-out 14400 corpus crashes fuzz.sarif
+
+      - name: Keep the inputs for the next run
+        if: always() && steps.run.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          fuzz-seconds: 7200
-          mode: batch
-          sanitizer: address
-          output-sarif: true
+          name: fuzz-corpus
+          path: corpus
+          retention-days: 60
+          if-no-files-found: ignore
+
+      - name: Keep the inputs that crashed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes
+          path: crashes
+          if-no-files-found: ignore
 
       - name: Crashes to the Security tab
-        if: always() && steps.build.outcome == 'success' && hashFiles('cifuzz-sarif/results.sarif') != ''
+        if: always() && hashFiles('fuzz.sarif') != ''
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          sarif_file: cifuzz-sarif/results.sarif
-          checkout_path: cifuzz-sarif
+          sarif_file: fuzz.sarif
           category: fuzzing

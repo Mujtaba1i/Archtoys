@@ -1,6 +1,7 @@
 # ClusterFuzzLite's fuzz tests (v1.3.2): Archtoys is a program, not a library, so each target
 # takes in the source files it tests (#[path]), the ones that read text from outside and need
-# nothing else of the app. .clusterfuzzlite/build.sh builds them, ci-fuzz.yml runs them.
+# nothing else of the app. .clusterfuzzlite/build.sh builds them, .github/scripts/fuzz-run.sh
+# runs them (fuzz.yml).
 [package]
 name = "archtoys-fuzz"
 version = "0.0.0"
@@ -16,6 +17,8 @@ libfuzzer-sys = "0.4"
 # what those files use, as Archtoys has them
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 url = "2.5.9"
+rxing = { version = "0.9.4", default-features = false, features = ["qrcode", "oned", "decoders", "multi_barcode_readers", "encoding_rs"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # its own workspace, apart from Archtoys
 [workspace]
@@ -44,6 +47,38 @@ bench = false
 [[bin]]
 name = "search"
 path = "fuzz_targets/search.rs"
+test = false
+doc = false
+bench = false
+
+# QRunner's scanner on made-up screens
+[[bin]]
+name = "scan"
+path = "fuzz_targets/scan.rs"
+test = false
+doc = false
+bench = false
+
+# what Tesseract prints: its version and the words it read
+[[bin]]
+name = "tesseract"
+path = "fuzz_targets/tesseract.rs"
+test = false
+doc = false
+bench = false
+
+# PowerRename's patterns from file names
+[[bin]]
+name = "spr"
+path = "fuzz_targets/spr.rs"
+test = false
+doc = false
+bench = false
+
+# the installer: /etc/os-release and the package managers' progress lines
+[[bin]]
+name = "packages"
+path = "fuzz_targets/packages.rs"
 test = false
 doc = false
 bench = false
