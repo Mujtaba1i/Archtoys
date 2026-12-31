@@ -46,6 +46,9 @@ CHANGES="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" cha
 TECHNICAL="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" technical)"
 PRS="$(git log --reverse --merges --format='%s%x1f%b%x1e' "$RANGE" | python3 "$(dirname "$0")/release_notes.py" prs)"
 BODY="$(printf '%s\n' "$LOG" | PRS="$PRS" python3 "$(dirname "$0")/release_notes.py" body)"
+# people's merged pull requests: thanked in SUPPORTERS.md, in the release commit (v1.3.5)
+git log --reverse --merges --format='%s%x1f%b%x1e' "$RANGE" | python3 "$(dirname "$0")/add_contributor.py" \
+  || fail "SUPPORTERS.md has lost its contributors marker line. Put it back and re-run this workflow."
 [ -n "$CHANGES" ] || CHANGES="Maintenance release"
 echo "Changelog:"; printf '%s\n' "$CHANGES" | sed 's/^/  - /'
 

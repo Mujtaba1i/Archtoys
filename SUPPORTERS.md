@@ -8,6 +8,12 @@ listed; everyone else, thank you just as much.
 
 Want to join them? [Buy me a coffee](https://mujtaba1i.github.io/Archtoys/support/)
 
+## Code contributors
+
+Thank you to everyone whose pull request made Archtoys better.
+
+<!-- New contributors are added below this line by each release (prepare-release.sh). -->
+
 ## Thank you
 
 <!-- New supporters are added below this line by the "Add a supporter" Action. -->
