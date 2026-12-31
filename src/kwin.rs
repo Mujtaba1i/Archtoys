@@ -203,6 +203,54 @@ pub fn capture_workspace() -> Result<crate::freeze::Screenshot, String> {
     raw_to_rgba(&data, number("width")?, number("height")?, number("stride")?, number("format")?)
 }
 
+/// Whether KWin refused its screenshot service (no point asking again this run).
+pub(crate) fn capture_refused() -> bool {
+    CAPTURE_REFUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One output's own screenshot, at its screen's pixels (not the shared workspace screenshot's
+/// resampled ones), without the pointer. Blocking, like `capture_workspace`.
+/// Mixed scaling: a workspace capture is rendered at the highest output scale, so a monitor
+/// whose scale is lower gets more pixels than its screen has.
+pub(crate) fn capture_screen(name: &str) -> Result<crate::freeze::Screenshot, String> {
+    use std::collections::HashMap;
+    use std::io::Read;
+    use std::sync::atomic::Ordering;
+    use zbus::zvariant::{Fd, OwnedValue, Value};
+
+    if CAPTURE_REFUSED.load(Ordering::Relaxed) {
+        return Err("KWin refused it earlier".into());
+    }
+    let (mut reader, writer) = std::io::pipe().map_err(|err| format!("pipe: {err}"))?;
+    // read while KWin writes: a picture is far bigger than the pipe holds
+    let reading = std::thread::spawn(move || {
+        let mut data = Vec::new();
+        reader.read_to_end(&mut data).map(|_| data)
+    });
+    let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
+    let proxy = Proxy::new(&conn, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2")
+        .map_err(|err| format!("KWin screenshot: {err}"))?;
+    let options: HashMap<&str, Value> = HashMap::from([
+        ("include-cursor", Value::from(false)),
+        ("native-resolution", Value::from(true)),
+        // the frozen screen's own windows are already covering the monitors: leave them out,
+        // or this captures them (black, until they have their picture) instead of the desktop
+        ("hide-caller-windows", Value::from(true)),
+    ]);
+    let reply: Result<HashMap<String, OwnedValue>, zbus::Error> =
+        proxy.call("CaptureScreen", &(name, options, Fd::from(std::os::fd::AsFd::as_fd(&writer))));
+    drop(writer); // KWin keeps its own copy until it's done: then the reader ends
+    let reply = reply.map_err(|err| {
+        if err.to_string().contains("NoAuthorized") || err.to_string().contains("not authorized") {
+            CAPTURE_REFUSED.store(true, Ordering::Relaxed);
+        }
+        format!("KWin screenshot of {name}: {err}")
+    })?;
+    let data = reading.join().map_err(|_| "reading the screenshot failed")?.map_err(|err| format!("reading the screenshot: {err}"))?;
+    let number = |key: &str| reply.get(key).and_then(|v| u32::try_from(v).ok()).ok_or(format!("KWin screenshot: no {key}"));
+    raw_to_rgba(&data, number("width")?, number("height")?, number("stride")?, number("format")?)
+}
+
 /// KWin's raw pixels (a QImage format number) to RGBA. The screen is opaque,
 /// so a premultiplied format needs no undoing.
 fn raw_to_rgba(data: &[u8], width: u32, height: u32, stride: u32, format: u32) -> Result<crate::freeze::Screenshot, String> {

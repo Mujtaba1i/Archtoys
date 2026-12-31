@@ -59,34 +59,31 @@ fn similar(a: &[u8], b: &[u8], tolerance: i32) -> bool {
 }
 
 /// The last pixel in each direction that still looks like (x, y) and is `inside`:
-/// (left, right, top, bottom), inclusive.
+/// (left, right, top, bottom), inclusive. `px` reads one pixel of the screenshot (a monitor
+/// with its own screenshot has its own pixels: same scale as the screen).
 pub(crate) fn reach(
-    rgba: &[u8],
     width: u32,
     height: u32,
     (x, y): (i32, i32),
     tolerance: i32,
     inside: impl Fn(i32, i32) -> bool,
+    px: impl Fn(i32, i32) -> [u8; 4],
 ) -> (i32, i32, i32, i32) {
     let (w, h) = (width as i32, height as i32);
     let x = x.clamp(0, w - 1);
     let y = y.clamp(0, h - 1);
-    let at = |px: i32, py: i32| {
-        let i = ((py * w + px) * 4) as usize;
-        &rgba[i..i + 4]
-    };
-    let start = at(x, y);
+    let start = px(x, y);
     let (mut left, mut right, mut top, mut bottom) = (x, x, y, y);
-    while left > 0 && inside(left - 1, y) && similar(at(left - 1, y), start, tolerance) {
+    while left > 0 && inside(left - 1, y) && similar(&px(left - 1, y), &start, tolerance) {
         left -= 1;
     }
-    while right < w - 1 && inside(right + 1, y) && similar(at(right + 1, y), start, tolerance) {
+    while right < w - 1 && inside(right + 1, y) && similar(&px(right + 1, y), &start, tolerance) {
         right += 1;
     }
-    while top > 0 && inside(x, top - 1) && similar(at(x, top - 1), start, tolerance) {
+    while top > 0 && inside(x, top - 1) && similar(&px(x, top - 1), &start, tolerance) {
         top -= 1;
     }
-    while bottom < h - 1 && inside(x, bottom + 1) && similar(at(x, bottom + 1), start, tolerance) {
+    while bottom < h - 1 && inside(x, bottom + 1) && similar(&px(x, bottom + 1), &start, tolerance) {
         bottom += 1;
     }
     (left, right, top, bottom)
@@ -107,8 +104,8 @@ pub(crate) fn capped(s: Size, most: (u32, u32)) -> Size {
 }
 
 /// Screenshot pixels → screen pixels (a screenshot can have more pixels than the screen).
-pub(crate) fn screen_px(image_px: i32, step: i32) -> u32 {
-    (image_px.max(0) as f32 / step.max(1) as f32).round() as u32
+pub(crate) fn screen_px(image_px: i32, step: f32) -> u32 {
+    (image_px.max(0) as f32 / step.max(0.01)).round() as u32
 }
 
 /// Screen pixels → logical pixels at `scale` (1.25 for 125%).
@@ -336,13 +333,17 @@ pub fn speed_report() -> (Vec<(String, f64)>, f64) {
         }
     }
     let points = [("a flat area (edge to edge)", (960, 1080)), ("a busy area", (2880, 1080))];
+    let at = |x: i32, y: i32| {
+        let i = ((y as u32 * w + x as u32) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
     let mut lines = vec![];
     let mut worst = 0.0f64;
     for (what, point) in points {
         let mut times: Vec<f64> = (0..7)
             .map(|_| {
                 let start = std::time::Instant::now();
-                std::hint::black_box(reach(&rgba, w, h, point, 30, |_, _| true));
+                std::hint::black_box(reach(w, h, point, 30, |_, _| true, at));
                 start.elapsed().as_secs_f64() * 1e3
             })
             .collect();
@@ -382,15 +383,43 @@ mod tests {
         px
     }
 
+    /// `reach` over a flat RGBA image, as the screenshot used to be.
+    fn reach_img(
+        rgba: &[u8],
+        w: u32,
+        h: u32,
+        point: (i32, i32),
+        tolerance: i32,
+        inside: impl Fn(i32, i32) -> bool,
+    ) -> (i32, i32, i32, i32) {
+        let (wi, hi) = (w as i32, h as i32);
+        let at = move |x: i32, y: i32| {
+            let x = x.clamp(0, wi - 1) as usize;
+            let y = y.clamp(0, hi - 1) as usize;
+            let i = (y * wi as usize + x) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        reach(w, h, point, tolerance, inside, at)
+    }
+
     #[test]
     fn the_edges_are_where_the_color_changes() {
         let img = image(300, 200, (255, 255, 255), (50, 30, 100, 40), (128, 128, 128));
-        assert_eq!(reach(&img, 300, 200, (80, 45), 30, all), (50, 149, 30, 69));
-        assert_eq!(reach(&img, 300, 200, (10, 45), 30, all), (0, 49, 0, 199));
+        assert_eq!(reach_img(&img, 300, 200, (80, 45), 30, all), (50, 149, 30, 69));
+        assert_eq!(reach_img(&img, 300, 200, (10, 45), 30, all), (0, 49, 0, 199));
         // within tolerance counts as the same surface
         let soft = image(300, 200, (200, 200, 200), (100, 0, 50, 200), (215, 200, 200));
-        assert_eq!(reach(&soft, 300, 200, (10, 10), 30, all).1, 299);
-        assert_eq!(reach(&soft, 300, 200, (10, 10), 10, all).1, 99);
+        assert_eq!(reach_img(&soft, 300, 200, (10, 10), 30, all).1, 299);
+        assert_eq!(reach_img(&soft, 300, 200, (10, 10), 10, all).1, 99);
+    }
+
+    #[test]
+    fn a_screen_pixel_can_be_a_fraction_of_a_screenshot_pixel() {
+        // a 100 % monitor beside a 122.5 % one: a 200 px thing spans 245 screenshot pixels
+        assert_eq!(screen_px(245, 1.225), 200);
+        assert_eq!(screen_px(245, 1.0), 245);
+        assert_eq!(screen_px(245, 2.0), 123);
+        assert_eq!(screen_px(245, 0.0), 24500);
     }
 
     fn all(_: i32, _: i32) -> bool {
@@ -403,12 +432,12 @@ mod tests {
         let img = image(300, 200, (255, 255, 255), (0, 0, 0, 0), (0, 0, 0));
         let left = |x: i32, _: i32| x < 100;
         let right = |x: i32, _: i32| x >= 100;
-        assert_eq!(reach(&img, 300, 200, (50, 50), 30, left), (0, 99, 0, 199));
-        assert_eq!(reach(&img, 300, 200, (150, 50), 30, right), (100, 299, 0, 199));
-        assert_eq!(reach(&img, 300, 200, (50, 50), 30, all), (0, 299, 0, 199));
+        assert_eq!(reach_img(&img, 300, 200, (50, 50), 30, left), (0, 99, 0, 199));
+        assert_eq!(reach_img(&img, 300, 200, (150, 50), 30, right), (100, 299, 0, 199));
+        assert_eq!(reach_img(&img, 300, 200, (50, 50), 30, all), (0, 299, 0, 199));
         // the left screen is only 150 high: the gap below it stops the measure
         let not_gap = |x: i32, y: i32| x >= 100 || y < 150;
-        assert_eq!(reach(&img, 300, 200, (150, 180), 30, not_gap).0, 100);
+        assert_eq!(reach_img(&img, 300, 200, (150, 180), 30, not_gap).0, 100);
     }
 
     #[test]
@@ -513,7 +542,17 @@ mod hunt_tests {
             let rgba = rng.bytes((w * h * 4) as usize);
             for p in [(0, 0), (-5, -5), (w as i32, h as i32), (i32::MAX, i32::MIN), (1, 0)] {
                 for tolerance in [-1, 0, 255, i32::MAX] {
-                    let _ = reach(&rgba, w, h, p, tolerance, |_, _| true);
+                    let _ = reach(
+                        w,
+                        h,
+                        p,
+                        tolerance,
+                        |_, _| true,
+                        |x, y| {
+                            let i = (((y.clamp(0, h as i32 - 1) as u32) * w + x.clamp(0, w as i32 - 1) as u32) * 4) as usize;
+                            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+                        },
+                    );
                 }
             }
         }
@@ -533,7 +572,7 @@ mod hunt_tests {
             let _ = teeth(u32::MAX, mm);
         }
         let _ = (most(&[], 3, true), most(&[], 0, false), most(&[(u32::MAX, u32::MAX), (u32::MAX, 1)], 9, true));
-        let _ = (screen_px(i32::MIN, 0), screen_px(i32::MAX, -1));
+        let _ = (screen_px(i32::MIN, 0.0), screen_px(i32::MAX, -1.0), screen_px(10, f32::NAN), screen_px(10, f32::INFINITY));
         for scale in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e-30, 1.25, 1e30] {
             for s in sizes {
                 let _ = scaled(s, scale);

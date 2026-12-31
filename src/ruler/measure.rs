@@ -169,10 +169,10 @@ impl State {
             let Some((i, _, _)) = layout.place(point.0, point.1) else { return };
             let (w, h, t) = (s.shot.width, s.shot.height, self.tolerance.get());
             let edges = if self.cross {
-                logic::reach(&s.shot.rgba, w, h, point, t, |x, y| layout.place(x, y).is_some())
+                logic::reach(w, h, point, t, |x, y| layout.place(x, y).is_some(), |x, y| s.px(x, y))
             } else {
                 let b = layout.bounds(i, w, h);
-                logic::reach(&s.shot.rgba, w, h, point, t, |x, y| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3)
+                logic::reach(w, h, point, t, |x, y| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3, |x, y| s.px(x, y))
             };
             let step = layout.screens[i].step;
             let (l, r, t, b) = edges;
