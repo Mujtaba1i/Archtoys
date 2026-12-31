@@ -1674,7 +1674,7 @@ def later_checks():
         ruler_checks(wm)
     if wanted("Micro-toys", "Image Resizer", "Awake"):
         micro_checks(wm)
-    if wanted("Awake", "Image Resizer", "PowerRename"):
+    if wanted("Awake", "Image Resizer", "PowerRename", "File Locksmith"):
         desktop_checks()
     if wanted("PowerRename"):
         rename_checks()
@@ -1988,7 +1988,7 @@ def desktop_checks():
     folder = tempfile.mkdtemp(prefix="archtoys-resize-")
     from PIL import Image
     Image.new("RGB", (640, 480), (40, 90, 200)).save(os.path.join(folder, "pic.png"))
-    app = App({"last_page": 0, "resize_on": True, "rename": {"on": True}})
+    app = App({"last_page": 0, "resize_on": True, "rename": {"on": True}, "locksmith": {"on": True}})
 
     def tray(action, value=0):
         run("gdbus", "call", "--session", "--dest", "io.github.Mujtaba1i.Archtoys", "--object-path", "/io/github/Mujtaba1i/Archtoys",
@@ -2103,8 +2103,174 @@ def desktop_checks():
             close_window(w)
         kept = open(os.path.join(folder, "notes .txt")).read() == "notes .txt"
         return bool(renamed) and "notes draft.txt" in names and kept, f"files now {names}"
+
+    @test("File Locksmith", "its right-click entry is there for Dolphin, Thunar, Nautilus and Nemo")
+    def _():
+        found = {
+            "Dolphin": os.path.join(app.home, ".local", "share", "kio", "servicemenus", "archtoys-file-locksmith.desktop"),
+            "Nautilus": os.path.join(app.home, ".local", "share", "nautilus", "scripts", "File Locksmith"),
+            "Nemo": os.path.join(app.home, ".local", "share", "nemo", "actions", "archtoys-file-locksmith.nemo_action"),
+        }
+        missing = [name for name, path in found.items() if not wait_for(lambda path=path: os.path.exists(path), 4)]
+        thunar = os.path.join(app.home, ".config", "Thunar", "uca.xml")
+        if not wait_for(lambda: os.path.exists(thunar) and "--locksmith %F" in open(thunar).read(), 4):
+            missing.append("Thunar")
+        return not missing, f"no entry for {', '.join(missing)}" if missing else "all four"
+
+    @test("File Locksmith", "archtoys --locksmith lists the program using a folder, End task, then Force end when it won't close, then it closes by itself")
+    def _():
+        folder = tempfile.mkdtemp(prefix="archtoys-locksmith-")
+        held = os.path.join(folder, "held.txt")
+        with open(held, "w") as f:
+            f.write("x")
+        # a program that ignores End task (SIGTERM) and keeps a file in the folder open
+        holder = subprocess.Popen([sys.executable, "-c",
+                                   "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                                   "f = open('held.txt'); print('ready', flush=True); time.sleep(600)"],
+                                  cwd=folder, stdout=subprocess.PIPE, text=True)
+        holder.stdout.readline()
+        try:
+            subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
+            win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
+            if not win:
+                return False, "no window: " + app.output()[-300:]
+            shown = settled(win[0])  # drawn, with the list: a click before lands on nothing
+            if not shown:
+                return False, "its window was never drawn"
+            xdo("windowfocus", "--sync", win[0])
+            xdo("mousemove", "--window", win[0], *LS["end"])
+            xdo("click", 1)
+            # SIGTERM is ignored: after its 5 seconds the button becomes Force end, at the same place
+            time.sleep(6.5)
+            if holder.poll() is not None:
+                return False, "it ended a program that ignores End task"
+            settled(win[0], shown)
+            xdo("mousemove", "--window", win[0], *LS["end"])
+            xdo("click", 1)
+            ended = wait_for(lambda: holder.poll() is not None, 4)
+            if not ended:
+                return False, "Force end didn't end it (or the click missed the button) " + app.output()[-300:]
+            # nothing uses the folder now: Done fills for 5 seconds and the window closes
+            closed = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 10)
+            return bool(closed), "ended with Force end, and the window closed by itself" if closed else "the window stayed open"
+        finally:
+            if holder.poll() is None:
+                holder.kill()
+            for w in xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split():
+                close_window(w)
+
+    @test("File Locksmith", "a program that closes by itself leaves the list without Refresh, and the window then closes by itself")
+    def _():
+        folder = tempfile.mkdtemp(prefix="archtoys-locksmith-")
+        # holds the folder 4 seconds, then quits on its own
+        holder = subprocess.Popen(["sleep", "4"], cwd=folder)
+        try:
+            subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
+            win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
+            if not win:
+                return False, "no window: " + app.output()[-300:]
+            listed = holder.poll() is None  # still running when the window was up
+            # it ends at 4 s, the list notices within a second, then 5 seconds of Done
+            closed = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 14)
+            return listed and bool(closed), "it left the list, and the window closed" if closed else "the window stayed open (the list kept it)"
+        finally:
+            holder.kill()
+            for w in xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split():
+                close_window(w)
+
+    @test("File Locksmith", "a program run with sudo is never listed or ended: the window says none of yours and closes by itself")
+    def _():
+        if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+            raise Skip("no sudo without a password here")
+        folder = tempfile.mkdtemp(prefix="archtoys-locksmith-")
+        held = os.path.join(folder, "held.txt")
+        with open(held, "w") as f:
+            f.write("x")
+        root = subprocess.Popen(["sudo", "-n", sys.executable, "-c",
+                                 "import time; f = open('held.txt'); print('ready', flush=True); time.sleep(600)"],
+                                cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        root.stdout.readline()
+        try:
+            subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
+            win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
+            if not win:
+                return False, "no window: " + app.output()[-300:]
+            if settled(win[0]):
+                xdo("windowfocus", "--sync", win[0])
+                # where End task would be on a first row
+                xdo("mousemove", "--window", win[0], *LS["end"])
+                xdo("click", 1)
+            closed = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 10)
+            alive = root.poll() is None
+            return bool(closed) and alive, f"window closed by itself {bool(closed)}, the sudo program still running {alive}"
+        finally:
+            # sudo passes the signal on to the program it runs
+            subprocess.run(["sudo", "-n", "kill", str(root.pid)], capture_output=True)
+            root.wait(5)
+            for w in xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split():
+                close_window(w)
+
+    @test("File Locksmith", "a program whose program file was deleted (an app updated while it runs) is listed, and End task ends it")
+    def _():
+        folder = tempfile.mkdtemp(prefix="archtoys-locksmith-")
+        tool = os.path.join(tempfile.mkdtemp(prefix="archtoys-tool-"), "mytool")
+        shutil.copy(shutil.which("sleep"), tool)
+        holder = subprocess.Popen([tool, "600"], cwd=folder)
+        time.sleep(0.3)
+        os.remove(tool)
+        try:
+            subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
+            win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
+            if not win:
+                return False, "no window: " + app.output()[-300:]
+            if not settled(win[0]):
+                return False, "its window was never drawn " + app.output()[-300:]
+            xdo("windowfocus", "--sync", win[0])
+            xdo("mousemove", "--window", win[0], *LS["end"])
+            xdo("click", 1)
+            ended = wait_for(lambda: holder.poll() is not None, 4)
+            return bool(ended), "ended" if ended else "still running " + app.output()[-300:]
+        finally:
+            holder.kill()
+            for w in xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split():
+                close_window(w)
+
+    @test("File Locksmith", "never ends the desktop's own programs: a gnome-shell using the folder has no End task")
+    def _():
+        folder = tempfile.mkdtemp(prefix="archtoys-locksmith-")
+        # sleep under gnome-shell's name, working in the folder
+        shell = os.path.join(tempfile.mkdtemp(prefix="archtoys-desktop-"), "gnome-shell")
+        shutil.copy(shutil.which("sleep"), shell)
+        desk = subprocess.Popen([shell, "600"], cwd=folder)
+        try:
+            subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
+            win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
+            if not win:
+                return False, "no window: " + app.output()[-300:]
+            if not settled(win[0]):
+                return False, "its window was never drawn"
+            xdo("windowfocus", "--sync", win[0])
+            # where End task would be, twice
+            for _ in range(2):
+                xdo("mousemove", "--window", win[0], *LS["end"])
+                xdo("click", 1)
+                time.sleep(0.3)
+            time.sleep(2)
+            return desk.poll() is None, "it kept running" if desk.poll() is None else "it was ended"
+        finally:
+            desk.kill()
+            for w in xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split():
+                close_window(w)
     app.quit()
     fake.terminate()
+
+
+# File Locksmith's window (1020 x 700), from ui/locksmith.slint: 32 around, the heading 26 px
+# and its line 15 px (58 high with IBM Plex's 1.3 a line), 22 under it, then the list: a row
+# 18 in, its button 40 high at the right, 20 from the list's edge
+LS = {
+    "end": (1020 - 32 - 20 - 50, 32 + 58 + 22 + 18 + 20),  # End task, then Force end, on the first row
+}
 
 
 # PowerRename's window (1180 x 760), from ui/rename.slint's layout: the left
