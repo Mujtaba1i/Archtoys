@@ -25,7 +25,8 @@ pub(crate) struct Start {
     pub logical: bool,
 }
 
-/// Corners in screenshot pixels, size in screen pixels (scaled when that's on).
+/// Corners in screenshot pixels (for drawing), the drag in window pixels (to pick it up as it
+/// was), size in screen pixels (scaled when that's on).
 #[derive(Clone, Copy, Debug)]
 struct Shape {
     i: usize,
@@ -33,6 +34,7 @@ struct Shape {
     y0: i32,
     x1: i32,
     y1: i32,
+    win: (f32, f32, f32, f32),
     size: Size,
 }
 
@@ -43,6 +45,18 @@ struct Reach {
     point: (i32, i32),
     edges: (i32, i32, i32, i32),
     size: Size,
+}
+
+/// A dragged box's size in screen pixels: on a monitor with its own screenshot, where the box
+/// is all on it (`own`), the box itself at the monitor's scale, rounded - rounding its own
+/// pixel rectangle outwards (right for a crop) would make the same box measure differently
+/// depending on where it sits; else its screenshot corners at `step`.
+fn box_size(own: bool, scale: f32, step: f32, (w, h): (f32, f32), (x0, y0, x1, y1): (i32, i32, i32, i32)) -> Size {
+    if own {
+        Size { w: (w * scale).round() as u32, h: (h * scale).round() as u32 }
+    } else {
+        Size { w: logic::screen_px(x1 - x0, step), h: logic::screen_px(y1 - y0, step) }
+    }
 }
 
 struct State {
@@ -333,14 +347,12 @@ impl State {
                 (y0, y1) = (y0.clamp(b.1, b.3 + 1), y1.clamp(b.1, b.3 + 1));
             }
             let step = layout.screens[i].step;
-            // on a monitor with its own screenshot the box is counted in its own pixels: the
-            // distance between its rounded shared corners is not its width
+            // on a monitor with its own screenshot the box is counted in its own pixels (and is
+            // kept as it was dragged); native_rect checks that the box is all on this monitor
             let own = !self.cross && s.native.borrow().get(i).and_then(|n| n.as_ref()).is_some();
-            let size = match layout.native_rect(i, x, y, w, h).filter(|_| own) {
-                Some((ax, ay, bx, by)) => Size { w: (bx - ax) as u32, h: (by - ay) as u32 },
-                None => Size { w: logic::screen_px(x1 - x0, step), h: logic::screen_px(y1 - y0, step) },
-            };
-            Shape { i, x0, y0, x1, y1, size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
+            let own = own && layout.native_rect(i, x, y, w, h).is_some();
+            let size = box_size(own, layout.screens[i].scale, step, (w, h), (x0, y0, x1, y1));
+            Shape { i, x0, y0, x1, y1, win: (x, y, w, h), size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
         };
         self.current.set(Some(shape));
         self.redraw(s);
@@ -358,12 +370,7 @@ impl State {
                     let (x1, y1) = layout.to_window(i, sh.x1 as f32, sh.y1 as f32);
                     sh.i == i && x >= x0 && x <= x1 && y >= y0 && y <= y1
                 })
-                .map(|n| {
-                    let sh = kept[n];
-                    let (x0, y0) = layout.to_window(i, sh.x0 as f32, sh.y0 as f32);
-                    let (x1, y1) = layout.to_window(i, sh.x1 as f32, sh.y1 as f32);
-                    (n, (x0, y0, x1 - x0, y1 - y0))
-                })
+                .map(|n| (n, kept[n].win))
         };
         let Some((n, (x, y, w, h))) = found else { return false };
         let shape = self.kept.borrow_mut().remove(n);
@@ -507,5 +514,24 @@ impl Toy for Measure {
 
     fn gave_up(&self, s: &Rc<Session>) {
         self.state.end(s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_measures_the_same_at_whole_and_fractional_positions() {
+        // a 10 px box on a 100 % monitor with its own screenshot: 10 px at whole and at
+        // fractional positions (its rounded shared corners differ, its size does not)
+        assert_eq!(box_size(true, 1.0, 1.25, (10.0, 10.0), (12, 12, 25, 25)).w, 10);
+        assert_eq!(box_size(true, 1.0, 1.25, (10.0, 10.0), (13, 13, 25, 25)).w, 10);
+        assert_eq!(box_size(true, 1.0, 1.25, (10.0, 10.0), (12, 12, 26, 26)).h, 10);
+        // a 150 % monitor: 15 of its pixels, and a fractional one rounds
+        assert_eq!(box_size(true, 1.5, 1.0, (10.0, 10.0), (0, 0, 15, 15)).w, 15);
+        assert_eq!(box_size(true, 1.5, 1.0, (1.5, 1.5), (0, 0, 2, 2)).w, 2);
+        // the shared screenshot: the corners at the step
+        assert_eq!(box_size(false, 1.0, 1.25, (10.0, 10.0), (2, 0, 10, 10)).w, logic::screen_px(8, 1.25));
     }
 }

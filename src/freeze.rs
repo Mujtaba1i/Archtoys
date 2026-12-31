@@ -232,22 +232,38 @@ impl Layout {
     /// the outer edge of the desktop.
     pub(crate) fn nudge(&self, (ix, iy): (i32, i32), dx: i32, dy: i32, img_w: u32, img_h: u32) -> Option<(i32, i32)> {
         let (i, _, _) = self.place(ix, iy)?;
-        let s = &self.screens[i];
         let (w, h) = self.pixels(i);
         // one of the monitor's own pixels over: a rounded share of the step can land on the same
         // pixel again or skip one when the step isn't a whole number
         let (px, py) = self.at(i, ix, iy);
         let (ax, ay) = (px + dx, py + dy);
-        let (nx, ny) = if ax >= 0 && ay >= 0 && ax < w as i32 && ay < h as i32 {
-            self.shared_pixel(i, ax, ay)
-        } else {
-            // off this monitor: one screen pixel in screenshot pixels, maybe onto the next one
-            (ix + (dx as f32 * s.step).round() as i32, iy + (dy as f32 * s.step).round() as i32)
-        };
-        if nx < 0 || ny < 0 || nx >= img_w as i32 || ny >= img_h as i32 {
-            return None;
+        if ax >= 0 && ay >= 0 && ax < w as i32 && ay < h as i32 {
+            let (nx, ny) = self.shared_pixel(i, ax, ay);
+            return self.place(nx, ny).map(|_| (nx, ny));
         }
-        self.place(nx, ny).map(|_| (nx, ny))
+        // Off this monitor: no step arithmetic here - a point sits in the middle of its own
+        // pixel, so the step rounded would reach this monitor again or skip the first pixel of
+        // the next one. Walk the screenshot in that direction to the first pixel on another
+        // monitor; a gap or the desktop's edge stops it.
+        let (sx, sy) = (dx.signum(), dy.signum());
+        let (mut nx, mut ny) = (ix, iy);
+        loop {
+            nx += sx;
+            ny += sy;
+            if nx < 0 || ny < 0 || nx >= img_w as i32 || ny >= img_h as i32 {
+                return None;
+            }
+            match self.place(nx, ny) {
+                None => return None,
+                Some((j, _, _)) if j != i => {
+                    // one screen pixel moved: whatever the step has left goes in the next
+                    // monitor's own pixels
+                    let (rx, ry) = (dx - sx, dy - sy);
+                    return if rx == 0 && ry == 0 { Some((nx, ny)) } else { self.nudge((nx, ny), rx, ry, img_w, img_h) };
+                }
+                Some(_) => {}
+            }
+        }
     }
 }
 
@@ -1001,9 +1017,11 @@ mod tests {
         assert_eq!(layout.place(edge.0, edge.1).map(|p| p.0), Some(0));
         let over = layout.nudge(edge, 1, 0, 6400, 2160).unwrap();
         assert_eq!(layout.place(over.0, over.1).map(|p| p.0), Some(1));
+        assert_eq!(layout.at(1, over.0, over.1), (0, 100));
         // and left goes back
         let back = layout.nudge(over, -1, 0, 6400, 2160).unwrap();
         assert_eq!(layout.place(back.0, back.1).map(|p| p.0), Some(0));
+        assert_eq!(layout.at(0, back.0, back.1), (2559, 200));
         // below the shorter left monitor is no screen: down stops at its bottom row
         let bottom = layout.pixel(0, 100.0, 719.9, 6400, 2160);
         assert_eq!(layout.nudge(bottom, 0, 1, 6400, 2160), None);
@@ -1141,6 +1159,38 @@ mod tests {
                 assert_eq!(layout.place(ix, iy).map(|p| p.0), Some(1), "place column {column} row {row}");
             }
         }
+    }
+
+    #[test]
+    fn an_arrow_key_onto_the_next_monitor_lands_on_its_first_pixel() {
+        // 100 % monitor left of a 200 % one: from the last column, one right is the next
+        // monitor's first column (not its second), and one left is the last column again
+        let rects = [r(0.0, 0.0, 1920.0, 1080.0), r(1920.0, 0.0, 1280.0, 720.0)];
+        let f = fit(&rects, 6400, 2160).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.0, 2.0]);
+        let last = layout.pixel(0, 1919.5, 500.5, 6400, 2160);
+        assert_eq!(layout.at(0, last.0, last.1), (1919, 500));
+        let next = layout.nudge(last, 1, 0, 6400, 2160).unwrap();
+        assert_eq!(layout.place(next.0, next.1).map(|p| p.0), Some(1));
+        assert_eq!(layout.at(1, next.0, next.1).0, 0, "landed at {next:?}");
+        let back = layout.nudge(next, -1, 0, 6400, 2160).unwrap();
+        assert_eq!(layout.at(0, back.0, back.1), (1919, 500));
+    }
+
+    #[test]
+    fn an_arrow_key_off_a_fractional_step_monitor_reaches_the_next_one() {
+        // 100 % monitor beside a 1707-logical-pixel one at 150 % (a 5440 px shared screenshot):
+        // the step is 1.49986, rounds to 1, and would stay on this monitor
+        let rects = [r(0.0, 0.0, 1920.0, 1080.0), r(1920.0, 0.0, 1707.0, 1080.0)];
+        let f = fit(&rects, 5440, 1620).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.0, 1.5]);
+        let last = layout.pixel(0, 1919.5, 500.5, 5440, 1620);
+        assert_eq!(layout.at(0, last.0, last.1), (1919, 500));
+        let next = layout.nudge(last, 1, 0, 5440, 1620).unwrap();
+        assert_eq!(layout.place(next.0, next.1).map(|p| p.0), Some(1));
+        assert_eq!(layout.at(1, next.0, next.1).0, 0, "landed at {next:?}");
+        let back = layout.nudge(next, -1, 0, 5440, 1620).unwrap();
+        assert_eq!(layout.at(0, back.0, back.1), (1919, 500));
     }
 }
 
