@@ -39,6 +39,7 @@ The small jobs that need a separate app each on Linux, done by one native app wi
 | [**Awake**](https://github.com/Mujtaba1i/Archtoys/wiki/Awake) | Keep the computer from sleeping for as long as you choose | tray | All |
 | [**PowerRename**](https://github.com/Mujtaba1i/Archtoys/wiki/PowerRename) | Rename many files at once, with a live preview and Undo | right-click | Dolphin, Nautilus, Nemo, Thunar |
 | [**Image Resizer**](https://github.com/Mujtaba1i/Archtoys/wiki/Image-Resizer) | Resize, convert, rotate or shrink many pictures at once | right-click | Dolphin, Nautilus, Nemo, Thunar |
+| [**File Locksmith**](https://github.com/Mujtaba1i/Archtoys/wiki/File-Locksmith) | See which programs are using a file or folder, and end them | right-click | Dolphin, Nautilus, Nemo, Thunar |
 | [**Screenshot to clipboard**](https://github.com/Mujtaba1i/Archtoys/wiki/Micro-toys) | Drag over an area and it's copied as a picture, never saved | `Ctrl+Super+S` | All |
 
 <div align="center">
@@ -88,6 +89,10 @@ Color Picker, Text Extractor and Screen Ruler show the QR codes and barcodes on 
 Select files in your file manager and right-click **PowerRename**. Type what to find and what to put instead, and every new name shows in a preview as you type. **S.P.R** (Smart Pattern Recognition) suggests what the names share. Number files, change case, add the date a photo was taken. Names that would clash are never renamed over, and **Undo** puts everything back.
 
 <img src="docs/screenshots/PowerRename.png" alt="PowerRename: what to look for and what to put instead, with a preview of every new name">
+
+### File Locksmith
+
+A USB drive won't eject, or a file seems stuck? Right-click it, or the folder it's in, and pick **File Locksmith**. It lists every program of yours using it, the files each one has open, and **End task** to close one. If one won't close, **Force end** stops it after 5 seconds. Your desktop's own programs are listed but never ended, and when nothing is left the window closes by itself. Not in the Flatpak, whose sandbox can't see your other programs.
 
 ### Image Resizer
 
@@ -193,7 +198,10 @@ No telemetry, no accounts, no ads. Archtoys goes online only for these:
 
 Next:
 
+- [ ] **Always on Top**: pin any window above the others
+- [ ] **MediaMorph**: shrink, trim and convert videos, audio, PDFs and pictures
 - [ ] **Flathub**
+- [ ] **ZoomIt**: zoom into the screen and draw on it
 
 Which PowerToys feature do you miss most on Linux? [Open an issue](https://github.com/Mujtaba1i/Archtoys/issues) and say so.
 
