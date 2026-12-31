@@ -55,13 +55,15 @@ struct HelpGroup {
 }
 
 // The mockups' second button: Cancel, Save preset, Show in Files.
-component Plain inherits Rectangle {
+export component Plain inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <length> pad: 22px;
+    // File Locksmith's End task: 40
+    in property <length> tall: 44px;
     callback clicked;
     width: row.preferred-width + 2 * root.pad;
-    height: 44px;
+    height: root.tall;
     border-radius: 10px;
     background: touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.pick(#33343a, #dcdcd9) : Skin.pick(#2a2b30, #e6e6e3);
     border-width: 1px;
@@ -83,7 +85,7 @@ component Plain inherits Rectangle {
 
 // The main button: the accent, dark letters. `muted`: greyed but its
 // outline stays (a problem); `danger`: red (Shift held: rename anyway).
-component Main inherits Rectangle {
+export component Main inherits Rectangle {
     in property <string> text;
     in property <length> pad: 26px;
     in property <bool> muted;

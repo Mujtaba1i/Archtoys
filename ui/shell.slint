@@ -4,6 +4,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Skin, Switch, Keycaps, SectionLabel, ActionButton } from "common.slint";
 import { Awake, AwakeCup } from "awake.slint";
 import { Renamer } from "rename.slint";
+import { Locksmith } from "locksmith.slint";
 import { QRunner } from "qrunner.slint";
 import { Resizer } from "resize.slint";
 import { Updater } from "update.slint";
@@ -833,6 +834,16 @@ export component HomePage inherits Rectangle {
                         new: Renamer.is-new;
                         on: Renamer.on;
                         toggled(on) => { Renamer.toggled(on); }
+                    }
+                    MicroRow {
+                        details: root.details;
+                        title: "File Locksmith";
+                        subtitle: "See which programs are using a file or folder";
+                        no-hotkey: true;
+                        how: "Right-click";
+                        new: Locksmith.is-new;
+                        on: Locksmith.on;
+                        toggled(on) => { Locksmith.toggled(on); }
                     }
                 }
             }

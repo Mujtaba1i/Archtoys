@@ -46,6 +46,8 @@
     <ul>
       <li>Screenshot to clipboard: drag over an area and it is copied as a picture</li>
       <li>Image Resizer: resize and convert pictures from the file manager's right-click menu</li>
+      <li>PowerRename: rename many files at once, with a preview of every new name</li>
+      <li>File Locksmith: see which programs are using a file or folder, and end them (not in the Flatpak)</li>
     </ul>
     <p>
       Archtoys works offline. Text Extractor uses Tesseract and Image Resizer uses ImageMagick,

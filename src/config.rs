@@ -118,6 +118,8 @@ pub struct AppConfig {
     pub zones: crate::zones::Settings,
     /// PowerRename: on, its Settings, saved and recent searches, the last options
     pub rename: crate::rename::Settings,
+    /// File Locksmith: on, and Home's New tag
+    pub locksmith: crate::locksmith::Settings,
     /// QRunner: its Settings, the Create tab's choices, when ha.mr last answered
     pub qrunner: crate::qrunner::Settings,
     /// Captures leave the mouse pointer out where they can
@@ -216,6 +218,7 @@ impl Default for AppConfig {
             resize_presets: Vec::new(),
             resize_notify: true,
             rename: crate::rename::Settings::default(),
+            locksmith: crate::locksmith::Settings::default(),
             qrunner: crate::qrunner::Settings::default(),
             zones: crate::zones::Settings::default(),
             capture_no_cursor: true,
@@ -418,6 +421,7 @@ fn snapshot_config(ui: &AppWindow, history_store: &HistoryStore) -> AppConfig {
         resize_notify: ui.global::<crate::Resizer>().get_notify(),
         zones: crate::zones::settings(),
         rename: crate::rename::snapshot(ui),
+        locksmith: crate::locksmith::snapshot(ui),
         qrunner: crate::qrunner::settings(),
         capture_no_cursor: ui.global::<crate::Desktop>().get_no_cursor(),
         gnome_card_shown: crate::gnome::card_shown(),
@@ -490,6 +494,7 @@ pub fn apply_config(ui: &AppWindow, history_store: &HistoryStore, cfg: &AppConfi
     crate::resize::set_presets(cfg.resize_presets.clone());
     crate::zones::set_settings(cfg.zones.clone());
     crate::rename::apply(ui, &cfg.rename);
+    crate::locksmith::apply(ui, &cfg.locksmith);
     crate::qrunner::set_settings(cfg.qrunner.clone());
     ui.global::<crate::Resizer>().set_notify(cfg.resize_notify);
     ui.global::<crate::Desktop>().set_no_cursor(cfg.capture_no_cursor);
@@ -652,6 +657,7 @@ mod hunt_tests {
             r#"{"theme": "dark",
             "zones": {"on": true, "key": "Ctrl", "screens": {"DP-1": 1, "HDMI-1": -4},
                 "layouts": [{"name": "Mine", "root": "Zone", "space": 8}, {"name": 5, "root": "Zone"}, {"root": {"Split": 1}}]},
+            "locksmith": {"on": true, "used": "yes"},
             "rename": {"on": true, "remember_count": 7, "recent_searches": ["IMG", 9],
                 "presets": [{"name": "Trip", "search": "IMG_"}, 5, {"name": ["x"], "search": "kept"}]},
             "resize_presets": [{"name": "Web", "spec": {"format": "Webp"}}, {"name": "Bad", "spec": {"format": "Gif"}}],
@@ -664,6 +670,7 @@ mod hunt_tests {
         assert_eq!(cfg.zones.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
         assert_eq!(cfg.zones.screens.into_iter().collect::<Vec<_>>(), [("DP-1".to_string(), 1)]);
         assert!(cfg.rename.on);
+        assert!(cfg.locksmith.on && !cfg.locksmith.used);
         assert_eq!(cfg.rename.remember_count, 7);
         assert_eq!(cfg.rename.recent_searches, ["IMG"]);
         // a preset's bad name alone goes back to its default
