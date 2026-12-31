@@ -230,8 +230,13 @@ pub(crate) fn capture_screens() -> Vec<(String, crate::freeze::Screenshot)> {
     if !capture_possible() || capture_refused() {
         return vec![];
     }
+    let names = output_names();
+    if names.len() < 2 {
+        // one monitor: the shared screenshot is at its screen's pixels already
+        return vec![];
+    }
     let mut screens = Vec::new();
-    for name in output_names() {
+    for name in names {
         match capture_screen(&name) {
             Ok(shot) => screens.push((name, shot)),
             Err(err) if !capture_refused() => eprintln!("kwin screenshot: no own screenshot of {name} ({err})"),
@@ -242,7 +247,8 @@ pub(crate) fn capture_screens() -> Vec<(String, crate::freeze::Screenshot)> {
 }
 
 /// One output's own screenshot, at its screen's pixels (not the shared workspace screenshot's
-/// resampled ones), without the pointer. Blocking, like `capture_workspace`.
+/// resampled ones), with the pointer when the shared screenshot has it. Blocking, like
+/// `capture_workspace`.
 /// Mixed scaling: a workspace capture is rendered at the highest output scale, so a monitor
 /// whose scale is lower gets more pixels than its screen has.
 pub(crate) fn capture_screen(name: &str) -> Result<crate::freeze::Screenshot, String> {
@@ -263,10 +269,13 @@ pub(crate) fn capture_screen(name: &str) -> Result<crate::freeze::Screenshot, St
     let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
     let proxy = Proxy::new(&conn, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2")
         .map_err(|err| format!("KWin screenshot: {err}"))?;
+    // the pointer as the shared screenshot shows it: hidden when "hide the mouse pointer" is
+    // on, shown when that screenshot comes from the portal instead
+    let include_cursor = !crate::picker::NO_CURSOR.load(Ordering::Relaxed);
     // as in the shared screenshot (taken with this, before the frozen screen's windows go up):
     // the caller's own windows stay in it (issue #54)
     let options: HashMap<&str, Value> = HashMap::from([
-        ("include-cursor", Value::from(false)),
+        ("include-cursor", Value::from(include_cursor)),
         ("native-resolution", Value::from(true)),
         ("hide-caller-windows", Value::from(false)),
     ]);

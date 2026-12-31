@@ -182,7 +182,9 @@ fn crop(s: &Session, i: usize, x: f32, y: f32, w: f32, h: f32) -> Option<Crop> {
             return Some(Crop { rgba, w: cw, h: ch, at: At { x, y, unit: layout.screens[i].step } });
         }
     }
-    let ((gx0, gy0), (gx1, gy1)) = s.pixel(i, x, y).zip(s.pixel(i, x + w, y + h))?;
+    // the rectangle's corners: they can lie on or past this monitor's edge (only the screenshot clamps)
+    let (gx0, gy0) = layout.corner(i, x, y, s.shot.width, s.shot.height);
+    let (gx1, gy1) = layout.corner(i, x + w, y + h, s.shot.width, s.shot.height);
     let (cw, ch) = ((gx1 - gx0).max(1) as u32, (gy1 - gy0).max(1) as u32);
     let mut rgba = vec![0u8; (cw * ch * 4) as usize];
     for row in 0..ch {

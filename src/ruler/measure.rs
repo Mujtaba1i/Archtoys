@@ -319,17 +319,27 @@ impl State {
 
     /// Logical pixels. Without `cross` a drag stops at its screen's edge.
     fn drag(&self, s: &Session, i: usize, x: f32, y: f32, w: f32, h: f32) {
-        let (Some((mut x0, mut y0)), Some((mut x1, mut y1))) = (s.pixel(i, x, y), s.pixel(i, x + w, y + h)) else { return };
         let shape = {
             let layout = s.layout.borrow();
             let Some(layout) = layout.as_ref() else { return };
+            let (shot_w, shot_h) = (s.shot.width, s.shot.height);
+            // the box's corners in the screenshot: with `cross` they can lie past this monitor's
+            // edge, on the monitor beside it
+            let (mut x0, mut y0) = layout.corner(i, x, y, shot_w, shot_h);
+            let (mut x1, mut y1) = layout.corner(i, x + w, y + h, shot_w, shot_h);
             if !self.cross {
-                let b = layout.bounds(i, s.shot.width, s.shot.height);
+                let b = layout.bounds(i, shot_w, shot_h);
                 (x0, x1) = (x0.clamp(b.0, b.2 + 1), x1.clamp(b.0, b.2 + 1));
                 (y0, y1) = (y0.clamp(b.1, b.3 + 1), y1.clamp(b.1, b.3 + 1));
             }
             let step = layout.screens[i].step;
-            let size = Size { w: logic::screen_px(x1 - x0, step), h: logic::screen_px(y1 - y0, step) };
+            // on a monitor with its own screenshot the box is counted in its own pixels: the
+            // distance between its rounded shared corners is not its width
+            let own = !self.cross && s.native.borrow().get(i).and_then(|n| n.as_ref()).is_some();
+            let size = match layout.native_rect(i, x, y, w, h).filter(|_| own) {
+                Some((ax, ay, bx, by)) => Size { w: (bx - ax) as u32, h: (by - ay) as u32 },
+                None => Size { w: logic::screen_px(x1 - x0, step), h: logic::screen_px(y1 - y0, step) },
+            };
             Shape { i, x0, y0, x1, y1, size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
         };
         self.current.set(Some(shape));

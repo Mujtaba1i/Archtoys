@@ -60,17 +60,14 @@ fn fit(rects: &[Rect], img_w: u32, img_h: u32) -> Option<Fit> {
 }
 
 /// One monitor: its window, its place, layout units per logical pixel of the
-/// window, its window scale, how many screenshot pixels one of its screen pixels is (`step`;
-/// not a whole number when the monitors have different scales), and where its part of the
-/// screenshot starts.
+/// window, its window scale, and how many screenshot pixels one of its screen pixels is (`step`;
+/// not a whole number when the monitors have different scales).
 pub(crate) struct Screen {
     pub(crate) rect: Rect,
     pub(crate) unit: f32,
     /// the window's scale factor (1.0 at 100 %, 1.25 at 125 %)
     pub(crate) scale: f32,
     pub(crate) step: f32,
-    /// this monitor's top-left in the shared screenshot, in screenshot pixels
-    pub(crate) clip: (i32, i32),
 }
 
 pub(crate) struct Layout {
@@ -94,30 +91,46 @@ impl Layout {
                 // screenshot pixels per screen pixel. Rounding it to 1 made every size measured
                 // on it 22.5 % too big.
                 step: (fit.sx * unit / scale.max(0.1)).max(0.01),
-                clip: (((rect.x - fit.x) * fit.sx).round() as i32, ((rect.y - fit.y) * fit.sy).round() as i32),
             })
             .collect();
         let top_scale = scales.iter().copied().fold(0.0f32, f32::max);
         Self { fit, screens, top_scale }
     }
 
-    /// A point in monitor `i`'s window (logical pixels) → screenshot pixel.
+    /// A point in monitor `i`'s window (logical pixels) → screenshot pixel for the pointer. On
+    /// a monitor below the top scale that is the shared pixel in the middle of its own pixel
+    /// (see `shared_pixel`), clamped to monitor `i`; a rectangle's corner can lie past its edge
+    /// and uses `corner`.
     pub(crate) fn pixel(&self, i: usize, x: f32, y: f32, img_w: u32, img_h: u32) -> (i32, i32) {
         let s = &self.screens[i];
         if s.scale < self.top_scale {
             // This monitor has more screenshot pixels than its screen has: rounding the shared
             // position down and up again picks the pixel left of or above the pointer's (one
             // shared pixel can hold parts of two screen pixels). Its own pixel first, then the
-            // first of its shared pixels.
+            // shared pixel whose middle is in it.
             let (nx, ny) = self.native_pixel(i, x, y);
             let (ix, iy) = self.shared_pixel(i, nx, ny);
             return (ix.clamp(0, img_w as i32 - 1), iy.clamp(0, img_h as i32 - 1));
         }
+        self.corner(i, x, y, img_w, img_h)
+    }
+
+    /// A rectangle's corner at a point in monitor `i`'s window (logical pixels): the shared
+    /// screenshot pixel there, clamped only to the screenshot - a corner may lie on or past the
+    /// monitor's edge, on the monitor beside it.
+    pub(crate) fn corner(&self, i: usize, x: f32, y: f32, img_w: u32, img_h: u32) -> (i32, i32) {
+        let s = &self.screens[i];
         let gx = s.rect.x + x * s.unit;
         let gy = s.rect.y + y * s.unit;
         let ix = ((gx - self.fit.x) * self.fit.sx).floor() as i32;
         let iy = ((gy - self.fit.y) * self.fit.sy).floor() as i32;
         (ix.clamp(0, img_w as i32 - 1), iy.clamp(0, img_h as i32 - 1))
+    }
+
+    /// Monitor `i`'s top-left in the shared screenshot, not rounded: where its own pixels start.
+    fn origin(&self, i: usize) -> (f32, f32) {
+        let s = &self.screens[i];
+        ((s.rect.x - self.fit.x) * self.fit.sx, (s.rect.y - self.fit.y) * self.fit.sy)
     }
 
     /// The monitor's own pixel at a point in its window (logical pixels).
@@ -129,18 +142,20 @@ impl Layout {
         (nx.clamp(0, w as i32 - 1), ny.clamp(0, h as i32 - 1))
     }
 
-    /// The screenshot pixel that stands for one of monitor `i`'s own pixels: the first of its
-    /// shared pixels, so that `at` gives the own pixel back (ceil(p * step) / step is in
-    /// [p, p + 1) for a step of at least 1).
+    /// The shared screenshot pixel whose middle is in one of monitor `i`'s own pixels. With
+    /// `at`, which also goes by the shared pixel's middle, the two round-trip at any fractional
+    /// step (ceil(n * step) / step can come out a hair under n in f32, and pick the column left).
     pub(crate) fn shared_pixel(&self, i: usize, nx: i32, ny: i32) -> (i32, i32) {
         let s = &self.screens[i];
-        (s.clip.0 + (nx as f32 * s.step).ceil() as i32, s.clip.1 + (ny as f32 * s.step).ceil() as i32)
+        let (ox, oy) = self.origin(i);
+        ((ox + (nx as f32 + 0.5) * s.step).floor() as i32, (oy + (ny as f32 + 0.5) * s.step).floor() as i32)
     }
 
     /// Where monitor `i`'s own pixel (nx, ny) starts in the shared screenshot (no rounding).
     pub(crate) fn native_to_shared(&self, i: usize, nx: i32, ny: i32) -> (f32, f32) {
         let s = &self.screens[i];
-        ((s.rect.x - self.fit.x) * self.fit.sx + nx as f32 * s.step, (s.rect.y - self.fit.y) * self.fit.sy + ny as f32 * s.step)
+        let (ox, oy) = self.origin(i);
+        (ox + nx as f32 * s.step, oy + ny as f32 * s.step)
     }
 
     /// The monitor's own pixels under a rectangle in its window (logical pixels): its left and
@@ -168,13 +183,16 @@ impl Layout {
         (px(s.rect.w, self.fit.sx), px(s.rect.h, self.fit.sy))
     }
 
-    /// A screenshot pixel → monitor `i`'s own pixel (its screen pixels): the screenshot can have
-    /// more pixels than the screen when this monitor's scale is below the highest one.
+    /// A screenshot pixel → monitor `i`'s own pixel (its screen pixels), by where the shared
+    /// pixel's middle is: the screenshot can have more pixels than the screen when this
+    /// monitor's scale is below the highest one. `shared_pixel` picks the shared pixels this
+    /// gives back exactly.
     pub(crate) fn at(&self, i: usize, ix: i32, iy: i32) -> (i32, i32) {
         let s = &self.screens[i];
         let (w, h) = self.pixels(i);
-        let x = (((ix - s.clip.0) as f32 / s.step).floor() as i32).clamp(0, (w as i32 - 1).max(0));
-        let y = (((iy - s.clip.1) as f32 / s.step).floor() as i32).clamp(0, (h as i32 - 1).max(0));
+        let (ox, oy) = self.origin(i);
+        let x = (((ix as f32 + 0.5 - ox) / s.step).floor() as i32).clamp(0, (w as i32 - 1).max(0));
+        let y = (((iy as f32 + 0.5 - oy) / s.step).floor() as i32).clamp(0, (h as i32 - 1).max(0));
         (x, y)
     }
 
@@ -965,8 +983,9 @@ mod tests {
         let rects = [r(0.0, 0.0, 1280.0, 720.0), r(1280.0, 0.0, 1920.0, 1080.0)];
         let f = fit(&rects, 6400, 2160).unwrap();
         let layout = Layout::new(f, &rects, &[1.0, 1.0], &[2.0, 1.0]);
-        // the right monitor's top-left pixel
-        assert_eq!(layout.pixel(1, 0.0, 0.0, 6400, 2160), (2560, 0));
+        // the shared screenshot pixel in the right monitor's first pixel
+        assert_eq!(layout.pixel(1, 0.0, 0.0, 6400, 2160), (2561, 1));
+        assert_eq!(layout.place(2561, 1).map(|p| p.0), Some(1));
         assert_eq!(layout.place(2560, 0).map(|p| p.0), Some(1));
         // one screen pixel is 1 screenshot pixel on the 200% monitor, 2 on the 100% one
         assert_eq!(layout.screens[0].step, 1.0);
@@ -991,9 +1010,11 @@ mod tests {
         // the outer edges stop too
         assert_eq!(layout.nudge((0, 0), -1, 0, 6400, 2160), None);
         assert_eq!(layout.nudge((6399, 2159), 1, 0, 6400, 2160), None);
-        // the window-local point of a pixel round-trips
+        // the window-local point of a pixel gives a screenshot pixel inside that pixel
         let (i, x, y) = layout.place(4000, 1000).unwrap();
-        assert_eq!(layout.pixel(i, x, y, 6400, 2160), (4000, 1000));
+        let (px, py) = layout.pixel(i, x, y, 6400, 2160);
+        assert_eq!(layout.at(i, px, py), (720, 500));
+        assert_eq!(layout.place(px, py).map(|p| p.0), Some(1));
     }
 
     #[test]
@@ -1050,8 +1071,7 @@ mod tests {
         assert_eq!(layout.at(1, 2048, 0), (0, 0));
         assert_eq!(layout.at(1, 2048 + 150, 150), (122, 122));
         assert_eq!(layout.at(2, 4400 + 150, 0), (122, 0));
-        // the panels' clips: the second monitor's part starts after the 2048 pixels of the first
-        assert_eq!(layout.screens[1].clip, (2048, 0));
+        // the second monitor's part starts after the 2048 pixels of the first
         assert_eq!(layout.bounds(1, 6752, 1323), (2048, 0, 4399, 1322));
         // the arrow keys step one of the monitor's own pixels: the point is in column 10, one
         // right is in column 11
@@ -1065,7 +1085,7 @@ mod tests {
     fn every_native_column_round_trips_at_fractional_scales() {
         // on a 100 % monitor beside a panel at `top`: wherever the pointer is in a column, the
         // screenshot pixel `pixel` gives is one `at` maps back to that column (not its neighbour)
-        for top in [1.225f32, 1.25, 1.5] {
+        for top in [1.2f32, 1.225, 1.25, 1.5] {
             let rects = [r(0.0, 0.0, 1280.0, 800.0), r(1280.0, 0.0, 1920.0, 1080.0)];
             let (img_w, img_h) = ((3200.0 * top).round() as u32, (1080.0 * top).round() as u32);
             let f = fit(&rects, img_w, img_h).unwrap();
@@ -1087,7 +1107,7 @@ mod tests {
 
     #[test]
     fn an_arrow_key_moves_one_native_pixel_beside_a_fractional_scale() {
-        for top in [1.225f32, 1.25, 1.5] {
+        for top in [1.2f32, 1.225, 1.25, 1.5] {
             let rects = [r(0.0, 0.0, 1280.0, 800.0), r(1280.0, 0.0, 1920.0, 1080.0)];
             let (img_w, img_h) = ((3200.0 * top).round() as u32, (1080.0 * top).round() as u32);
             let f = fit(&rects, img_w, img_h).unwrap();
@@ -1101,6 +1121,24 @@ mod tests {
                 assert_eq!(layout.at(1, left.0, left.1), (column - 1, 100), "left from {column} beside {top}");
                 let down = layout.nudge(here, 0, 1, img_w, img_h).unwrap();
                 assert_eq!(layout.at(1, down.0, down.1), (column, 101), "down from {column} beside {top}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_pixels_stay_on_their_monitor_when_the_shared_width_is_rounded() {
+        // a 1920 px 100 % monitor beside a 1567-logical-pixel panel at 122.5 %: the shared
+        // screenshot is 4272 px wide (3487 * 1.225 = 4271.6, rounded up), so the step comes out a
+        // little over 1.225. The last column and row must still be the monitor's own.
+        let rects = [r(0.0, 0.0, 1567.0, 1080.0), r(1567.0, 0.0, 1920.0, 1080.0)];
+        let f = fit(&rects, 4272, 1323).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.225, 1.0]);
+        assert_eq!(layout.pixels(1), (1920, 1080));
+        for column in (0..1920).step_by(97).chain([1918, 1919]) {
+            for row in [0, 500, 1079] {
+                let (ix, iy) = layout.pixel(1, column as f32 + 0.5, row as f32 + 0.5, 4272, 1323);
+                assert_eq!(layout.at(1, ix, iy), (column, row), "column {column} row {row}");
+                assert_eq!(layout.place(ix, iy).map(|p| p.0), Some(1), "place column {column} row {row}");
             }
         }
     }
