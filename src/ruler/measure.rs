@@ -75,7 +75,7 @@ struct Measure {
 }
 
 /// UI thread only.
-pub(crate) fn show(ui_weak: slint::Weak<crate::AppWindow>, shot: freeze::Screenshot, start: Start, aside: Aside) {
+pub(crate) fn show(ui_weak: slint::Weak<crate::AppWindow>, shot: freeze::Captured, start: Start, aside: Aside) {
     let (r, g, b) = start.line;
     let state = Rc::new(State {
         mode: Cell::new(start.mode),
@@ -176,8 +176,17 @@ impl State {
             };
             let step = layout.screens[i].step;
             let (l, r, t, b) = edges;
-            // shortcut: across screens with different scaling, the size uses this screen's scale
-            let size = Size { w: logic::screen_px(r - l + 1, step), h: logic::screen_px(b - t + 1, step) };
+            // the monitor's own screenshot repeats its pixels across a share of the screenshot
+            // pixels: count the edges in its own pixels
+            let native = !self.cross && s.native.borrow().get(i).and_then(|n| n.as_ref()).is_some();
+            let size = if native {
+                let (lx, ty) = layout.at(i, l, t);
+                let (rx, by) = layout.at(i, r, b);
+                Size { w: (rx - lx + 1) as u32, h: (by - ty + 1) as u32 }
+            } else {
+                // shortcut: across screens with different scaling, the size uses this screen's scale
+                Size { w: logic::screen_px(r - l + 1, step), h: logic::screen_px(b - t + 1, step) }
+            };
             Reach { i, point, edges, size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
         };
         self.reach.set(Some(reach));

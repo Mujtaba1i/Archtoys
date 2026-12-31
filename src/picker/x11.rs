@@ -485,7 +485,7 @@ pub(super) fn start_freeze(ui_weak: slint::Weak<AppWindow>, history_store: Histo
         if hid_window {
             thread::sleep(Duration::from_millis(250));
         }
-        let shot = capture_screen();
+        let shot = capture_screen().map(crate::freeze::Captured::whole);
         let _ = slint::invoke_from_event_loop(move || match shot {
             Ok(shot) => {
                 let (ui2, history2) = (ui_weak.clone(), history_store.clone());

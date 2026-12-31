@@ -123,12 +123,15 @@ pub(crate) fn on_wayland() -> bool {
     detect_session_type() == SessionType::Wayland
 }
 
-/// Every monitor. Blocking: call it off the UI thread.
-pub(crate) fn take_screenshot(wayland: bool) -> Result<crate::freeze::Screenshot, String> {
+/// Every monitor. Blocking: call it off the UI thread, and before the frozen screen's windows
+/// go up: on KDE Plasma each monitor's own screenshot is taken with the shared one, while the
+/// desktop is still uncovered.
+pub(crate) fn take_screenshot(wayland: bool) -> Result<crate::freeze::Captured, String> {
     if wayland {
-        wayland::screenshot()
+        let shot = wayland::screenshot()?;
+        Ok(crate::freeze::Captured { shot, screens: crate::kwin::capture_screens() })
     } else {
-        x11::capture_screen()
+        x11::capture_screen().map(crate::freeze::Captured::whole)
     }
 }
 

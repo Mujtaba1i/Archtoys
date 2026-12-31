@@ -5,7 +5,7 @@
 use super::{center_rgb, finish_picker, magnifier_image, preview_text, show_hover, PickOutcome, PickerContext, MAGNIFIER_RADIUS};
 use crate::color::Rgb;
 use crate::config::HistoryStore;
-use crate::freeze::{self, Screenshot, Session, Toy};
+use crate::freeze::{self, Session, Toy};
 use crate::{AppWindow, FreezePickerWindow};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{Color, ComponentHandle};
@@ -34,7 +34,7 @@ pub(crate) fn show(
     ui_weak: slint::Weak<AppWindow>,
     history_store: HistoryStore,
     context: PickerContext,
-    shot: Screenshot,
+    shot: freeze::Captured,
     fallback: Box<dyn FnOnce()>,
 ) {
     let toy = Rc::new(ColorPick { history_store, context, point: Cell::new(None), shown_on: Cell::new(None), marker: Cell::new(false) });

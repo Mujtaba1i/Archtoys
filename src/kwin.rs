@@ -208,6 +208,39 @@ pub(crate) fn capture_refused() -> bool {
     CAPTURE_REFUSED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The outputs KWin has, by its names: the DRM connectors (eDP-1, HDMI-A-1, DP-1).
+fn output_names() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir("/sys/class/drm")
+        .map(|dir| {
+            dir.filter_map(|entry| entry.ok().map(|e| e.path()))
+                .filter(|path| std::fs::read_to_string(path.join("status")).is_ok_and(|s| s.trim() == "connected"))
+                .filter_map(|path| path.file_name()?.to_str()?.split_once('-').map(|(_, name)| name.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Each output's own screenshot, at its screen's pixels: for monitors below the highest scale.
+/// Blocking; call it before the frozen screen's windows go up (so they are in it as in the
+/// shared screenshot, and it is the same moment). Empty when KWin can't give one.
+pub(crate) fn capture_screens() -> Vec<(String, crate::freeze::Screenshot)> {
+    if !capture_possible() || capture_refused() {
+        return vec![];
+    }
+    let mut screens = Vec::new();
+    for name in output_names() {
+        match capture_screen(&name) {
+            Ok(shot) => screens.push((name, shot)),
+            Err(err) if !capture_refused() => eprintln!("kwin screenshot: no own screenshot of {name} ({err})"),
+            Err(_) => {}
+        }
+    }
+    screens
+}
+
 /// One output's own screenshot, at its screen's pixels (not the shared workspace screenshot's
 /// resampled ones), without the pointer. Blocking, like `capture_workspace`.
 /// Mixed scaling: a workspace capture is rendered at the highest output scale, so a monitor
@@ -230,12 +263,12 @@ pub(crate) fn capture_screen(name: &str) -> Result<crate::freeze::Screenshot, St
     let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
     let proxy = Proxy::new(&conn, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2")
         .map_err(|err| format!("KWin screenshot: {err}"))?;
+    // as in the shared screenshot (taken with this, before the frozen screen's windows go up):
+    // the caller's own windows stay in it (issue #54)
     let options: HashMap<&str, Value> = HashMap::from([
         ("include-cursor", Value::from(false)),
         ("native-resolution", Value::from(true)),
-        // the frozen screen's own windows are already covering the monitors: leave them out,
-        // or this captures them (black, until they have their picture) instead of the desktop
-        ("hide-caller-windows", Value::from(true)),
+        ("hide-caller-windows", Value::from(false)),
     ]);
     let reply: Result<HashMap<String, OwnedValue>, zbus::Error> =
         proxy.call("CaptureScreen", &(name, options, Fd::from(std::os::fd::AsFd::as_fd(&writer))));
