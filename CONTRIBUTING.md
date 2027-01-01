@@ -2,6 +2,8 @@
 
 Thank you for helping. Bug reports, ideas and pull requests are all welcome. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
+When your pull request is merged, the next release thanks you by name in its release notes and in [SUPPORTERS.md](SUPPORTERS.md).
+
 ## Reporting a problem
 
 The easiest way is **Settings → Report a problem** in the app. It opens a new GitHub issue with your version, distribution, desktop, screens and the picker and hotkey methods already filled in, so you only describe what went wrong. It never includes file paths, user names, colors or your history.

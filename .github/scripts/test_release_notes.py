@@ -61,7 +61,16 @@ class ReleaseNotes(unittest.TestCase):
         merges = ("Merge pull request #66 from Mujtaba1i/dependabot/cargo/rust-libraries\x1fBump: things\x1e"
                   "Merge pull request #70 from sara/docs\x1f\nFIX: a typo in the wiki\n\x1e"
                   "Merge branch 'main'\x1f\x1e")
-        self.assertEqual(release_notes.pull_requests(merges), ["#70 a typo in the wiki (by sara)"])
+        self.assertEqual(release_notes.pull_requests(merges, owner="Mujtaba1i"),
+                         ["#70 a typo in the wiki, by @sara. Thank you!"])
+
+    def test_the_owners_own_pull_requests_thank_nobody(self):
+        merges = "Merge pull request #82 from Mujtaba1i/color-names-update\x1fFEATURE (Color Picker): names\x1e"
+        self.assertEqual(release_notes.pull_requests(merges, owner="mujtaba1i"), ["#82 Color Picker: names"])
+
+    def test_the_contributor_actions_commits_are_left_out(self):
+        changes, _ = release_notes.split(["bot\tAdd contributor: sara", "me\tFIX: a bug"])
+        self.assertEqual(changes, ["FIX: a bug"])
 
 
 if __name__ == "__main__":

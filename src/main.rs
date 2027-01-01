@@ -57,9 +57,9 @@ fn command_line(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
     args.map(|a| a.to_string_lossy().into_owned()).collect()
 }
 
-/// Flags before the `--resize`/`--rename` file list (a file named --update there is a file).
+/// Flags before the `--resize`/`--rename`/`--locksmith` file list (a file named --update there is a file).
 fn flags(args: &[String]) -> &[String] {
-    &args[..args.iter().position(|a| a == "--resize" || a == "--rename").unwrap_or(args.len())]
+    &args[..args.iter().position(|a| a == "--resize" || a == "--rename" || a == "--locksmith").unwrap_or(args.len())]
 }
 
 /// Paths made absolute here, as the running copy has another working folder.
@@ -68,6 +68,7 @@ fn menu_job(args: &[String], cwd: &std::path::Path) -> Option<(String, Vec<Strin
     let i = flags(args).len();
     let (action, files) = match args.get(i)?.as_str() {
         "--resize" => (args.get(i + 1)?.clone(), &args[i + 2..]),
+        "--locksmith" => ("locksmith".to_string(), &args[i + 1..]),
         _ => ("rename".to_string(), &args[i + 1..]),
     };
     let full = |f: &String| {
@@ -110,6 +111,8 @@ mod args_tests {
         assert_eq!(menu_job(&args(&["archtoys", "--resize", "r50", "/p/a.png"]), std::path::Path::new("/n")).unwrap().0, "r50");
         assert_eq!(menu_job(&args(&["archtoys", "--resize"]), std::path::Path::new("/n")), None);
         assert_eq!(menu_job(&args(&["archtoys", "--pick"]), std::path::Path::new("/n")), None);
+        let (action, files) = menu_job(&args(&["archtoys", "--locksmith", "a b.txt", "--rename"]), std::path::Path::new("/n")).unwrap();
+        assert_eq!((action.as_str(), files), ("locksmith", args(&["/n/a b.txt", "/n/--rename"])));
     }
 
     #[test]
@@ -125,6 +128,7 @@ mod args_tests {
 }
 mod kwin;
 mod launch;
+mod locksmith;
 mod name_index;
 mod names;
 mod ocr;
@@ -498,6 +502,13 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         rename::refresh_menus();
         let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
+        locksmith::install(&ui, move || {
+            if let Some(ui) = save_ui.upgrade() {
+                persist_config(&ui, &save_history);
+            }
+        });
+        locksmith::refresh_menus();
+        let (save_ui, save_history) = (ui_handle.clone(), history_store.clone());
         awake::install(&ui, move || {
             if let Some(ui) = save_ui.upgrade() {
                 persist_config(&ui, &save_history);
@@ -635,6 +646,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = ui_weak.lock().unwrap().upgrade_in_event_loop(move |_ui| {
                 if action == "rename" {
                     rename::start(files)
+                } else if action == "locksmith" {
+                    locksmith::start(files)
                 } else {
                     resize::start(&action, files)
                 }

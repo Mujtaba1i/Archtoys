@@ -1,0 +1,265 @@
+// File Locksmith (v1.3.5), a Micro-toy from the file manager's right-click menu: which of
+// your programs use the selected files and folders, and End task. Rust (src/locksmith/)
+// looks through /proc. Mockups 01 to 04 (Archtoys File Locksmith mockups), their dark values.
+import { Skin } from "common.slint";
+import { Plain, Main } from "rename.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// Home's switch (the main window's copy).
+export global Locksmith {
+    in-out property <bool> on;
+    // Home's New tag: until it's first used, or 7 days after the update
+    in-out property <bool> is-new;
+    callback toggled(bool);
+}
+
+export struct LockRow {
+    // "V" for VLC media player: its tile
+    letter: string,
+    name: string,
+    pid: int,
+    // "Has 2 files open", or why Force end is offered (the amber line)
+    what: string,
+    // what it uses, one a line
+    files: string,
+    // End task was asked: waiting for it to close
+    ending: bool,
+    // it didn't close: Force end
+    stuck: bool,
+    // the desktop runs on it: no End task
+    kept: bool,
+}
+
+export component LocksmithWindow inherits Window {
+    title: "File Locksmith";
+    icon: @image-url("../packaging/archtoys-64.png");
+    preferred-width: 1020px;
+    preferred-height: 700px;
+    min-width: 720px;
+    min-height: 480px;
+    background: Skin.nav-bg;
+    default-font-family: Skin.sans;
+    // "3 programs are using Holiday 2026"
+    in property <string> heading;
+    // "A folder on KINGSTON, /run/media/sam/KINGSTON/Holiday 2026"
+    in property <string> line;
+    in property <[LockRow]> rows;
+    // nothing uses it: the check, What was checked, Done fills and the window closes
+    in property <bool> empty;
+    // nothing to check: what was selected isn't there anymore (no check mark then)
+    in property <bool> missing;
+    in property <string> checked;
+    // the first look is still running
+    in property <bool> busy;
+    // Done's fill: true starts the 5 seconds (Rust closes the window at the end)
+    in property <bool> counting;
+    // "Closes after 5s", then 4s, 3s...
+    in property <int> seconds-left: 5;
+    callback refresh();
+    callback end(int);
+    callback force(int);
+    callback dismiss();
+
+    // Esc and F5 from the start: the keys go here when the window opens
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.dismiss(); return accept; }
+            if event.text == Key.F5 { root.refresh(); return accept; }
+            reject
+        }
+    }
+    VerticalLayout {
+        padding: 32px;
+        spacing: 22px;
+        HorizontalLayout {
+            spacing: 16px;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 26px;
+                background: root.empty && !root.missing ? Skin.aurora-accent : Skin.aurora-accent.with-alpha(0.14);
+                Image {
+                    source: root.empty && !root.missing ? @image-url("check.svg") : @image-url("lock.svg");
+                    width: 26px;
+                    height: 26px;
+                    colorize: root.empty && !root.missing ? Skin.aurora-ink : Skin.aurora-accent;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+                Text { text: root.heading; color: Skin.text-main; font-size: 26px; font-weight: 500; overflow: elide; }
+                if root.line != "" : Text { text: root.line; color: Skin.text-muted; font-size: 15px; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Plain { text: "Refresh"; icon: @image-url("refresh.svg"); pad: 18px; clicked => { root.refresh(); } }
+            }
+        }
+        if !root.empty && root.rows.length > 0 : Rectangle {
+            border-radius: 12px;
+            background: Skin.surface;
+            border-width: 1px;
+            border-color: Skin.border;
+            vertical-stretch: 1;
+            max-height: list.preferred-height + 2px;
+            clip: true;
+            ScrollView {
+                content-height: list.preferred-height;
+                content-width: self.visible-width;
+                list := VerticalLayout {
+                    width: parent.visible-width;
+                    for p[i] in root.rows : VerticalLayout {
+                        if i > 0 : Rectangle { height: 1px; background: Skin.pick(#ecedf00f, #16171a0f); }
+                        HorizontalLayout {
+                            padding-top: 18px;
+                            padding-bottom: 18px;
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 16px;
+                            alignment: stretch;
+                            VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    width: 44px;
+                                    height: 44px;
+                                    border-radius: 10px;
+                                    background: Skin.pick(#26272c, #ebebe8);
+                                    Text { text: p.letter; color: Skin.text-muted; font-size: 18px; font-weight: 600; }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Text { text: p.name; color: Skin.text-main; font-size: 17px; font-weight: 600; overflow: elide; }
+                                    Text { text: "PID " + p.pid; color: Skin.text-muted; font-size: 14px; vertical-alignment: bottom; }
+                                }
+                                Text { text: p.what; color: p.stuck ? #F5A524 : Skin.text-muted; font-size: 14px; wrap: word-wrap; }
+                                Text { text: p.files; color: Skin.icon-tint; font-family: Skin.mono; font-size: 14px; wrap: char-wrap; }
+                            }
+                            VerticalLayout {
+                                alignment: start;
+                                if p.stuck : Rectangle {
+                                    width: force-label.preferred-width + 36px;
+                                    height: 40px;
+                                    border-radius: 10px;
+                                    background: force-touch.has-hover ? #F5A524.darker(0.1) : #F5A524;
+                                    accessible-role: button;
+                                    accessible-label: "Force end " + p.name;
+                                    accessible-action-default => { root.force(i); }
+                                    force-label := Text { text: "Force end"; color: #121315; font-size: 15px; font-weight: 700; }
+                                    force-touch := TouchArea { mouse-cursor: pointer; clicked => { root.force(i); } }
+                                }
+                                if p.kept : Text {
+                                    height: 40px;
+                                    text: "Your desktop needs it";
+                                    color: Skin.text-muted;
+                                    font-size: 14px;
+                                    vertical-alignment: center;
+                                }
+                                if !p.kept && !p.stuck : Plain {
+                                    text: p.ending ? "Ending…" : "End task";
+                                    pad: 18px;
+                                    tall: 40px;
+                                    opacity: p.ending ? 0.6 : 1;
+                                    clicked => { if !p.ending { root.end(i); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !root.empty && !root.busy : Rectangle {
+            vertical-stretch: 0;
+            border-radius: 12px;
+            background: Skin.surface;
+            border-width: 1px;
+            border-color: Skin.border;
+            HorizontalLayout {
+                padding-top: 16px;
+                padding-bottom: 16px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 14px;
+                VerticalLayout {
+                    alignment: center;
+                    Image { source: @image-url("info.svg"); width: 22px; height: 22px; colorize: Skin.text-muted; }
+                }
+                Text {
+                    text: "Archtoys checks only your own programs. Other users’ and the system’s programs aren’t shown.";
+                    color: Skin.icon-tint;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        if root.empty : Rectangle {
+            vertical-stretch: 0;
+            border-radius: 12px;
+            background: Skin.surface;
+            border-width: 1px;
+            border-color: Skin.border;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                Text { text: "What was checked"; color: Skin.text-main; font-size: 16px; font-weight: 600; }
+                Text { text: root.checked; color: Skin.icon-tint; font-size: 15px; wrap: word-wrap; }
+            }
+        }
+        // the room left, under the list (which grows first, to its own height)
+        // a little stretch: the list takes the room first, up to its own height
+        Rectangle { vertical-stretch: 0.01; }
+        HorizontalLayout {
+            spacing: 16px;
+            if !root.empty : Text {
+                text: root.busy ? "" : "End task asks a program to close, and it may not ask to save. Save your work in it first.";
+                color: Skin.text-muted;
+                font-size: 14px;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.empty : Text {
+                text: "Closes after " + root.seconds-left + "s";
+                color: Skin.text-muted;
+                font-size: 14px;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                horizontal-stretch: 1;
+            }
+            if !root.empty : Main { text: "Close"; pad: 28px; clicked => { root.dismiss(); } }
+            // Done: starts empty and fills over 5 seconds (mockup 03)
+            if root.empty : Rectangle {
+                width: 120px;
+                height: 44px;
+                border-radius: 10px;
+                background: Skin.pick(#2a2b30, #e6e6e3);
+                border-width: 1px;
+                border-color: Skin.aurora-accent;
+                clip: true;
+                accessible-role: button;
+                accessible-label: "Done";
+                accessible-action-default => { root.dismiss(); }
+                Text { text: "Done"; color: Skin.text-main; font-size: 15px; font-weight: 700; }
+                Rectangle {
+                    x: 0;
+                    width: root.counting ? parent.width : 0;
+                    animate width { duration: 5000ms; easing: linear; }
+                    background: Skin.aurora-accent;
+                    clip: true;
+                    Text { x: 0; width: 120px; text: "Done"; color: Skin.aurora-ink; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { root.dismiss(); } }
+            }
+        }
+    }
+}

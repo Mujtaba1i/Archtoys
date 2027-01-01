@@ -6,9 +6,10 @@ plain "author<TAB>subject" lines:
   release_notes.py body        the same in sections, for the GitHub release (v1.0.2)
   release_notes.py technical   Dependabot's updates, for the folded panel
   release_notes.py prs         reads merge commits instead ("subject<US>body<RS>"):
-                               the pull requests people (not bots) made
-Left out: "Release vX" commits, "Add supporter: ..." commits (the
-SUPPORTERS.md Action) and empty subjects. Each subject once, in order.
+                               the pull requests people (not bots) made, each
+                               thanking its author (v1.3.5) unless it's the owner's
+Left out: "Release vX" commits, "Add supporter: ..." and "Add contributor: ..."
+commits (the SUPPORTERS.md Actions) and empty subjects. Each subject once, in order.
 
 A subject's section comes from how it starts (v1.0.2): "FEATURE (Area): ...",
 "FIX: ...", "BUG: ...", "CI: ...", "DOCS: ...", "DEPS: ...". The word goes, an
@@ -26,7 +27,7 @@ import re
 import sys
 
 UPDATE_BOTS = {"dependabot[bot]"}
-SKIP = re.compile(r"^(Release v[0-9]|Add supporter\b)")
+SKIP = re.compile(r"^(Release v[0-9]|Add supporter\b|Add contributor\b)")
 # the section of each starting word, and the order they're shown in
 KINDS = {
     "FEATURE": "Features", "FEAT": "Features", "NEW": "Features",
@@ -93,9 +94,11 @@ def body(changes, prs=(), details=None):
     return "\n".join(out[1:])
 
 
-def pull_requests(text):
-    """'#12 Title (by user)' for each merged pull request a person made, from
-    "subject<US>body<RS>" records of merge commits."""
+def pull_requests(text, owner=None):
+    """'#12 Title, by @user. Thank you!' for each merged pull request a person made, from
+    "subject<US>body<RS>" records of merge commits. The repository owner's own ones
+    (`owner`, default $GITHUB_REPOSITORY_OWNER) are listed without the thanks."""
+    owner = (os.environ.get("GITHUB_REPOSITORY_OWNER", "") if owner is None else owner).lower()
     out = []
     for record in text.split("\x1e"):
         subject, _, rest = record.strip("\n").partition("\x1f")
@@ -103,7 +106,8 @@ def pull_requests(text):
         if not m or m[3].startswith("dependabot/") or m[2].endswith("[bot]"):
             continue
         title = next((l.strip() for l in rest.splitlines() if l.strip()), m[3])
-        out.append(f"#{m[1]} {section(title)[1]} (by {m[2]})")
+        line = f"#{m[1]} {section(title)[1]}"
+        out.append(line if m[2].lower() == owner else f"{line}, by @{m[2]}. Thank you!")
     return out
 
 

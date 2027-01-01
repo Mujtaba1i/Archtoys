@@ -32,10 +32,5 @@ confidence-threshold = 0.9
 unmaintained = "workspace"
 yanked = "warn"
 # (v1.0.1: the quick-xml ignores went, Slint 1.19 brings quick-xml 0.41)
-ignore = [
-    # v1.3.0: zbus 5 stops answering after a message with an unknown header field. Fixed only in
-    # zbus 6.9, and Slint 1.19 (its newest) needs zbus 5. On the session bus only a program running
-    # as the user can send one, and it could close Archtoys as well. osv-scanner.toml skips it until
-    # 2027-02-28: then look whether Slint moved to zbus 6 (Archtoys and ksni 0.4 move too)
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 through Slint 1.19, fixed only in zbus 6. A same-user program could make Archtoys stop answering D-Bus, no more" },
-]
+# (v1.3.5: the zbus ignore went, zbus 5.19.1 and 5.19.3 fixed both of its holes in zbus 5)
+ignore = []
