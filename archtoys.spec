@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.3.3
+Version:        1.3.5
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
@@ -186,6 +186,22 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/archtoys.desktop
 %{_datadir}/icons/hicolor/512x512/apps/archtoys.png
 
 %changelog
+* Fri Jan 01 2027 Mujtaba1i <mujtaba1i@github> - 1.3.5-1
+- the frozen screen stays sharp on monitors with a lower scale than the highest one
+- mixed scaling: the pointer's exact pixel, all monitors captured at once
+- mixed scaling: pointer pixels at every scale, box corners and sizes, one-output captures
+- mixed scaling: arrow keys across monitors, kept boxes and their size
+- File Locksmith: see which programs are using a file or folder, from the right-click menu, and end them
+- CI: File Locksmith's end to end tests
+- Releases: people whose pull requests are merged are thanked by name
+- File Locksmith in the README, and the roadmap: Always on Top, MediaMorph, Flathub, ZoomIt
+- Adding File Locksmith image to the README
+- zbus 5.19.3, it fixes a D-Bus deadlock (RUSTSEC-2026-0752)
+- mixed scaling: Shift+Arrow across monitors moves 10 screen pixels in all
+- mixed scaling: arrow keys keep their row across monitors, and each monitor's own screenshot is used on more layouts
+- Screen Ruler and Text Extractor: a box at the screen's far right or bottom edge keeps its last pixel
+- CI: the box corner test: a box crossing from the 100%% monitor onto the 125%% one, and the pointer's last pixel
+
 * Wed Dec 30 2026 Mujtaba1i <mujtaba1i@github> - 1.3.3-1
 - QRunner: a long link under To scrolls (#93)
 - CI: the search speed test times each keystroke 500 times

@@ -14,6 +14,8 @@ Thank you to everyone whose pull request made Archtoys better.
 
 <!-- New contributors are added below this line by each release (prepare-release.sh). -->
 
+- **[@william7r](https://github.com/william7r)**: [#95](https://github.com/Mujtaba1i/Archtoys/pull/95) the frozen screen stays sharp on monitors with a lower scale tha… <!-- gh:william7r -->
+
 ## Thank you
 
 <!-- New supporters are added below this line by the "Add a supporter" Action. -->

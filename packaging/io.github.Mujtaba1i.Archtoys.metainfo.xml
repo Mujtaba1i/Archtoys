@@ -87,6 +87,26 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.5" date="2027-01-01">
+      <description>
+        <ul>
+          <li>the frozen screen stays sharp on monitors with a lower scale than the highest one</li>
+          <li>mixed scaling: the pointer's exact pixel, all monitors captured at once</li>
+          <li>mixed scaling: pointer pixels at every scale, box corners and sizes, one-output captures</li>
+          <li>mixed scaling: arrow keys across monitors, kept boxes and their size</li>
+          <li>File Locksmith: see which programs are using a file or folder, from the right-click menu, and end them</li>
+          <li>CI: File Locksmith's end to end tests</li>
+          <li>Releases: people whose pull requests are merged are thanked by name</li>
+          <li>File Locksmith in the README, and the roadmap: Always on Top, MediaMorph, Flathub, ZoomIt</li>
+          <li>Adding File Locksmith image to the README</li>
+          <li>zbus 5.19.3, it fixes a D-Bus deadlock (RUSTSEC-2026-0752)</li>
+          <li>mixed scaling: Shift+Arrow across monitors moves 10 screen pixels in all</li>
+          <li>mixed scaling: arrow keys keep their row across monitors, and each monitor's own screenshot is used on more layouts</li>
+          <li>Screen Ruler and Text Extractor: a box at the screen's far right or bottom edge keeps its last pixel</li>
+          <li>CI: the box corner test: a box crossing from the 100% monitor onto the 125% one, and the pointer's last pixel</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.3.3" date="2026-12-30">
       <description>
         <ul>
