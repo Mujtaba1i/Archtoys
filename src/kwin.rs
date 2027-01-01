@@ -227,7 +227,10 @@ fn output_names() -> Vec<String> {
 /// Blocking; call it before the frozen screen's windows go up (so they are in it as in the
 /// shared screenshot, and it is the same moment). Empty when KWin can't give one.
 pub(crate) fn capture_screens() -> Vec<(String, crate::freeze::Screenshot)> {
-    if !capture_possible() || capture_refused() {
+    // Not only the /usr packages: an AppImage can get these too (KWin 6.8's ScreenShot2 hands
+    // them to any program). If KWin refuses, capture_refused() stops asking and the shared
+    // screenshot is used instead.
+    if !kde_wayland() || capture_refused() {
         return vec![];
     }
     let names = output_names();
