@@ -22,7 +22,7 @@ pub(super) fn start(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore
             thread::sleep(Duration::from_millis(250));
         }
 
-        match screenshot() {
+        match super::take_screenshot(true) {
             Ok(shot) => {
                 let _ = slint::invoke_from_event_loop(move || {
                     let (ui2, history2) = (ui_weak.clone(), history_store.clone());

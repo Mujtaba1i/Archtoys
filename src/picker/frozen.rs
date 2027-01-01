@@ -2,12 +2,10 @@
 //! value next to the cursor, the arrow keys move the pick point one screen
 //! pixel, a click or Enter picks.
 
-use super::{
-    center_rgb, crop_rgba, finish_picker, magnifier_image, preview_text, show_hover, PickOutcome, PickerContext, MAGNIFIER_RADIUS,
-};
+use super::{center_rgb, finish_picker, magnifier_image, preview_text, show_hover, PickOutcome, PickerContext, MAGNIFIER_RADIUS};
 use crate::color::Rgb;
 use crate::config::HistoryStore;
-use crate::freeze::{self, Screenshot, Session, Toy};
+use crate::freeze::{self, Session, Toy};
 use crate::{AppWindow, FreezePickerWindow};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{Color, ComponentHandle};
@@ -36,7 +34,7 @@ pub(crate) fn show(
     ui_weak: slint::Weak<AppWindow>,
     history_store: HistoryStore,
     context: PickerContext,
-    shot: Screenshot,
+    shot: freeze::Captured,
     fallback: Box<dyn FnOnce()>,
 ) {
     let toy = Rc::new(ColorPick { history_store, context, point: Cell::new(None), shown_on: Cell::new(None), marker: Cell::new(false) });
@@ -60,7 +58,7 @@ pub(super) fn end_main_window_raise(ui: &AppWindow) {
 }
 
 fn rgb_at(s: &Session, (ix, iy): (i32, i32)) -> (Vec<u8>, Rgb) {
-    let area = crop_rgba(&s.shot.rgba, s.shot.width, s.shot.height, ix, iy, MAGNIFIER_RADIUS);
+    let area = s.crop(ix, iy, MAGNIFIER_RADIUS);
     let rgb = center_rgb(&area, MAGNIFIER_RADIUS);
     (area, rgb)
 }
