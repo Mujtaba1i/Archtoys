@@ -1204,13 +1204,18 @@ mod tests {
         assert_eq!(layout.corner(0, 1500.0, 0.0, 4320, 1350), (1875, 0));
         assert_eq!(layout.corner(0, 1600.0, 100.0, 4320, 1350), (2000, 125));
         assert_eq!(layout.place(2000, 125).map(|p| p.0), Some(1));
+        // and one on the 100 % monitor that goes back over onto the 125 % one
+        assert_eq!(layout.corner(1, -100.0, 0.0, 4320, 1350), (1795, 0));
+        assert_eq!(layout.place(1795, 0).map(|p| p.0), Some(0));
+        assert_eq!(layout.corner(1, 20.0, 50.0, 4320, 1350), (1945, 62));
+        assert_eq!(layout.place(1945, 62).map(|p| p.0), Some(1));
         // a box from x 1900 to 1920 on the right monitor: 20 of its pixels, 25 shared ones
         let (x0, _) = layout.corner(1, 1900.0, 0.0, 4320, 1350);
         let (x1, y1) = layout.corner(1, 1920.0, 1080.0, 4320, 1350);
         assert_eq!((x0, x1, y1), (4295, 4320, 1350));
         assert_eq!(crate::ruler::logic::screen_px(x1 - x0, layout.screens[1].step), 20);
-        // the pointer at the same edge stays on the screenshot's last pixel
-        assert_eq!(layout.pixel(0, 1536.0, 864.0, 4320, 1350), (1919, 1079));
+        // the pointer stays on a real pixel: the left monitor's last one, and the screenshot's
+        assert_eq!(layout.pixel(0, 1535.9, 863.9, 4320, 1350), (1919, 1079));
         let (px, py) = layout.pixel(1, 1920.0, 1080.0, 4320, 1350);
         assert!(px <= 4319 && py <= 1349, "{px},{py}");
     }
