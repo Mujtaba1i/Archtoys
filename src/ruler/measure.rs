@@ -25,7 +25,8 @@ pub(crate) struct Start {
     pub logical: bool,
 }
 
-/// Corners in screenshot pixels, size in screen pixels (scaled when that's on).
+/// Corners in screenshot pixels (for drawing), the drag in window pixels (to pick it up as it
+/// was), size in screen pixels (scaled when that's on).
 #[derive(Clone, Copy, Debug)]
 struct Shape {
     i: usize,
@@ -33,6 +34,7 @@ struct Shape {
     y0: i32,
     x1: i32,
     y1: i32,
+    win: (f32, f32, f32, f32),
     size: Size,
 }
 
@@ -43,6 +45,18 @@ struct Reach {
     point: (i32, i32),
     edges: (i32, i32, i32, i32),
     size: Size,
+}
+
+/// A dragged box's size in screen pixels: on a monitor with its own screenshot, where the box
+/// is all on it (`own`), the box itself at the monitor's scale, rounded - rounding its own
+/// pixel rectangle outwards (right for a crop) would make the same box measure differently
+/// depending on where it sits; else its screenshot corners at `step`.
+fn box_size(own: bool, scale: f32, step: f32, (w, h): (f32, f32), (x0, y0, x1, y1): (i32, i32, i32, i32)) -> Size {
+    if own {
+        Size { w: (w * scale).round() as u32, h: (h * scale).round() as u32 }
+    } else {
+        Size { w: logic::screen_px(x1 - x0, step), h: logic::screen_px(y1 - y0, step) }
+    }
 }
 
 struct State {
@@ -75,7 +89,7 @@ struct Measure {
 }
 
 /// UI thread only.
-pub(crate) fn show(ui_weak: slint::Weak<crate::AppWindow>, shot: freeze::Screenshot, start: Start, aside: Aside) {
+pub(crate) fn show(ui_weak: slint::Weak<crate::AppWindow>, shot: freeze::Captured, start: Start, aside: Aside) {
     let (r, g, b) = start.line;
     let state = Rc::new(State {
         mode: Cell::new(start.mode),
@@ -169,15 +183,24 @@ impl State {
             let Some((i, _, _)) = layout.place(point.0, point.1) else { return };
             let (w, h, t) = (s.shot.width, s.shot.height, self.tolerance.get());
             let edges = if self.cross {
-                logic::reach(&s.shot.rgba, w, h, point, t, |x, y| layout.place(x, y).is_some())
+                logic::reach(w, h, point, t, |x, y| layout.place(x, y).is_some(), |x, y| s.px(x, y))
             } else {
                 let b = layout.bounds(i, w, h);
-                logic::reach(&s.shot.rgba, w, h, point, t, |x, y| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3)
+                logic::reach(w, h, point, t, |x, y| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3, |x, y| s.px(x, y))
             };
             let step = layout.screens[i].step;
             let (l, r, t, b) = edges;
-            // shortcut: across screens with different scaling, the size uses this screen's scale
-            let size = Size { w: logic::screen_px(r - l + 1, step), h: logic::screen_px(b - t + 1, step) };
+            // the monitor's own screenshot repeats its pixels across a share of the screenshot
+            // pixels: count the edges in its own pixels
+            let native = !self.cross && s.native.borrow().get(i).and_then(|n| n.as_ref()).is_some();
+            let size = if native {
+                let (lx, ty) = layout.at(i, l, t);
+                let (rx, by) = layout.at(i, r, b);
+                Size { w: (rx - lx + 1) as u32, h: (by - ty + 1) as u32 }
+            } else {
+                // shortcut: across screens with different scaling, the size uses this screen's scale
+                Size { w: logic::screen_px(r - l + 1, step), h: logic::screen_px(b - t + 1, step) }
+            };
             Reach { i, point, edges, size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
         };
         self.reach.set(Some(reach));
@@ -310,18 +333,26 @@ impl State {
 
     /// Logical pixels. Without `cross` a drag stops at its screen's edge.
     fn drag(&self, s: &Session, i: usize, x: f32, y: f32, w: f32, h: f32) {
-        let (Some((mut x0, mut y0)), Some((mut x1, mut y1))) = (s.pixel(i, x, y), s.pixel(i, x + w, y + h)) else { return };
         let shape = {
             let layout = s.layout.borrow();
             let Some(layout) = layout.as_ref() else { return };
+            let (shot_w, shot_h) = (s.shot.width, s.shot.height);
+            // the box's corners in the screenshot: with `cross` they can lie past this monitor's
+            // edge, on the monitor beside it
+            let (mut x0, mut y0) = layout.corner(i, x, y, shot_w, shot_h);
+            let (mut x1, mut y1) = layout.corner(i, x + w, y + h, shot_w, shot_h);
             if !self.cross {
-                let b = layout.bounds(i, s.shot.width, s.shot.height);
+                let b = layout.bounds(i, shot_w, shot_h);
                 (x0, x1) = (x0.clamp(b.0, b.2 + 1), x1.clamp(b.0, b.2 + 1));
                 (y0, y1) = (y0.clamp(b.1, b.3 + 1), y1.clamp(b.1, b.3 + 1));
             }
             let step = layout.screens[i].step;
-            let size = Size { w: logic::screen_px(x1 - x0, step), h: logic::screen_px(y1 - y0, step) };
-            Shape { i, x0, y0, x1, y1, size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
+            // on a monitor with its own screenshot the box is counted in its own pixels (and is
+            // kept as it was dragged); native_rect checks that the box is all on this monitor
+            let own = !self.cross && s.native.borrow().get(i).and_then(|n| n.as_ref()).is_some();
+            let own = own && layout.native_rect(i, x, y, w, h).is_some();
+            let size = box_size(own, layout.screens[i].scale, step, (w, h), (x0, y0, x1, y1));
+            Shape { i, x0, y0, x1, y1, win: (x, y, w, h), size: self.shown(s, i, logic::capped(size, self.most(layout, i))) }
         };
         self.current.set(Some(shape));
         self.redraw(s);
@@ -339,12 +370,7 @@ impl State {
                     let (x1, y1) = layout.to_window(i, sh.x1 as f32, sh.y1 as f32);
                     sh.i == i && x >= x0 && x <= x1 && y >= y0 && y <= y1
                 })
-                .map(|n| {
-                    let sh = kept[n];
-                    let (x0, y0) = layout.to_window(i, sh.x0 as f32, sh.y0 as f32);
-                    let (x1, y1) = layout.to_window(i, sh.x1 as f32, sh.y1 as f32);
-                    (n, (x0, y0, x1 - x0, y1 - y0))
-                })
+                .map(|n| (n, kept[n].win))
         };
         let Some((n, (x, y, w, h))) = found else { return false };
         let shape = self.kept.borrow_mut().remove(n);
@@ -488,5 +514,24 @@ impl Toy for Measure {
 
     fn gave_up(&self, s: &Rc<Session>) {
         self.state.end(s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_measures_the_same_at_whole_and_fractional_positions() {
+        // a 10 px box on a 100 % monitor with its own screenshot: 10 px at whole and at
+        // fractional positions (its rounded shared corners differ, its size does not)
+        assert_eq!(box_size(true, 1.0, 1.25, (10.0, 10.0), (12, 12, 25, 25)).w, 10);
+        assert_eq!(box_size(true, 1.0, 1.25, (10.0, 10.0), (13, 13, 25, 25)).w, 10);
+        assert_eq!(box_size(true, 1.0, 1.25, (10.0, 10.0), (12, 12, 26, 26)).h, 10);
+        // a 150 % monitor: 15 of its pixels, and a fractional one rounds
+        assert_eq!(box_size(true, 1.5, 1.0, (10.0, 10.0), (0, 0, 15, 15)).w, 15);
+        assert_eq!(box_size(true, 1.5, 1.0, (1.5, 1.5), (0, 0, 2, 2)).w, 2);
+        // the shared screenshot: the corners at the step
+        assert_eq!(box_size(false, 1.0, 1.25, (10.0, 10.0), (2, 0, 10, 10)).w, logic::screen_px(8, 1.25));
     }
 }

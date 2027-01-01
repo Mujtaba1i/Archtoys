@@ -94,6 +94,8 @@ Select files in your file manager and right-click **PowerRename**. Type what to 
 
 A USB drive won't eject, or a file seems stuck? Right-click it, or the folder it's in, and pick **File Locksmith**. It lists every program of yours using it, the files each one has open, and **End task** to close one. If one won't close, **Force end** stops it after 5 seconds. Your desktop's own programs are listed but never ended, and when nothing is left the window closes by itself. Not in the Flatpak, whose sandbox can't see your other programs.
 
+<img src="docs/screenshots/FileLocksmith.png" alt="File Locksmith: the programs using a folder, with End task">
+
 ### Image Resizer
 
 Right-click pictures to resize them, fit them in 1920 px, turn them into PNG, JPG or WebP, or make them smaller to send. **Custom...** adds centimeters and inches, fit, fill or stretch, rotate and flip with a preview, a size estimate, removing location data, and saved presets. Originals stay as they were unless you choose to replace them.
