@@ -246,6 +246,13 @@ impl Layout {
         // the next one. Walk the screenshot in that direction to the first pixel on another
         // monitor; a gap or the desktop's edge stops it.
         let (sx, sy) = (dx.signum(), dy.signum());
+        // the own pixels moved before the edge (Shift+Arrow moves 10): they count too
+        let before = |d: i32, p: i32, size: u32| match d.signum() {
+            1 => size as i32 - 1 - p,
+            -1 => p,
+            _ => 0,
+        };
+        let (bx, by) = (before(dx, px, w), before(dy, py, h));
         let (mut nx, mut ny) = (ix, iy);
         loop {
             nx += sx;
@@ -256,9 +263,9 @@ impl Layout {
             match self.place(nx, ny) {
                 None => return None,
                 Some((j, _, _)) if j != i => {
-                    // one screen pixel moved: whatever the step has left goes in the next
-                    // monitor's own pixels
-                    let (rx, ry) = (dx - sx, dy - sy);
+                    // up to the edge and one more onto this monitor: whatever the step has
+                    // left goes in the next monitor's own pixels
+                    let (rx, ry) = (dx - sx * (bx + 1), dy - sy * (by + 1));
                     return if rx == 0 && ry == 0 { Some((nx, ny)) } else { self.nudge((nx, ny), rx, ry, img_w, img_h) };
                 }
                 Some(_) => {}
@@ -1175,6 +1182,25 @@ mod tests {
         assert_eq!(layout.at(1, next.0, next.1).0, 0, "landed at {next:?}");
         let back = layout.nudge(next, -1, 0, 6400, 2160).unwrap();
         assert_eq!(layout.at(0, back.0, back.1), (1919, 500));
+    }
+
+    #[test]
+    fn shift_arrow_across_monitors_moves_ten_screen_pixels_in_all() {
+        // 100 % monitor left of a 200 % one. From column 1915, ten right: 4 to the edge, one onto
+        // the next monitor's first column, 5 more (not 9 more after the crossing)
+        let rects = [r(0.0, 0.0, 1920.0, 1080.0), r(1920.0, 0.0, 1280.0, 720.0)];
+        let f = fit(&rects, 6400, 2160).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.0, 2.0]);
+        let start = layout.pixel(0, 1915.5, 500.5, 6400, 2160);
+        let right = layout.nudge(start, 10, 0, 6400, 2160).unwrap();
+        assert_eq!(layout.place(right.0, right.1).map(|p| p.0), Some(1));
+        assert_eq!(layout.at(1, right.0, right.1).0, 5, "landed at {right:?}");
+        // and back: 5 to the next monitor's first column, one onto 1919, 4 more
+        let back = layout.nudge(right, -10, 0, 6400, 2160).unwrap();
+        assert_eq!(layout.at(0, back.0, back.1), (1915, 500));
+        // exactly to the edge and over: 4 then 1, lands on the first column
+        let edge = layout.nudge(start, 5, 0, 6400, 2160).unwrap();
+        assert_eq!(layout.at(1, edge.0, edge.1).0, 0);
     }
 
     #[test]
