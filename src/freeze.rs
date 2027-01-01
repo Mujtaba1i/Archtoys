@@ -176,11 +176,14 @@ impl Layout {
         (x0 >= 0 && y0 >= 0 && x0 < sw as i32 && y0 < sh as i32 && x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
     }
 
-    /// Monitor `i`'s size in its own screen pixels, at any scaling.
+    /// Monitor `i`'s size in its own screen pixels, at any scaling: its logical size times its
+    /// scale, what CaptureScreen gives. Not from the shared screenshot's ratios: its height
+    /// rounds on its own and can come out a row taller, and then the monitor's own screenshot
+    /// wouldn't match (CodeRabbit, PR #95).
     pub(crate) fn pixels(&self, i: usize) -> (u32, u32) {
         let s = &self.screens[i];
-        let px = |len: f32, k: f32| (len * k / s.step).round().max(0.0) as u32;
-        (px(s.rect.w, self.fit.sx), px(s.rect.h, self.fit.sy))
+        let px = |len: f32| (len / s.unit * s.scale).round().max(0.0) as u32;
+        (px(s.rect.w), px(s.rect.h))
     }
 
     /// A screenshot pixel → monitor `i`'s own pixel (its screen pixels), by where the shared
@@ -239,6 +242,9 @@ impl Layout {
         let (ax, ay) = (px + dx, py + dy);
         if ax >= 0 && ay >= 0 && ax < w as i32 && ay < h as i32 {
             let (nx, ny) = self.shared_pixel(i, ax, ay);
+            // only the axis that moves: the other one stays on its shared pixel, or a monitor
+            // crossing there and back would drift a row (CodeRabbit, PR #95)
+            let (nx, ny) = (if dx == 0 { ix } else { nx }, if dy == 0 { iy } else { ny });
             return self.place(nx, ny).map(|_| (nx, ny));
         }
         // Off this monitor: no step arithmetic here - a point sits in the middle of its own
@@ -1182,6 +1188,40 @@ mod tests {
         assert_eq!(layout.at(1, next.0, next.1).0, 0, "landed at {next:?}");
         let back = layout.nudge(next, -1, 0, 6400, 2160).unwrap();
         assert_eq!(layout.at(0, back.0, back.1), (1919, 500));
+    }
+
+    #[test]
+    fn arrow_keys_across_monitors_and_back_keep_the_row() {
+        // 200 % left of 100 % (as in two_monitors_with_different_scaling_and_heights): Right,
+        // Right, Left, Left from the left monitor's last column is back where it started
+        let rects = [r(0.0, 0.0, 1280.0, 720.0), r(1280.0, 0.0, 1920.0, 1080.0)];
+        let f = fit(&rects, 6400, 2160).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[2.0, 1.0]);
+        let start = (2559, 200);
+        let mut at = start;
+        for dx in [1, 1, -1, -1] {
+            at = layout.nudge(at, dx, 0, 6400, 2160).unwrap();
+            assert_eq!(at.1, 200, "moved a row going {dx}: {at:?}");
+        }
+        assert_eq!(at, start);
+        // the same up and down on one monitor keeps the column
+        let mut at = (3001, 501);
+        for dy in [1, 1, -1, -1] {
+            at = layout.nudge(at, 0, dy, 6400, 2160).unwrap();
+            assert_eq!(at.0, 3001, "moved a column going {dy}: {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_rotated_monitor_beside_a_scaled_one_expects_its_own_pixels() {
+        // CodeRabbit's example: 1366x768 at 125 % (1092.8 x 614.4 logical) beside a 768x1366
+        // monitor at 100 % at x 1093, a 2326x1708 shared screenshot. Its own screenshot is
+        // 768x1366, so that's the size expected (the shared height's ratio gave 1367)
+        let rects = [r(0.0, 0.0, 1092.8, 614.4), r(1093.0, 0.0, 768.0, 1366.0)];
+        let f = fit(&rects, 2326, 1708).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.25, 1.0]);
+        assert_eq!(layout.pixels(1), (768, 1366));
+        assert_eq!(layout.pixels(0), (1366, 768));
     }
 
     #[test]
