@@ -112,19 +112,22 @@ impl Layout {
             let (ix, iy) = self.shared_pixel(i, nx, ny);
             return (ix.clamp(0, img_w as i32 - 1), iy.clamp(0, img_h as i32 - 1));
         }
-        self.corner(i, x, y, img_w, img_h)
+        let (ix, iy) = self.corner(i, x, y, img_w, img_h);
+        (ix.min(img_w as i32 - 1), iy.min(img_h as i32 - 1))
     }
 
     /// A rectangle's corner at a point in monitor `i`'s window (logical pixels): the shared
     /// screenshot pixel there, clamped only to the screenshot - a corner may lie on or past the
-    /// monitor's edge, on the monitor beside it.
+    /// monitor's edge, on the monitor beside it. Up to the screenshot's width and height: a
+    /// box's right and bottom corners are exclusive, or a box at the far edge loses a column
+    /// (CodeRabbit, PR #95).
     pub(crate) fn corner(&self, i: usize, x: f32, y: f32, img_w: u32, img_h: u32) -> (i32, i32) {
         let s = &self.screens[i];
         let gx = s.rect.x + x * s.unit;
         let gy = s.rect.y + y * s.unit;
         let ix = ((gx - self.fit.x) * self.fit.sx).floor() as i32;
         let iy = ((gy - self.fit.y) * self.fit.sy).floor() as i32;
-        (ix.clamp(0, img_w as i32 - 1), iy.clamp(0, img_h as i32 - 1))
+        (ix.clamp(0, img_w as i32), iy.clamp(0, img_h as i32))
     }
 
     /// Monitor `i`'s top-left in the shared screenshot, not rounded: where its own pixels start.
@@ -1188,6 +1191,28 @@ mod tests {
         assert_eq!(layout.at(1, next.0, next.1).0, 0, "landed at {next:?}");
         let back = layout.nudge(next, -1, 0, 6400, 2160).unwrap();
         assert_eq!(layout.at(0, back.0, back.1), (1919, 500));
+    }
+
+    #[test]
+    fn box_corners_cross_monitors_and_reach_the_far_edge() {
+        // a 1920x1080 monitor at 125 % (1536x864 logical) left of a 1920x1080 one at 100 %:
+        // the shared screenshot is (1536 + 1920) x 1080 logical at 125 %, 4320x1350
+        let rects = [r(0.0, 0.0, 1536.0, 864.0), r(1536.0, 0.0, 1920.0, 1080.0)];
+        let f = fit(&rects, 4320, 1350).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.25, 1.0]);
+        // a box on the left monitor that goes over onto the right one keeps its far corner there
+        assert_eq!(layout.corner(0, 1500.0, 0.0, 4320, 1350), (1875, 0));
+        assert_eq!(layout.corner(0, 1600.0, 100.0, 4320, 1350), (2000, 125));
+        assert_eq!(layout.place(2000, 125).map(|p| p.0), Some(1));
+        // a box from x 1900 to 1920 on the right monitor: 20 of its pixels, 25 shared ones
+        let (x0, _) = layout.corner(1, 1900.0, 0.0, 4320, 1350);
+        let (x1, y1) = layout.corner(1, 1920.0, 1080.0, 4320, 1350);
+        assert_eq!((x0, x1, y1), (4295, 4320, 1350));
+        assert_eq!(crate::ruler::logic::screen_px(x1 - x0, layout.screens[1].step), 20);
+        // the pointer at the same edge stays on the screenshot's last pixel
+        assert_eq!(layout.pixel(0, 1536.0, 864.0, 4320, 1350), (1919, 1079));
+        let (px, py) = layout.pixel(1, 1920.0, 1080.0, 4320, 1350);
+        assert!(px <= 4319 && py <= 1349, "{px},{py}");
     }
 
     #[test]
