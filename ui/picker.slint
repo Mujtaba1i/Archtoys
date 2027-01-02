@@ -95,7 +95,7 @@ export component ColorCard inherits Rectangle {
 
     // the color glides to a new one instead of jumping
     property <color> shown: root.card-color;
-    animate shown { duration: root.animated ? 220ms : 0ms; easing: ease-out; }
+    animate shown { duration: Skin.ms(root.animated ? 220ms : 0ms); easing: ease-out; }
     // the caption: padding 18 12 18 20, the name 20/600, "HEX" 12, the value mono 36/500
     property <length> caption-h: root.name != "" ? 110px : 84px;
     property <length> caption-y: root.height - root.caption-h;
@@ -249,7 +249,7 @@ export component FormatRow inherits Rectangle {
     background: root.style == 0 ? Skin.surface.transparentize(1) : Skin.surface;
     border-width: root.style == 0 ? 0px : 1px;
     border-color: input.has-focus ? Skin.aurora-accent : Skin.border;
-    animate border-color { duration: 150ms; }
+    animate border-color { duration: Skin.ms(150ms); }
 
     // a click anywhere on it (the label too) puts the cursor in it
     TouchArea {
@@ -344,14 +344,14 @@ export component ShadeTile inherits Rectangle {
         height: 52px;
         border-radius: 10px;
         background: root.cell.color;
-        animate background { duration: root.animated ? 220ms : 0ms; easing: ease-out; }
+        animate background { duration: Skin.ms(root.animated ? 220ms : 0ms); easing: ease-out; }
         border-width: root.cell.current ? 0px : 1px;
         border-color: Skin.pick(#ecedf014, #ecedf000);
         // hover: a soft tint
         Rectangle {
             border-radius: 10px;
             background: #ffffff.transparentize(touch.pressed ? 0.84 : touch.has-hover ? 0.9 : 1);
-            animate background { duration: 150ms; }
+            animate background { duration: Skin.ms(150ms); }
         }
         touch := TouchArea {
             enabled: !root.cell.current;
@@ -364,7 +364,7 @@ export component ShadeTile inherits Rectangle {
             height: 24px;
             border-radius: 7px;
             background: #121315.transparentize(pen-touch.pressed ? 0.3 : pen-touch.has-hover ? 0.45 : 0.6);
-            animate background { duration: 120ms; }
+            animate background { duration: Skin.ms(120ms); }
             accessible-role: button;
             accessible-label: "Edit or compare this color";
             accessible-action-default => { root.edit(); }
@@ -594,7 +594,7 @@ export component FormatsPanel inherits Rectangle {
             height: 36px;
             border-radius: 9px;
             background: close-touch.pressed ? Skin.border-strong : close-touch.has-hover ? Skin.control : Skin.control.transparentize(1);
-            animate background { duration: 120ms; }
+            animate background { duration: Skin.ms(120ms); }
             accessible-role: button;
             accessible-label: "Close (Esc)";
             accessible-action-default => { root.formats-open = false; }
@@ -630,7 +630,7 @@ export component FormatsPanel inherits Rectangle {
                 property <bool> first-on: option.enabled && i == root.first-on;
                 x: 0;
                 y: i * list.row-h + (i == list.dragged ? list.drag-y : self.shift);
-                animate y { duration: i == list.dragged ? 0ms : 120ms; easing: ease-out; }
+                animate y { duration: Skin.ms(i == list.dragged ? 0ms : 120ms); easing: ease-out; }
                 width: list.width;
                 height: 46px;
                 z: i == list.dragged ? 1 : 0;
@@ -721,14 +721,14 @@ export component FormatsPanel inherits Rectangle {
                     height: 22px;
                     border-radius: 11px;
                     background: option.enabled ? Skin.aurora-accent : Skin.track;
-                    animate background { duration: 120ms; }
+                    animate background { duration: Skin.ms(120ms); }
                     accessible-role: checkbox;
                     accessible-checked: option.enabled;
                     accessible-label: option.label;
                     accessible-action-default => { root.format-toggled(option.key, !option.enabled); }
                     Rectangle {
                         x: option.enabled ? parent.width - self.width - 3px : 3px;
-                        animate x { duration: 120ms; easing: ease-out; }
+                        animate x { duration: Skin.ms(120ms); easing: ease-out; }
                         width: 16px;
                         height: 16px;
                         border-radius: 8px;
@@ -809,7 +809,7 @@ component EditorField inherits VerticalLayout {
         background: Skin.bg-color;
         border-width: 1px;
         border-color: root.first || input.has-focus ? Skin.aurora-accent : Skin.pick(#ecedf01a, #16171a1a);
-        animate border-color { duration: 150ms; }
+        animate border-color { duration: Skin.ms(150ms); }
         TouchArea {
             mouse-cursor: text;
             clicked => { input.focus(); }
@@ -902,7 +902,7 @@ export component ColorEditor inherits Rectangle {
         // comparing: no fill of its own, each corner is one shape's (two
         // rounded shapes on top of each other leave a rim of the lower one)
         background: root.compare-t > 0.001 ? transparent : root.editor-color;
-        animate background { duration: 200ms; easing: ease-out; }
+        animate background { duration: Skin.ms(200ms); easing: ease-out; }
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 18px;
         drop-shadow-color: Skin.real-shadows ? Skin.pick(#00000073, #16171a1a) : transparent;
@@ -925,7 +925,7 @@ export component ColorEditor inherits Rectangle {
             border-bottom-left-radius: 16px;
             border-bottom-right-radius: 16px;
             background: root.editor-color;
-            animate background { duration: 200ms; easing: ease-out; }
+            animate background { duration: Skin.ms(200ms); easing: ease-out; }
         }
         TouchArea { } // a click on the card doesn't close the panel
 
@@ -1149,7 +1149,7 @@ export component ColorEditor inherits Rectangle {
                             width: compare-row.preferred-width;
                             border-radius: 9px;
                             background: root.setting-editor-compare ? root.editor-compare-color : compare-touch.has-hover ? Skin.surface-hover : Skin.control;
-                            animate background { duration: 150ms; }
+                            animate background { duration: Skin.ms(150ms); }
                             border-width: root.setting-editor-compare ? 1.5px : 1px;
                             border-color: root.setting-editor-compare ? Skin.aurora-accent : Skin.pick(#ecedf01a, #16171a1a);
                             accessible-role: checkbox;
@@ -1185,7 +1185,7 @@ export component ColorEditor inherits Rectangle {
                         height: 36px;
                         border-radius: 9px;
                         background: close-touch.pressed ? Skin.border-strong : close-touch.has-hover ? Skin.control : Skin.control.transparentize(1);
-                        animate background { duration: 120ms; }
+                        animate background { duration: Skin.ms(120ms); }
                         accessible-role: button;
                         accessible-label: "Close (Esc)";
                         accessible-action-default => { root.editor-close(); }
@@ -1222,7 +1222,7 @@ export component ColorEditor inherits Rectangle {
                                 width: item-row.preferred-width;
                                 border-radius: 8px;
                                 background: self.on ? Skin.track : item-touch.has-hover ? Skin.surface-hover : Skin.track.transparentize(1);
-                                animate background { duration: 120ms; }
+                                animate background { duration: Skin.ms(120ms); }
                                 accessible-role: button;
                                 accessible-label: "Edit the " + (item.compare ? "compare" : "selected") + " color";
                                 accessible-action-default => { root.editor-editing(item.compare); }
@@ -1395,7 +1395,7 @@ export component ColorEditor inherits Rectangle {
                         width: cancel-text.preferred-width + 32px;
                         border-radius: 10px;
                         background: cancel-touch.pressed ? Skin.border-strong : cancel-touch.has-hover ? Skin.surface-hover : Skin.control;
-                        animate background { duration: 120ms; }
+                        animate background { duration: Skin.ms(120ms); }
                         border-width: 1px;
                         border-color: Skin.pick(#ecedf01a, #16171a1a);
                         accessible-role: button;
@@ -1556,7 +1556,7 @@ export component SearchBar inherits Rectangle {
         width: close-text.preferred-width + 28px;
         border-radius: 9px;
         background: close-touch.pressed ? Skin.border-strong : close-touch.has-hover ? Skin.surface-hover : Skin.control;
-        animate background { duration: 120ms; }
+        animate background { duration: Skin.ms(120ms); }
         border-width: 1px;
         border-color: Skin.pick(#ecedf01a, #16171a1a);
         accessible-role: button;

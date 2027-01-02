@@ -19,7 +19,7 @@ component BarButton inherits Rectangle {
     border-radius: 8px;
     background: touch.pressed ? Skin.border-strong
         : touch.has-hover ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -147,7 +147,7 @@ export component PageHeader inherits Rectangle {
             height: 40px;
             border-radius: 10px;
             background: search-touch.pressed ? Skin.border-strong : search-touch.has-hover ? Skin.surface-hover : Skin.control;
-            animate background { duration: 120ms; }
+            animate background { duration: Skin.ms(120ms); }
             border-width: 1px;
             border-color: Skin.border-strong;
             accessible-role: button;
@@ -225,7 +225,7 @@ component NavItem inherits Rectangle {
     border-radius: 8px;
     // (light: a white chip, as in mockup 02)
     background: root.active || root.flagged ? Skin.pick(Skin.control, #ffffff) : touch.has-hover ? Skin.control.transparentize(0.5) : Skin.control.transparentize(1);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -523,7 +523,7 @@ component ToyRow inherits Rectangle {
         border-bottom-left-radius: root.last ? 14px : 0;
         border-bottom-right-radius: root.last ? 14px : 0;
         background: touch.has-hover ? Skin.control.transparentize(0.5) : Skin.control.transparentize(1);
-        animate background { duration: 120ms; }
+        animate background { duration: Skin.ms(120ms); }
     }
     if !root.first : Rectangle {
         y: 0;
@@ -567,7 +567,7 @@ component ToyRow inherits Rectangle {
                 Rectangle {
                     visible: self.opacity > 0;
                     opacity: root.new ? 1 : 0;
-                    animate opacity { duration: 700ms; easing: ease; }
+                    animate opacity { duration: Skin.ms(700ms); easing: ease; }
                     width: toy-new.preferred-width + 16px;
                     height: toy-new.preferred-height + 6px;
                     y: (parent.height - self.height) / 2;
@@ -667,7 +667,7 @@ component MicroRow inherits Rectangle {
                 new-tag := Rectangle {
                     visible: self.opacity > 0;
                     opacity: root.new ? 1 : 0;
-                    animate opacity { duration: 700ms; easing: ease; }
+                    animate opacity { duration: Skin.ms(700ms); easing: ease; }
                     width: new-text.preferred-width + 16px;
                     height: new-text.preferred-height + 6px;
                     y: (parent.height - self.height) / 2;

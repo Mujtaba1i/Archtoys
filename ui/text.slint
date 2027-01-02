@@ -164,7 +164,7 @@ component Bar inherits Rectangle {
     background: Skin.pick(#2a2b30, #e4e4e1);
     clip: true;
     Rectangle {
-        property <float> phase: Math.mod(animation-tick() / 1ms, 1400) / 1400;
+        property <float> phase: Skin.still ? 0.5 : Math.mod(animation-tick() / 1ms, 1400) / 1400;
         x: root.fraction >= 0 ? 0px : (self.phase * 1.4 - 0.4) * parent.width;
         width: root.fraction >= 0 ? parent.width * Math.min(1, root.fraction) : parent.width * 0.4;
         border-radius: 4px;
@@ -721,7 +721,7 @@ export component TextExtractorPage inherits Rectangle {
                         background: Skin.pick(#2a2b30, #e4e4e1);
                         clip: true;
                         Rectangle {
-                            property <float> phase: Math.mod(animation-tick() / 1ms, 1400) / 1400;
+                            property <float> phase: Skin.still ? 0.5 : Math.mod(animation-tick() / 1ms, 1400) / 1400;
                             x: root.install-fraction >= 0 ? 0px : (self.phase * 1.4 - 0.4) * parent.width;
                             width: root.install-fraction >= 0 ? parent.width * Math.min(1, root.install-fraction) : parent.width * 0.4;
                             border-radius: 4px;
@@ -921,7 +921,7 @@ export component TextExtractorPage inherits Rectangle {
                                 border-bottom-left-radius: i == root.history.length - 1 ? 14px : 0;
                                 border-bottom-right-radius: i == root.history.length - 1 ? 14px : 0;
                                 background: row-touch.has-hover ? Skin.surface-hover.transparentize(0.4) : Skin.surface-hover.transparentize(1);
-                                animate background { duration: 120ms; }
+                                animate background { duration: Skin.ms(120ms); }
                             }
                             if i > 1 : Rectangle {
                                 y: 0;

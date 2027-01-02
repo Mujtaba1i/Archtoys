@@ -536,7 +536,7 @@ component ZoneHint inherits Rectangle {
     property <bool> over;
     property <float> left: 1;
     init => { self.left = 0; }
-    animate left { duration: 7s; }
+    animate left { duration: Skin.ms(7s); }
     Timer {
         interval: 7s;
         running: !root.over;
@@ -918,7 +918,7 @@ export component ZoneOverlayWindow inherits Window {
     if root.snap || root.compact : Rectangle {
         property <float> grown: 0;
         init => { self.grown = 1; }
-        animate grown { duration: 300ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate grown { duration: Skin.ms(300ms); easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         property <float> g: root.compact ? Math.clamp((root.width - 160px) / (root.strip-w - 160px), 0, 1) : self.grown;
         x: root.compact ? 0px : root.work-x + (root.work-w - self.width) / 2;
         y: root.compact ? 0px : root.work-y;

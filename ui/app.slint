@@ -63,7 +63,7 @@ export component AppWindow inherits Window {
     property <length> rail-w: 64px;
     property <length> side-w: 232px;
     property <length> nav-w: root.nav-open ? root.side-w : root.rail-w;
-    animate nav-w { duration: root.started ? 150ms : 0ms; easing: ease-out; }
+    animate nav-w { duration: Skin.ms(root.started ? 150ms : 0ms); easing: ease-out; }
     // mockup main: padding 32 40, 40 high header row, then 24 (no button: 34 high title, then
     // 28 on Home, 24 elsewhere). An opened Text Extractor entry draws its own header.
     property <length> header-h: root.page == 2 && !root.settings-open && root.text-state == 2 && root.text-detail >= 0 ? 32px
@@ -235,9 +235,9 @@ export component AppWindow inherits Window {
     callback editor-pick();
     // the panel rises; the right half of the card grows in with Compare on
     property <float> editor-t: root.editor-open ? 1 : 0;
-    animate editor-t { duration: 220ms; easing: ease-out; }
+    animate editor-t { duration: Skin.ms(220ms); easing: ease-out; }
     property <float> compare-t: root.editor-open && root.setting-editor-compare && root.editor-slot < 0 ? 1 : 0;
-    animate compare-t { duration: 200ms; easing: ease-out; }
+    animate compare-t { duration: Skin.ms(200ms); easing: ease-out; }
     property <length> card-w: picker-page.card-w;
     // the pen's hint shows after the mouse rests on it for a moment
     property <bool> pen-hover: false;
@@ -320,11 +320,12 @@ export component AppWindow inherits Window {
     property <bool> search-keyboard: false;
     // 0 closed, 1 open, animated: the bar grows, the card slides down, the boxes and shades fade
     property <float> search-t: root.search-open ? 1 : 0;
-    animate search-t { duration: 200ms; easing: ease-out; }
+    animate search-t { duration: Skin.ms(200ms); easing: ease-out; }
     // light <-> dark fades instead of jumping (see Skin.dark-t)
     property <float> theme-t: Skin.dark-mode ? 1 : 0;
-    animate theme-t { duration: root.started ? 200ms : 0ms; easing: ease-in-out; }
-    init => { Skin.dark-t = self.theme-t; Skin.aurora = self.aurora; }
+    animate theme-t { duration: Skin.ms(root.started ? 200ms : 0ms); easing: ease-in-out; }
+    init => { Skin.dark-t = self.theme-t; Skin.aurora = self.aurora; Skin.still = self.setting-reduce-motion; }
+    changed setting-reduce-motion => { Skin.still = self.setting-reduce-motion; }
     changed theme-t => { Skin.dark-t = self.theme-t; }
     callback search-changed(string);
     callback search-hovered(int);
@@ -336,23 +337,23 @@ export component AppWindow inherits Window {
     property <length> pad: 40px;
     // 0 = the picker, 1 = settings; animated
     property <float> settings-t: root.settings-open ? 1 : 0;
-    animate settings-t { duration: 200ms; easing: ease-out; }
+    animate settings-t { duration: Skin.ms(200ms); easing: ease-out; }
     property <float> formats-t: root.formats-open ? 1 : 0;
-    animate formats-t { duration: 160ms; easing: ease-out; }
+    animate formats-t { duration: Skin.ms(160ms); easing: ease-out; }
     // the error message stays readable while it fades out
     property <string> toast-text;
     property <float> toast-t: root.input-error != "" ? 1 : 0;
-    animate toast-t { duration: 180ms; easing: ease-out; }
+    animate toast-t { duration: Skin.ms(180ms); easing: ease-out; }
     changed input-error => {
         if root.input-error != "" {
             root.toast-text = root.input-error;
         }
     }
     property <float> aurora-t: root.setting-aurora ? 1 : 0;
-    animate aurora-t { duration: root.started && !root.setting-reduce-motion ? 600ms : 0ms; easing: ease-in-out; }
+    animate aurora-t { duration: Skin.ms(root.started && !root.setting-reduce-motion ? 600ms : 0ms); easing: ease-in-out; }
     // the aurora follows the color smoothly
     property <color> aurora: root.current-color;
-    animate aurora { duration: root.started ? 500ms : 0ms; easing: ease-in-out; }
+    animate aurora { duration: Skin.ms(root.started ? 500ms : 0ms); easing: ease-in-out; }
     // switches, Home icons and the update bubble follow it (Skin.aurora-accent)
     changed aurora => { Skin.aurora = self.aurora; }
     // Colors and the theme only fade once the app is up: at startup the saved

@@ -97,6 +97,12 @@ export global Skin {
     // `cpu` build), Rust sets this off: `RingGlow` stands in for the shadows,
     // and rounded parts get their own corners instead of being clipped.
     in property <bool> real-shadows: true;
+    // Settings, Reduce motion: every animation ends at once, and the spinners and pulses stand still.
+    // Each window has its own Skin, so Rust copies it in with dark-t (v1.3.6)
+    in-out property <bool> still;
+    public pure function ms(d: duration) -> duration {
+        still ? 0ms : d
+    }
 }
 
 // WCAG contrast between two colors (Compare on the Color Picker and in the editor).
@@ -292,7 +298,7 @@ export component HeaderButton inherits Rectangle {
     height: 36px;
     border-radius: 18px;
     background: touch.pressed ? Skin.border : touch.has-hover || root.active ? Skin.surface : Skin.surface.transparentize(1);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -320,13 +326,13 @@ export component CopyIcon inherits Rectangle {
     callback clicked;
     property <bool> copied;
     property <float> copied-t: root.copied ? 1 : 0;
-    animate copied-t { duration: 150ms; easing: ease-out; }
+    animate copied-t { duration: Skin.ms(150ms); easing: ease-out; }
 
     width: root.size;
     height: root.size;
     border-radius: root.radius;
     background: touch.pressed ? root.tint.transparentize(0.75) : touch.has-hover ? root.tint.transparentize(0.88) : root.rest;
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     accessible-role: button;
     accessible-label: root.copied ? "Copied" : root.label;
     accessible-action-default => { touch.clicked(); }
@@ -372,7 +378,7 @@ export component PillButton inherits Rectangle {
     background: root.danger
         ? (touch.pressed ? #b02a2a : touch.has-hover ? #c43030 : #d93636)
         : (touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.surface-hover : Skin.control);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     border-width: root.danger ? 0px : root.highlighted ? 1.5px : 1px;
     border-color: root.highlighted ? Skin.aurora-accent : Skin.pick(#ecedf014, #16171a14);
     accessible-role: button;
@@ -405,7 +411,7 @@ export component ActionButton inherits Rectangle {
     background: root.primary
         ? (touch.pressed ? Skin.primary-bg.darker(0.15) : touch.has-hover ? Skin.primary-bg.darker(0.07) : Skin.primary-bg)
         : (touch.pressed ? Skin.border-strong : touch.has-hover ? Skin.surface-hover : Skin.control);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     border-width: root.primary ? 0px : 1px;
     border-color: Skin.border-strong;
     accessible-role: button;
@@ -449,7 +455,7 @@ export component Switch inherits Rectangle {
     height: 24px;
     border-radius: 12px;
     background: root.checked ? Skin.aurora-accent : root.off-track;
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     accessible-role: checkbox;
     accessible-checked: root.checked;
     accessible-label: root.label;
@@ -463,8 +469,8 @@ export component Switch inherits Rectangle {
         border-radius: 9px;
         // dark on the picked color when on, gray when off (the mockups)
         background: root.checked ? Skin.pick(#16171a, #ffffff) : root.off-knob;
-        animate x { duration: 120ms; easing: ease-out; }
-        animate background { duration: 120ms; }
+        animate x { duration: Skin.ms(120ms); easing: ease-out; }
+        animate background { duration: Skin.ms(120ms); }
     }
     TouchArea { clicked => { root.toggled(!root.checked); } }
 }
@@ -544,7 +550,7 @@ export component Segmented inherits Rectangle {
             horizontal-stretch: root.fill ? 1 : 0;
             border-radius: 8px;
             background: i == root.selected ? Skin.pick(#34363c, #ffffff) : option-touch.has-hover ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
-            animate background { duration: 150ms; easing: ease-out; }
+            animate background { duration: Skin.ms(150ms); easing: ease-out; }
             accessible-role: button;
             accessible-label: option;
             accessible-action-default => { root.picked(i); }
@@ -772,7 +778,7 @@ export component IconButton inherits Rectangle {
     height: 26px;
     border-radius: 6px;
     background: touch.pressed && root.enabled ? Skin.border : touch.has-hover && root.enabled ? Skin.surface-hover : Skin.surface-hover.transparentize(1);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     opacity: root.enabled ? 1 : 0.3;
     accessible-role: button;
     accessible-label: root.label;

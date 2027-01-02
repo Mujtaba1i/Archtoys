@@ -100,7 +100,7 @@ export component Main inherits Rectangle {
         : touch.has-hover ? Skin.aurora-accent.darker(0.08) : Skin.aurora-accent;
     border-width: root.muted || root.danger ? 1px : 0;
     border-color: root.danger ? #D13438 : Skin.aurora-accent;
-    animate background { duration: 150ms; }
+    animate background { duration: Skin.ms(150ms); }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: (root.enabled && !root.muted) || root.danger;
@@ -136,7 +136,7 @@ component Choices inherits Rectangle {
             horizontal-stretch: 1;
             border-radius: 7px;
             background: i == root.selected ? Skin.pick(#2a2b30, #ffffff) : t.has-hover ? Skin.control : Skin.control.transparentize(1);
-            animate background { duration: 150ms; }
+            animate background { duration: Skin.ms(150ms); }
             accessible-role: button;
             accessible-label: option;
             accessible-checked: i == root.selected;
@@ -296,8 +296,8 @@ component NameField inherits Rectangle {
         input.focus();
     }
     property <float> sweep: root.shine ? 1 : 0;
-    animate sweep { duration: 1400ms; easing: ease-in-out; }
-    property <float> glow: root.pulse ? (1 - Math.cos(animation-tick() / 1800ms * 360deg)) / 2 : 0;
+    animate sweep { duration: Skin.ms(1400ms); easing: ease-in-out; }
+    property <float> glow: root.pulse && !Skin.still ? (1 - Math.cos(animation-tick() / 1800ms * 360deg)) / 2 : 0;
     changed spr => { if !root.spr { root.stars-hover = false; } }
     height: 46px;
     border-radius: 10px;
@@ -385,7 +385,7 @@ component NameField inherits Rectangle {
                     height: 16px;
                     colorize: root.open || root.pulse ? Skin.aurora-accent : Skin.text-muted;
                     transform-rotation: root.open ? 180deg : 0deg;
-                    animate transform-rotation { duration: 150ms; }
+                    animate transform-rotation { duration: Skin.ms(150ms); }
                 }
                 a := TouchArea { clicked => { root.arrow(); } }
             }
@@ -710,7 +710,7 @@ export component RenameWindow inherits Window {
     property <bool> editing-saved;
     property <bool> helping;
     property <float> help-t: root.helping ? 1 : 0;
-    animate help-t { duration: 260ms; easing: ease-out; }
+    animate help-t { duration: Skin.ms(260ms); easing: ease-out; }
     property <string> search-before;
     property <string> replace-before;
     property <bool> naming;
@@ -931,16 +931,16 @@ export component RenameWindow inherits Window {
                         ] : Rectangle {
                             property <length> full: tab-text.preferred-width + 28px + (i > 0 ? 4px : 0);
                             width: i == 2 ? (root.problems > 0 ? self.full : 0) : self.full;
-                            animate width { duration: 280ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1); }
+                            animate width { duration: Skin.ms(280ms); easing: cubic-bezier(0.2, 0.7, 0.2, 1); }
                             clip: true;
                             opacity: i == 2 && root.problems == 0 ? 0 : 1;
-                            animate opacity { duration: 200ms; }
+                            animate opacity { duration: Skin.ms(200ms); }
                             Rectangle {
                                 x: i > 0 ? 4px : 0;
                                 width: tab-text.preferred-width + 28px;
                                 border-radius: 7px;
                                 background: root.tab == i ? Skin.pick(#2a2b30, #ffffff) : tt.has-hover ? Skin.control : Skin.control.transparentize(1);
-                                animate background { duration: 150ms; }
+                                animate background { duration: Skin.ms(150ms); }
                                 accessible-role: AccessibleRole.tab;
                                 accessible-label: t.label;
                                 accessible-checked: root.tab == i;
@@ -977,7 +977,7 @@ export component RenameWindow inherits Window {
                 property <length> col2: self.inner - self.col1;
                 Rectangle {
                     x: -root.tab * card.width;
-                    animate x { duration: 320ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1); }
+                    animate x { duration: Skin.ms(320ms); easing: cubic-bezier(0.2, 0.7, 0.2, 1); }
                     width: 3 * card.width;
                     for list[l] in [root.all-rows, root.renamed-rows] : VerticalLayout {
                         x: l * card.width;
