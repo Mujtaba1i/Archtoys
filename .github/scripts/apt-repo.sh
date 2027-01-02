@@ -6,7 +6,7 @@ set -euo pipefail
 
 deb=$1
 repo=$2
-keep=${APT_KEEP:-3}
+keep=${APT_KEEP:-10}
 url=${APT_URL:-https://mujtaba1i.github.io/archtoys-apt}
 
 [ -f "$deb" ] || {
@@ -26,7 +26,7 @@ pool=pool/main/a/archtoys
 mkdir -p "$repo/$pool" "$repo/dists/stable/main/binary-amd64"
 cp "$deb" "$repo/$pool/"
 cd "$repo"
-# keep a few old versions so `apt install archtoys=OLD` works for a while
+# keep the last 10 (about 100 MB, Pages sites stop at 1 GB) so `apt install archtoys=OLD` works for a few months. Older: GitHub Releases
 ls "$pool"/archtoys_*_amd64.deb | sort -V | head -n -"$keep" | xargs -r rm -f
 
 apt-ftparchive --arch amd64 packages "$pool" > dists/stable/main/binary-amd64/Packages
