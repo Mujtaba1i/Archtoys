@@ -2,7 +2,7 @@
 
 Thank you for helping. Bug reports, ideas and pull requests are all welcome. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-When your pull request is merged, the next release thanks you by name in its release notes and in [SUPPORTERS.md](SUPPORTERS.md).
+When your pull request is merged, the next release thanks you by name in its release notes, and [SUPPORTERS.md](SUPPORTERS.md) counts it in its contributors table and chart (pull requests, fixes, features and lines).
 
 ## Reporting a problem
 
