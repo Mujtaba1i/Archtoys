@@ -968,18 +968,28 @@ class App:
         opened, on GNOME about 19 px off (v1.3.6). X11's live picker asks the X server at the click.
         seen=False where the frozen screen doesn't say (its toolbars, a text or screenshot capture's drag,
         which Slint follows itself): there the moves go first and the click or key after them, in order."""
+        waits = self.frozen_since is not None and seen
+
+        def there(px, py):
+            lx, ly = px / self.scale, py / self.scale
+
+            def test(line):
+                got = POINTER_LINE.search(line)
+                return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.5 and abs(float(got.group(2)) - ly) < 0.5
+            return test
+        # a step first, on every desktop (a move to where it already is sends nothing), seen before the
+        # move on: Slint tells a move once a frame, and a step and back within one told nothing (v1.3.6)
+        sx = x + 1 if x < 100 else x - 1
         since = self.mark()
-        # a step first, on every desktop: a move to where it already is sends nothing
-        xdo("mousemove", x + 1 if x < 100 else x - 1, y)
+        xdo("mousemove", sx, y)
+        if waits:
+            self.said(since, there(sx, y))
+        since = self.mark()
         xdo("mousemove", x, y)
-        if self.frozen_since is None or not seen:
+        if not waits:
             return
         lx, ly = x / self.scale, y / self.scale
-
-        def there(line):
-            got = POINTER_LINE.search(line)
-            return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.5 and abs(float(got.group(2)) - ly) < 0.5
-        if not self.said(since, there):
+        if not self.said(since, there(x, y)):
             tail = self.output()[-300:]
             # closed, so the next check doesn't start with it in the way
             xdo("key", "Escape")

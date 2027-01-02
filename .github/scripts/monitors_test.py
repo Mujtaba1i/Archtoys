@@ -731,9 +731,24 @@ def checks(e, wl, name, pic):
     def pointer(gx, gy, m=None, sync=True):
         """The pointer to (gx, gy), kept on monitor m, and where it really is (both desktops put a fake pointer
         on whole logical pixels). With a frozen screen up (and sync), once the app saw it there."""
+        synced = sync and frozen["since"] is not None and m
+        if gnome and m:
+            # GNOME: a hop to a place away from here and from the target, then the step, each seen
+            # before the next: Slint tells a move once a frame, so hops back to where the frozen screen
+            # first saw the mouse within one frame told nothing (v1.3.6)
+            x, y = whole_point(gx, gy, m)
+            here = tuple(wl.eval("global.get_pointer().slice(0, 2)") or ())
+            away = next(p for p in ((int(m.x + m.lw / 2), int(m.y + m.lh / 2)), (int(m.x + m.lw / 4), int(m.y + m.lh / 4)),
+                                    (int(m.x + m.lw * 3 / 4), int(m.y + m.lh * 3 / 4)))
+                        if p != here and abs(p[0] - x) + abs(p[1] - y) > 4)
+            for hop in (away, (x + step_side(m, x), y)):
+                mark = log_mark()
+                wl.send(f"move {hop[0]} {hop[1]}")
+                if synced:
+                    seen_at(mark, m, hop)
         mark = log_mark()
         pos = move_pointer(gx, gy, m)
-        if sync and frozen["since"] is not None and m:
+        if synced:
             seen_at(mark, m, pos)
         return pos
 
@@ -743,11 +758,10 @@ def checks(e, wl, name, pic):
             got = None
             # a real move, as a hand makes: Archtoys on GNOME picks nothing until the mouse moves (the
             # place GNOME gives when the frozen screen opens is off, v1.3.6). A step inside m, then there
-            # through the monitor's middle: GNOME didn't move a pointer along the top edge, from one top
-            # corner to the other it stayed put (v1.3.6)
-            if m:
-                wl.send(f"move {int(m.x + m.lw / 2)} {int(m.y + m.lh / 2)}")
-            wl.send(f"move {x + step_side(m, x)} {y}")
+            # the hops away and the step came first (pointer()): GNOME didn't move a pointer along the
+            # top edge from one top corner to the other, and a move needs a place to come from (v1.3.6)
+            if not m:
+                wl.send(f"move {x + 1} {y}")
             for _ in range(4):  # relative moves with GNOME's acceleration can stop short or overshoot
                 wl.send(f"move {x} {y}")
                 got = wl.eval("global.get_pointer().slice(0, 2)")
