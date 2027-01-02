@@ -75,21 +75,34 @@ def pull_requests(rev=None):
         prs.append({"number": number, "login": login, "title": section(title)[1], "kind": kind(title),
                     "added": added, "removed": removed, "sha": sha})
     # a pull request whose branch holds another person's merged pull request: that one's lines are
-    # counted once, for that person, not again in the outer one (CodeRabbit, PR #100)
-    counted = {p["sha"]: p for p in prs}
+    # counted once, for that person. The outer one counts its own commits only, so lines it rewrote
+    # from the inner one still count for it (CodeRabbit, PR #100)
+    counted = {p["sha"] for p in prs}
     for p in prs:
-        inside = git("log", "--merges", "--format=%H", f"{p['sha']}^1..{p['sha']}^2").split()
-        for sha in inside:
-            if sha in counted and sha != p["sha"]:
-                p["added"] = max(0, p["added"] - counted[sha]["added"])
-                p["removed"] = max(0, p["removed"] - counted[sha]["removed"])
+        inside = [sha for sha in git("log", "--merges", "--format=%H", f"{p['sha']}^1..{p['sha']}^2").split()
+                  if sha in counted and sha != p["sha"]]
+        if inside:
+            p["added"], p["removed"] = own_lines(p["sha"], inside)
     return prs
+
+
+def own_lines(sha, inside):
+    """Lines added and removed by the commits of merge `sha`'s branch that aren't in the pull requests
+    merged into it (`inside`), without NOT_LINES."""
+    excludes = [f":(exclude,glob){p}" for p in NOT_LINES]
+    out = git("log", "--no-merges", "--numstat", "--format=", f"{sha}^1..{sha}^2",
+              *[f"^{n}^2" for n in inside], "--", ".", *excludes)
+    return count(out)
 
 
 def lines(sha):
     """Lines added and removed by the merge (what the pull request brought), without NOT_LINES."""
     excludes = [f":(exclude,glob){p}" for p in NOT_LINES]
-    out = git("diff", "--numstat", f"{sha}^1", sha, "--", ".", *excludes)
+    return count(git("diff", "--numstat", f"{sha}^1", sha, "--", ".", *excludes))
+
+
+def count(out):
+    """(added, removed) of git's --numstat rows."""
     added = removed = 0
     for row in out.splitlines():
         a, r, _ = (row.split("\t", 2) + ["", ""])[:3]

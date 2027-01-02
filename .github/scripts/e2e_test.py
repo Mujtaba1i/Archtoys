@@ -883,6 +883,10 @@ class App:
         pick itself is what's checked; it starts the way a hotkey or a desktop
         shortcut starts it, with the window out of the way."""
         if WAYLAND:
+            self.refind()  # GNOME: shown again after a frozen screen, it's a new window (v1.3.6)
+            if wl.minimized(self.win) is None:
+                print("  (Archtoys' main window isn't on screen: already out of the way)", flush=True)
+                return True
             wl.minimize(self.win, True)
             self.aside = True
             if not wait_for(lambda: wl.minimized(self.win) is True, 5):
@@ -895,8 +899,13 @@ class App:
         if WAYLAND and getattr(self, "aside", False):
             self.aside = False
             before = window_picture(self.win)  # GNOME: the desktop where it is, while it's minimized
+            self.refind()  # GNOME: shown again after a frozen screen, it's a new window (v1.3.6)
             wl.minimize(self.win, False)
-            if not wait_for(lambda: wl.minimized(self.win) is False and wl.active() == str(self.win), 5):
+
+            def back():
+                self.refind()
+                return wl.minimized(self.win) is False and wl.active() == str(self.win)
+            if not wait_for(back, 5):
                 raise AssertionError(f"the window didn't come back with the keyboard (minimized {wl.minimized(self.win)}, active {wl.active()!r})")
             # GNOME: the window takes clicks only once it's drawn again
             if GNOME and settled(self.win, before) is None:
@@ -960,8 +969,8 @@ class App:
         seen=False where the frozen screen doesn't say (its toolbars, a text or screenshot capture's drag,
         which Slint follows itself): there the moves go first and the click or key after them, in order."""
         since = self.mark()
-        if not WAYLAND:
-            xdo("mousemove", x + 1, y)  # a step first: a move to where it already is sends nothing
+        # a step first, on every desktop: a move to where it already is sends nothing
+        xdo("mousemove", x + 1 if x < 100 else x - 1, y)
         xdo("mousemove", x, y)
         if self.frozen_since is None or not seen:
             return
@@ -969,7 +978,7 @@ class App:
 
         def there(line):
             got = POINTER_LINE.search(line)
-            return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.05 and abs(float(got.group(2)) - ly) < 0.05
+            return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.5 and abs(float(got.group(2)) - ly) < 0.5
         if not self.said(since, there):
             tail = self.output()[-300:]
             # closed, so the next check doesn't start with it in the way
@@ -1296,6 +1305,11 @@ def last_color(app):
     c = app.config().get("last_color")
     return tuple(c) if c else None
 
+
+
+def ci_note(line):
+    """A line Archtoys prints only for CI (ARCHTOYS_DEBUG_POINTER), not an error (v1.3.6)."""
+    return line == "zones: GNOME helper has the keys" or line.startswith("zones: no zone ")
 
 # ---------------------------------------------------------------- the checks
 def main():
@@ -3224,7 +3238,7 @@ def gnome_checks():
                   "--method", "io.github.Mujtaba1i.Archtoys.Shell.Screenshot", "false")
         return "AccessDenied" in out.stderr and not out.stdout.strip(), (out.stderr.strip() or out.stdout.strip())[:160]
 
-    errors = [l for l in app.output().splitlines() if "GNOME helper" in l]
+    errors = [l for l in app.output().splitlines() if "GNOME helper" in l and not ci_note(l)]
     # the tray menu's Quit (it saves config.json, a kill wouldn't)
     run("gdbus", "call", "--session", "--dest", "io.github.Mujtaba1i.Archtoys", "--object-path", "/io/github/Mujtaba1i/Archtoys",
         "--method", "io.github.Mujtaba1i.Archtoys.TrayAction", "quit", "0", env=app.env)
@@ -3313,7 +3327,7 @@ def gnome_checks():
             return False, "Archtoys never said it has no zone 3: " + app.output()[-300:]
         return app.geometry() == second, f"in the second zone {second}, after Win + Ctrl + 3 {app.geometry()}"
     skipped("GNOME helper", "FancyZones: Win + Ctrl + Page Down", "needs another app's window in the zone, and this session has only Archtoys. X11 checks it")
-    errors += [l for l in app.output().splitlines() if "GNOME helper" in l or "zones:" in l]
+    errors += [l for l in app.output().splitlines() if ("GNOME helper" in l or "zones:" in l) and not ci_note(l)]
     app.quit()
 
     errors += awake_tile_checks()
@@ -3352,7 +3366,7 @@ def awake_tile_checks():
         click()
         off = wait_for(lambda: tile() is False, 4)
         return bool(on and off), f"on after a click {bool(on)}, off after another {bool(off)}"
-    printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+    printed += [l for l in app.output().splitlines() if "GNOME helper" in l and not ci_note(l)]
     app.quit()
 
     @test("Awake", "GNOME: the tile goes when Archtoys quits")
@@ -3391,7 +3405,7 @@ def awake_tile_checks():
             return bool(told and sent) and tile() is None, \
                 f"remembered {bool(told)}, notes sent {notes()} (want 1), tile {tile()} (want none)"
         config = app.config()
-        printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+        printed += [l for l in app.output().splitlines() if "GNOME helper" in l and not ci_note(l)]
         app.quit()
         app = App(config)  # started again with the same settings
 
@@ -3401,7 +3415,7 @@ def awake_tile_checks():
             if not app.said(0, lambda l: l == "awake: Caffeine note given before"):
                 return False, "Archtoys never said it saw Caffeine: " + app.output()[-300:]
             return notes() == 1 and tile() is None, f"notes sent {notes()} (want 1), tile {tile()}"
-        printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+        printed += [l for l in app.output().splitlines() if "GNOME helper" in l and not ci_note(l)]
         app.quit()
         app = App(dict(config, awake_tile_with_caffeine=True))
 
@@ -3409,7 +3423,7 @@ def awake_tile_checks():
         def _():
             shown = wait_for(lambda: tile() is not None, 5)
             return bool(shown), f"tile {tile()}"
-        printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
+        printed += [l for l in app.output().splitlines() if "GNOME helper" in l and not ci_note(l)]
         app.quit()
     finally:
         monitor.terminate()

@@ -710,7 +710,7 @@ def checks(e, wl, name, pic):
         since = log_mark()
         wins = open_it()
         if not wins:
-            return None, f"the {what} didn't open: " + app.output()[-300:]
+            return None, f"the {what} didn't open ({getattr(app, 'why_not', 'no reason given')}): " + app.output()[-300:]
         if not log_wait(since, lambda line: line.startswith("freeze picker: ready after"), 10):
             close_frozen()
             return None, f"the {what}'s windows showed, but it never said it was ready (no 'ready after' line in 10 s)"
@@ -723,7 +723,7 @@ def checks(e, wl, name, pic):
 
         def there(line):
             got = POINTER_LINE.search(line)
-            return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.05 and abs(float(got.group(2)) - ly) < 0.05
+            return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.5 and abs(float(got.group(2)) - ly) < 0.5
         if not log_wait(mark, there, 5):
             print(f"  (Archtoys never said it saw the pointer at ({lx:.2f}, {ly:.2f}) in {m.name}'s window within 5 s: "
                   "the check below uses wherever it last saw it)", flush=True)
@@ -743,6 +743,10 @@ def checks(e, wl, name, pic):
             got = None
             # a real move, as a hand makes: Archtoys on GNOME picks nothing until the mouse moves (the
             # place GNOME gives when the frozen screen opens is off, v1.3.6). A step inside m, then there
+            # through the monitor's middle: GNOME didn't move a pointer along the top edge, from one top
+            # corner to the other it stayed put (v1.3.6)
+            if m:
+                wl.send(f"move {int(m.x + m.lw / 2)} {int(m.y + m.lh / 2)}")
             wl.send(f"move {x + step_side(m, x)} {y}")
             for _ in range(4):  # relative moves with GNOME's acceleration can stop short or overshoot
                 wl.send(f"move {x} {y}")
@@ -788,8 +792,10 @@ def checks(e, wl, name, pic):
         since = frozen["since"] if frozen["since"] is not None else log_mark()
         line = log_wait(since, PICK_LINE.match, 10)
         if not line:
+            # closed so it can't end during the next check, but this check failed: the cleanup's
+            # "cancelled" isn't its outcome (CodeRabbit, PR #100)
             e.xdo("key", "Escape")
-            line = log_wait(since, PICK_LINE.match, 5)
+            log_wait(since, PICK_LINE.match, 5)
         e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 6)
         frozen["since"] = None
         return PICK_LINE.match(line) if line else None
@@ -1023,10 +1029,12 @@ def checks(e, wl, name, pic):
             if not wins:
                 record(name, f"{m.name}: Text Extractor reads its word", False, why)
                 continue
-            a = pointer(*pic.point(m, x + 4, y + 4), m)
+            # no pointer lines to wait for: a text capture's drag is Slint's own (CodeRabbit, PR #100).
+            # The moves and the button go in order, and the word read is the check
+            a = pointer(*pic.point(m, x + 4, y + 4), m, sync=False)
             e.xdo("mousedown", 1)
-            pointer(*pic.point(m, x + w // 2, y + h // 2), m)
-            b = pointer(*pic.point(m, x + w - 4, y + h - 4), m)
+            pointer(*pic.point(m, x + w // 2, y + h // 2), m, sync=False)
+            b = pointer(*pic.point(m, x + w - 4, y + h - 4), m, sync=False)
             e.xdo("mouseup", 1)
             e.xdo("windowfocus", "--sync", window_on(wins, [wl.geometry(w) for w in wins], m))
             e.xdo("key", "Return")

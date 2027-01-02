@@ -108,6 +108,24 @@ class History(unittest.TestCase):
         people = {p["login"]: p["added"] for p in c.people(c.pull_requests())}
         self.assertEqual(people, {"tom": 3, "sara": 1})
 
+    def test_lines_the_outer_pull_request_rewrote_still_count_for_it(self):
+        # CodeRabbit's case: sara replaces tom's 3 lines with 1 and adds a 1-line file
+        sh("checkout", "-qb", "pr80", cwd=self.dir)
+        sh("checkout", "-qb", "pr81", cwd=self.dir)
+        self.write("src/t.rs", "t\nt\nt\n")
+        sh("add", "-A", cwd=self.dir)
+        sh("commit", "-qm", "tom", cwd=self.dir)
+        sh("checkout", "-q", "pr80", cwd=self.dir)
+        sh("merge", "-q", "--no-ff", "pr81", "-m", "Merge pull request #81 from tom/t", "-m", "FIX: t", cwd=self.dir)
+        self.write("src/t.rs", "one\n")
+        self.write("src/s.rs", "s\n")
+        sh("add", "-A", cwd=self.dir)
+        sh("commit", "-qm", "sara", cwd=self.dir)
+        sh("checkout", "-q", "main", cwd=self.dir)
+        sh("merge", "-q", "--no-ff", "pr80", "-m", "Merge pull request #80 from sara/s", "-m", "FEATURE: s", cwd=self.dir)
+        people = {p["login"]: (p["added"], p["removed"]) for p in c.people(c.pull_requests())}
+        self.assertEqual(people, {"tom": (3, 0), "sara": (2, 3)})
+
     def test_since_is_the_earliest_release_of_any_of_their_pull_requests(self):
         self.assertEqual(c.earliest(["v1.1.0", "v1.0.0", ""]), "v1.0.0")
         self.assertEqual(c.earliest(["v1.10.0", "v1.9.2"]), "v1.9.2")
