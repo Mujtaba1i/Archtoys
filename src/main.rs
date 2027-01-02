@@ -240,6 +240,24 @@ pub(crate) fn cpu_drawn() -> bool {
     !cfg!(feature = "opengl")
 }
 
+/// Gives a window Reduce motion's value, false once the window is gone
+type StillSetter = Box<dyn Fn(bool) -> bool>;
+
+thread_local! {
+    /// The open windows other than the main one, each told at once when Reduce motion changes
+    /// (they copy it when they open, CodeRabbit on PR #100)
+    static STILL_WINDOWS: RefCell<Vec<StillSetter>> = RefCell::new(Vec::new());
+}
+
+/// A window to tell when Reduce motion changes. `set` gives it the value, false once it's gone.
+pub(crate) fn follow_still(set: impl Fn(bool) -> bool + 'static) {
+    STILL_WINDOWS.with(|w| w.borrow_mut().push(Box::new(set)));
+}
+
+fn spread_still(on: bool) {
+    STILL_WINDOWS.with(|w| w.borrow_mut().retain(|set| set(on)));
+}
+
 /// CI (ARCHTOYS_DEBUG_POINTER): a line the end-to-end test waits for, so it waits on what
 /// happened and not on a guessed time (v1.3.6)
 pub(crate) fn ci_note(line: &str) {
@@ -739,6 +757,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(ui) = settings_ui.upgrade() {
             picker::NO_CURSOR.store(ui.global::<Desktop>().get_no_cursor(), std::sync::atomic::Ordering::Relaxed);
             ui_state::refresh_rows(&ui); // names on or off
+            spread_still(ui.get_setting_reduce_motion());
             persist_config(&ui, &settings_history);
             sync_autostart_entry(ui.get_setting_autostart());
         }

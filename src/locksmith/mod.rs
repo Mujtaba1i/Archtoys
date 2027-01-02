@@ -146,6 +146,8 @@ fn skin(w: &LocksmithWindow) {
         to.set_still(from.get_still());
         to.set_aurora(from.get_aurora());
         to.set_real_shadows(!crate::cpu_drawn());
+        let weak = w.as_weak();
+        crate::follow_still(move |on| weak.upgrade().map(|w| w.global::<crate::Skin>().set_still(on)).is_some());
     }
 }
 

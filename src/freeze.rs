@@ -244,12 +244,21 @@ impl Layout {
         (l, t, r, b)
     }
 
+    /// Whether shared pixel (ix, iy) is one of monitor `i`'s, by `bounds` (no image edge here)
+    fn owns(&self, i: usize, ix: i32, iy: i32) -> bool {
+        let (l, t, r, b) = self.bounds(i, i32::MAX as u32, i32::MAX as u32);
+        (l..=r).contains(&ix) && (t..=b).contains(&iy)
+    }
+
     /// Screenshot pixel → (monitor, logical point in its window). None in a
     /// gap between monitors of different sizes.
     pub(crate) fn place(&self, ix: i32, iy: i32) -> Option<(usize, f32, f32)> {
         let gx = self.fit.x + (ix as f32 + 0.5) / self.fit.sx;
         let gy = self.fit.y + (iy as f32 + 0.5) / self.fit.sy;
-        let i = self.screens.iter().position(|s| s.rect.contains(gx, gy))?;
+        // a pixel's middle a hair outside in f32 (107.5 % at y 100: 99.999992) is still its
+        // monitor's, as `bounds` says (CodeRabbit, PR #100)
+        let i = (self.screens.iter().position(|s| s.rect.contains(gx, gy)))
+            .or_else(|| (0..self.screens.len()).find(|&i| self.owns(i, ix, iy)))?;
         let s = &self.screens[i];
         Some((i, (gx - s.rect.x) / s.unit, (gy - s.rect.y) / s.unit))
     }
@@ -1534,6 +1543,11 @@ mod tests {
         assert!(bad.is_empty(), "a row maps back to another: {bad:?}");
         let down = layout.nudge(layout.shared_pixel(1, 0, 100), 0, 1, 3984, 1188).unwrap();
         assert_eq!(layout.at(1, down.0, down.1).1, 101, "Down stayed on its row");
+        // its first row is its own, and Down from there goes on
+        let first = layout.shared_pixel(1, 0, 0);
+        assert_eq!(layout.place(first.0, first.1).map(|p| p.0), Some(1), "row 0 belongs to no monitor");
+        let down = layout.nudge(first, 0, 1, 3984, 1188).unwrap();
+        assert_eq!(layout.at(1, down.0, down.1).1, 1, "Down from row 0");
     }
 
     #[test]

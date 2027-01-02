@@ -709,6 +709,8 @@ fn open_editor(ui: &AppWindow, slot: Option<usize>, layout: Layout) {
     window.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
     window.global::<crate::Skin>().set_still(ui.global::<crate::Skin>().get_still());
     window.global::<crate::Skin>().set_aurora(ui.global::<crate::Skin>().get_aurora());
+    let weak = window.as_weak();
+    crate::follow_still(move |on| weak.upgrade().map(|w| w.global::<crate::Skin>().set_still(on)).is_some());
     window.set_name(layout.name.clone().into());
     window.set_space_on(layout.space > 0);
     if layout.space > 0 {
@@ -971,7 +973,11 @@ fn hide_in(cell: &'static std::thread::LocalKey<RefCell<Option<Overlay>>>) {
 /// The overlay window, made the first time: a layer over the screens (X11),
 /// or KDE's small window (Wayland).
 fn ensure_overlay(ui: &AppWindow, cell: &mut Option<Overlay>, layer: bool) {
-    if cell.is_some() {
+    if let Some(overlay) = cell.as_ref() {
+        // kept hidden between drags: today's theme and Reduce motion (CodeRabbit, PR #100)
+        let skin = overlay.window.global::<crate::Skin>();
+        skin.set_dark_t(ui.global::<crate::Skin>().get_dark_t());
+        skin.set_still(ui.global::<crate::Skin>().get_still());
         return;
     }
     match crate::freeze::create_on(None, layer, ZoneOverlayWindow::new) {
@@ -1009,6 +1015,10 @@ fn show_compact(ui: &AppWindow, shown: Option<&Shown>) {
         hide_in(&KDE_STRIP);
         show_small(ui, &KDE_TAB, None, TAB);
     } else if strip_up {
+        show_small(ui, &KDE_STRIP, snap, strip_size());
+    } else if ui.global::<crate::Skin>().get_still() {
+        // Reduce motion: the strip at once, no grow (CodeRabbit, PR #100)
+        hide_in(&KDE_TAB);
         show_small(ui, &KDE_STRIP, snap, strip_size());
     } else {
         show_small(ui, &KDE_TAB, snap, TAB);
