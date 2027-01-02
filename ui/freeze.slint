@@ -304,7 +304,7 @@ component HintToast inherits Rectangle {
     property <bool> over;
     property <float> left: 1;
     init => { self.left = 0; }
-    animate left { duration: 7s; }
+    animate left { duration: Skin.ms(7s); }
     Timer {
         interval: 7s;
         running: !root.over;
@@ -425,11 +425,11 @@ component QrHighlight inherits Rectangle {
         self.grow = 0;
         self.fade = 1;
     }
-    animate grow { duration: 520ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-    animate fade { duration: 520ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate grow { duration: Skin.ms(520ms); easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate fade { duration: Skin.ms(520ms); easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
     // the 600 ms fade of the mockups when it goes and comes back
     property <float> on: root.shown ? 1 : 0;
-    animate on { duration: 600ms; easing: ease; }
+    animate on { duration: Skin.ms(600ms); easing: ease; }
     opacity: root.fade * root.on;
     // the corners' frame: 10 outside the code, grown about its middle
     property <length> half-w: (root.spot.w / 2 + 10px) * (1 + root.grow);
@@ -1362,7 +1362,7 @@ export component FreezePickerWindow inherits Window {
     // "2 codes found": a quick fade 3 s after it shows
     if root.ready && root.qr-title != "" : Rectangle {
         opacity: root.qr-pill-gone ? 0 : 1;
-        animate opacity { duration: 250ms; easing: ease-out; }
+        animate opacity { duration: Skin.ms(250ms); easing: ease-out; }
         x: (root.width - self.width) / 2;
         // under the ruler's toolbar
         y: root.ruler-mode ? 84px : 52px;

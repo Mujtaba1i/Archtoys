@@ -75,7 +75,7 @@ export component AwakeCup inherits Rectangle {
     // three wisps (the middle one higher) rise and fade one after the other while it steams
     for i in [0, 1, 2] : Rectangle {
         // 2 s each, the next one 0.6 s later (mockup 14)
-        property <float> phase: root.moving ? Math.mod(animation-tick() / 2000ms + 1 - i * 0.3, 1) : 0.5;
+        property <float> phase: root.moving && !Skin.still ? Math.mod(animation-tick() / 2000ms + 1 - i * 0.3, 1) : 0.5;
         x: root.size * (8 + 3 * i) / 24 - root.stroke / 2;
         y: root.size * ((i == 1 ? root.steam-top : root.steam-top + 1) + (root.moving ? 2 - 6 * self.phase : 0)) / 24 - root.stroke / 2;
         width: root.stroke;
@@ -171,7 +171,7 @@ component Chip inherits Rectangle {
     background: root.selected ? Skin.pick(#26272b, #ffffff) : touch.has-hover ? Skin.surface-hover : root.base;
     border-width: root.selected ? 1.5px : 1px;
     border-color: root.selected ? Skin.aurora-accent : Skin.pick(#ecedf014, #16171a14);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     accessible-role: button;
     accessible-label: root.text == "∞" ? "Until turned off" : root.text;
     accessible-checked: root.selected;

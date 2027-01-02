@@ -11,7 +11,9 @@ on stdin, each answered "ok" once GNOME has it:
 GNOME takes only relative moves without a screen cast, so a move goes there
 in steps, reading where the pointer is (org.gnome.Shell.Eval, unsafe mode
 from the CI extension) until it is exactly there."""
+import subprocess
 import sys
+import time
 
 from gi.repository import Gio, GLib
 
@@ -27,6 +29,9 @@ RD = "org.gnome.Mutter.RemoteDesktop"
 session = call(RD, "/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession", None, "(o)").unpack()[0]
 SESSION = RD + ".Session"
 call(RD, session, SESSION, "Start")
+# no pointer acceleration: a relative step of N pixels moves N pixels, not more or fewer by its speed
+for key, value in (("accel-profile", "flat"), ("speed", "0.0")):
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.peripherals.mouse", key, value], check=False)
 
 
 def notify(method, fmt, *args):
@@ -43,11 +48,17 @@ def pointer():
 
 
 def move(x, y):
+    # one step at a time: the next is worked out only once GNOME has moved the pointer for this one.
+    # Read too early, the same step went twice and overshot (v1.3.6)
     for _ in range(8):
         px, py = pointer()
         if (px, py) == (x, y):
             return
         notify("NotifyPointerMotionRelative", "(dd)", float(x - px), float(y - py))
+        for _ in range(200):  # up to 2 s
+            if pointer() != (px, py):
+                break
+            time.sleep(0.01)
 
 
 for line in sys.stdin:

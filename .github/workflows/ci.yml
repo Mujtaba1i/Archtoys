@@ -196,11 +196,12 @@ jobs:
 
       # bytes and memory, not time: the same on every run, so it can fail a pull request
       - name: Startup budget (what starting reads and keeps, against the latest release)
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/latest"
-          gh release download --repo "$GITHUB_REPOSITORY" -p archtoys-linux-x86_64.tar.gz -O - | tar xz -C "$RUNNER_TEMP/latest" archtoys
+          # the public download link, not the API: no share of the repo's hourly API calls (v1.3.6)
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/latest.tar.gz" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/archtoys-linux-x86_64.tar.gz"
+          tar xzf "$RUNNER_TEMP/latest.tar.gz" -C "$RUNNER_TEMP/latest" archtoys
           xvfb-run -a bash .github/scripts/startup-budget.sh bin/archtoys "$RUNNER_TEMP/latest/archtoys"
 
       # made-up releases here, real updates of each install are checked after a release (package-check)
@@ -214,6 +215,44 @@ jobs:
       - name: End to end (the app used like a person would)
         if: ${{ !cancelled() }}
         run: dbus-run-session -- python3 .github/scripts/e2e_test.py bin/archtoys
+
+  # issue #98: each scenario in its own network namespace with a made-up DNS, under strace (curl and
+  # every child too). Fails closed: controls that do go where they shouldn't must be caught first
+  network:
+    name: Goes online only when it should
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archtoys
+          path: bin
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apt
+        with:
+          path: ~/apt-cache
+          key: apt-${{ github.job }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-${{ github.job }}-
+
+      - name: Install what the test needs
+        run: |
+          chmod +x bin/archtoys
+          bash .github/scripts/apt-cached.sh strace xvfb xauth dbus python3-pil fonts-dejavu-core tesseract-ocr \
+            libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        with:
+          path: ~/apt-cache
+          key: ${{ steps.apt.outputs.cache-primary-key }}
+
+      - name: "Network: startup, idle, updates, Font Finder, Text Extractor and ha.mr go only where they should"
+        run: sudo --preserve-env=GITHUB_STEP_SUMMARY python3 .github/scripts/net_watch.py bin/archtoys
 
   # Plasma 5 and 6 both, since KWin 6 holds a script's move back while a size change waits for the app
   app-tests-plasma5:
@@ -362,6 +401,88 @@ jobs:
           cat .summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           rm -f .summary.md
           exit $rc
+
+  # v1.3.6: 2 and 3 monitors at their own scales, portrait ones, offsets, the main one not on the left.
+  # KDE's headless monitors have one pixel size, so the 1080p + 1440p + 4K mixes run on GNOME (monitors_test.py)
+  app-tests-monitors:
+    name: "Monitors (${{ matrix.desktop }}, case ${{ matrix.case }}: ${{ matrix.about }})"
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { desktop: "KDE Plasma 6", flag: "--kde", case: 1, about: "2 monitors, same size, same scale" }
+          - { desktop: "KDE Plasma 6", flag: "--kde", case: 2, about: "2 monitors, same size, weird scales" }
+          - { desktop: "KDE Plasma 6", flag: "--kde", case: 3, about: "2 monitors, 1080p and 4K, same scale" }
+          - { desktop: "KDE Plasma 6", flag: "--kde", case: 4, about: "2 monitors, 1080p and 4K, weird scales" }
+          - { desktop: "KDE Plasma 6", flag: "--kde", case: 5, about: "3 monitors, 1080p, 1440p and 4K, same scale" }
+          - { desktop: "KDE Plasma 6", flag: "--kde", case: 6, about: "3 monitors, weird scales" }
+          - { desktop: "GNOME", flag: "--gnome", case: 1, about: "2 monitors, same size, same scale" }
+          - { desktop: "GNOME", flag: "--gnome", case: 2, about: "2 monitors, same size, weird scales" }
+          - { desktop: "GNOME", flag: "--gnome", case: 3, about: "2 monitors, 1080p and 4K, same scale" }
+          - { desktop: "GNOME", flag: "--gnome", case: 4, about: "2 monitors, 1080p and 4K, weird scales" }
+          - { desktop: "GNOME", flag: "--gnome", case: 5, about: "3 monitors, 1080p, 1440p and 4K, same scale" }
+          - { desktop: "GNOME", flag: "--gnome", case: 6, about: "3 monitors, weird scales" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archtoys
+          path: bin
+
+      # privileged: KWin's binary has a file capability a plain container can't run
+      - name: "Install KDE Plasma 6 (Fedora)"
+        if: matrix.flag == '--kde'
+        run: |
+          chmod +x bin/archtoys
+          docker run -d --name desk --privileged -v "$PWD:/w" -w /w fedora:latest sleep infinity
+          docker exec desk bash -c '
+            dnf install -y -q kwin kscreen libkscreen qt6-qttools dbus-daemon dbus-tools fontconfig libX11 libxkbcommon \
+              libxkbcommon-x11 gcc wayland-devel plasma-wayland-protocols-devel wl-clipboard python3-pillow \
+              xdg-desktop-portal-kde tesseract tesseract-langpack-eng dejavu-sans-fonts >/dev/null
+            xml=/usr/share/plasma-wayland-protocols/fake-input.xml
+            wayland-scanner client-header "$xml" /tmp/fake-input.h
+            wayland-scanner private-code "$xml" /tmp/fake-input.c
+            cc -O2 -o /usr/local/bin/wayland-input .github/scripts/wayland-input.c /tmp/fake-input.c -I/tmp -lwayland-client -lm
+            kwin_wayland --version'
+
+      - name: "Install GNOME (Fedora)"
+        if: matrix.flag == '--gnome'
+        run: |
+          chmod +x bin/archtoys
+          docker run -d --name desk -v "$PWD:/w" -w /w fedora:latest sleep infinity
+          docker exec desk bash .github/scripts/gnome-e2e.sh install
+
+      - name: "${{ matrix.desktop }}, case ${{ matrix.case }}: everyday use and edges on every monitor"
+        env:
+          FLAG: ${{ matrix.flag }}
+          CASE: ${{ matrix.case }}
+        run: |
+          rc=0
+          if [ "$FLAG" = --kde ]; then
+            docker exec -e GITHUB_STEP_SUMMARY=/w/.summary.md -e MONITORS_ARTIFACTS=/w/monitors-artifacts -e CASE desk bash -c '
+              export XDG_RUNTIME_DIR="$(mktemp -d)"
+              chmod 700 "$XDG_RUNTIME_DIR"
+              dbus-run-session -- python3 .github/scripts/monitors_test.py bin/archtoys --kde --case "$CASE"' || rc=$?
+          else
+            docker exec -e GITHUB_STEP_SUMMARY=/w/.summary.md -e MONITORS_ARTIFACTS=/w/monitors-artifacts -e E2E_SCRIPT=monitors_test.py \
+              desk bash .github/scripts/gnome-e2e.sh bin/archtoys --gnome --case "$CASE" || rc=$?
+          fi
+          cat .summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          rm -f .summary.md
+          exit $rc
+
+      # each failed layout's picture (what Archtoys was shown), the desktop's log and Archtoys' log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: monitors-${{ matrix.flag }}-case-${{ matrix.case }}
+          path: monitors-artifacts
+          if-no-files-found: ignore
 
   accuracy:
     name: Accuracy
@@ -831,7 +952,7 @@ jobs:
   tidy-cache:
     name: Tidy the cache
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, accuracy]
+    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, network, accuracy]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -850,7 +971,7 @@ jobs:
   report:
     name: Report
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, app-tests-plasma6, app-tests-gnome, accuracy, speed, appimage, rpm-compare, packaging, security, tesseract-install]
+    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, app-tests-plasma6, app-tests-gnome, app-tests-monitors, network, accuracy, speed, appimage, rpm-compare, packaging, security, tesseract-install]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

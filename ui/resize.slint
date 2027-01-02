@@ -38,7 +38,7 @@ component Bar inherits Rectangle {
     border-radius: 5px;
     background: Skin.track;
     // not known yet: a short piece going round
-    property <float> moving: Math.mod(animation-tick() / 1600ms, 1);
+    property <float> moving: Skin.still ? 0.35 : Math.mod(animation-tick() / 1600ms, 1);
     Rectangle {
         x: root.fraction < 0 ? (root.width * 1.3 * root.moving - root.width * 0.3) : 0;
         width: root.fraction < 0 ? root.width * 0.3 : root.width * Math.clamp(root.fraction, 0, 1);
@@ -66,7 +66,7 @@ export component Button inherits Rectangle {
         : touch.has-hover ? Skin.border : Skin.surface-hover;
     border-width: root.primary ? 0 : root.selected ? 2px : 1px;
     border-color: root.danger ? Danger.border : root.selected ? Skin.aurora-accent : Skin.pick(#383c46, #d3d7df);
-    animate background { duration: 120ms; }
+    animate background { duration: Skin.ms(120ms); }
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }

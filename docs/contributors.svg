@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="102" viewBox="0 0 760 102" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+<style>text{fill:#1f2328}.dim{fill:#59636e}@media (prefers-color-scheme: dark){text{fill:#e6edf3}.dim{fill:#9198a1}}</style>
+<text x="0" y="20" font-size="16" font-weight="600">Lines added and removed by each contributor</text>
+<text x="0" y="61">@william7r</text>
+<rect x="170" y="44" width="480" height="16" rx="3" fill="#2da44e"/>
+<text class="dim" x="658" y="57">+708</text>
+<rect x="170" y="64" width="63" height="16" rx="3" fill="#cf222e"/>
+<text class="dim" x="241" y="77">−93</text>
+</svg>

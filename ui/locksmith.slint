@@ -253,7 +253,7 @@ export component LocksmithWindow inherits Window {
                 Rectangle {
                     x: 0;
                     width: root.counting ? parent.width : 0;
-                    animate width { duration: 5000ms; easing: linear; }
+                    animate width { duration: Skin.ms(5000ms); easing: linear; }
                     background: Skin.aurora-accent;
                     clip: true;
                     Text { x: 0; width: 120px; text: "Done"; color: Skin.aurora-ink; font-size: 15px; font-weight: 700; horizontal-alignment: center; }

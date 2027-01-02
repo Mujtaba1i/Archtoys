@@ -143,8 +143,11 @@ fn skin(w: &LocksmithWindow) {
         let to = w.global::<crate::Skin>();
         to.set_theme(from.get_theme());
         to.set_dark_t(from.get_dark_t());
+        to.set_still(from.get_still());
         to.set_aurora(from.get_aurora());
         to.set_real_shadows(!crate::cpu_drawn());
+        let weak = w.as_weak();
+        crate::follow_still(move |on| weak.upgrade().map(|w| w.global::<crate::Skin>().set_still(on)).is_some());
     }
 }
 
@@ -427,6 +430,9 @@ fn draw_rows(win: &Win) {
         })
         .collect();
     win.window.set_rows(ModelRc::new(VecModel::from(rows)));
+    for h in win.holders.iter().filter(|h| h.kept) {
+        crate::ci_note(&format!("file locksmith: {} listed, no End task", h.name));
+    }
 }
 
 /// End task (SIGTERM, as a Quit), or Force end (SIGKILL). Only the program that was

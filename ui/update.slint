@@ -190,7 +190,7 @@ export component UpdateDialog inherits Rectangle {
                     Rectangle {
                         x: 0;
                         width: parent.width * Math.clamp(Updater.progress, 0, 1);
-                        animate width { duration: 400ms; easing: ease-out; }
+                        animate width { duration: Skin.ms(400ms); easing: ease-out; }
                         border-radius: 4px;
                         background: Skin.aurora-accent;
                     }

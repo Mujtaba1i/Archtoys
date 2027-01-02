@@ -12,9 +12,15 @@ Want to join them? [Buy me a coffee](https://mujtaba1i.github.io/Archtoys/suppor
 
 Thank you to everyone whose pull request made Archtoys better.
 
-<!-- New contributors are added below this line by each release (prepare-release.sh). -->
+<!-- contributors:start -->
 
-- **[@william7r](https://github.com/william7r)**: [#95](https://github.com/Mujtaba1i/Archtoys/pull/95) the frozen screen stays sharp on monitors with a lower scale tha… <!-- gh:william7r -->
+| Contributor | Merged pull requests | Fixes | Features | Other | Lines added | Lines removed | Since |
+|---|---|---|---|---|---|---|---|
+| [@william7r](https://github.com/william7r) | 2 ([#95](https://github.com/Mujtaba1i/Archtoys/pull/95) [#99](https://github.com/Mujtaba1i/Archtoys/pull/99)) | 2 | 0 | 0 | +708 | −93 | v1.3.5 |
+
+![Lines each contributor added (green) and removed (red)](docs/contributors.svg)
+
+<!-- contributors:end -->
 
 ## Thank you
 

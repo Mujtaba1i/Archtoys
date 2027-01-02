@@ -46,9 +46,13 @@ CHANGES="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" cha
 TECHNICAL="$(printf '%s\n' "$LOG" | python3 "$(dirname "$0")/release_notes.py" technical)"
 PRS="$(git log --reverse --merges --format='%s%x1f%b%x1e' "$RANGE" | python3 "$(dirname "$0")/release_notes.py" prs)"
 BODY="$(printf '%s\n' "$LOG" | PRS="$PRS" python3 "$(dirname "$0")/release_notes.py" body)"
-# people's merged pull requests: thanked in SUPPORTERS.md, in the release commit (v1.3.5)
-git log --reverse --merges --format='%s%x1f%b%x1e' "$RANGE" | python3 "$(dirname "$0")/add_contributor.py" \
-  || fail "SUPPORTERS.md has lost its contributors marker line. Put it back and re-run this workflow."
+# people's merged pull requests (v1.3.6): one thank-you for this release's contributors in its notes,
+# and SUPPORTERS.md's all-time table and chart, counted again from git each time
+CONTRIBUTORS="$(python3 "$(dirname "$0")/contributors.py" release "$RANGE" "$TAG")"
+[ -z "$CONTRIBUTORS" ] || BODY="$BODY"$'\n\n'"$CONTRIBUTORS"
+python3 "$(dirname "$0")/contributors.py" supporters \
+  || fail "SUPPORTERS.md has lost its contributors markers (<!-- contributors:start --> and <!-- contributors:end -->). Put them back and re-run this workflow."
+[ ! -f SUPPORTERS.md ] || git add SUPPORTERS.md docs/contributors.svg
 [ -n "$CHANGES" ] || CHANGES="Maintenance release"
 echo "Changelog:"; printf '%s\n' "$CHANGES" | sed 's/^/  - /'
 

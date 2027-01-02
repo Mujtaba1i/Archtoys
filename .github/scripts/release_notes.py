@@ -6,8 +6,8 @@ plain "author<TAB>subject" lines:
   release_notes.py body        the same in sections, for the GitHub release (v1.0.2)
   release_notes.py technical   Dependabot's updates, for the folded panel
   release_notes.py prs         reads merge commits instead ("subject<US>body<RS>"):
-                               the pull requests people (not bots) made, each
-                               thanking its author (v1.3.5) unless it's the owner's
+                               the pull requests people (not bots) made, with their
+                               author unless it's the owner (the thanks: contributors.py)
 Left out: "Release vX" commits, "Add supporter: ..." and "Add contributor: ..."
 commits (the SUPPORTERS.md Actions) and empty subjects. Each subject once, in order.
 
@@ -95,19 +95,20 @@ def body(changes, prs=(), details=None):
 
 
 def pull_requests(text, owner=None):
-    """'#12 Title, by @user. Thank you!' for each merged pull request a person made, from
+    """'#12 Title, by @user' for each merged pull request a person made, from
     "subject<US>body<RS>" records of merge commits. The repository owner's own ones
-    (`owner`, default $GITHUB_REPOSITORY_OWNER) are listed without the thanks."""
+    (`owner`, default $GITHUB_REPOSITORY_OWNER) aren't listed: their commits are already in the
+    sections, the same as a push to main (v1.3.6). One thank-you for
+    everyone comes after, in "Contributors to this release" (contributors.py, v1.3.6)."""
     owner = (os.environ.get("GITHUB_REPOSITORY_OWNER", "") if owner is None else owner).lower()
     out = []
     for record in text.split("\x1e"):
         subject, _, rest = record.strip("\n").partition("\x1f")
         m = re.match(r"^Merge pull request #(\d+) from ([^/\s]+)/(\S+)", subject.strip())
-        if not m or m[3].startswith("dependabot/") or m[2].endswith("[bot]"):
+        if not m or m[3].startswith("dependabot/") or m[2].endswith("[bot]") or m[2].lower() == owner:
             continue
         title = next((l.strip() for l in rest.splitlines() if l.strip()), m[3])
-        line = f"#{m[1]} {section(title)[1]}"
-        out.append(line if m[2].lower() == owner else f"{line}, by @{m[2]}. Thank you!")
+        out.append(f"#{m[1]} {section(title)[1]}, by @{m[2]}")
     return out
 
 

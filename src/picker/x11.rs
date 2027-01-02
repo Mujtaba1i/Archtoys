@@ -146,6 +146,9 @@ impl PointerGrab {
             }
         }
         conn.flush().map_err(|err| format!("flush: {err}"))?;
+        // the keys are grabbed once the server has the requests: a click or key from now on is the picker's
+        conn.get_input_focus().map_err(|err| format!("sync: {err}"))?.reply().map_err(|err| format!("sync: {err}"))?;
+        crate::ci_note("x11 picker: grabbed");
         Ok(Self { conn, root, keys })
     }
 }
@@ -371,6 +374,7 @@ pub(super) fn start(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore
     // each window has its own Skin
     if let (Some(overlay), Some(ui)) = (overlay_weak.upgrade(), ui_weak.upgrade()) {
         overlay.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
+        overlay.global::<crate::Skin>().set_still(ui.global::<crate::Skin>().get_still());
     }
     show_shield();
 

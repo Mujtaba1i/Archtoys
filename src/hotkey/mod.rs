@@ -357,7 +357,10 @@ impl HotkeyService {
                     }
                     let result = if on { manager.register(key.hotkey) } else { manager.unregister(key.hotkey) };
                     match result {
-                        Ok(()) => key.active = on,
+                        Ok(()) => {
+                            key.active = on;
+                            crate::ci_note(&format!("hotkey: {} is {}", key.text, if on { "on" } else { "off" }));
+                        }
                         Err(err) => eprintln!("hotkey: couldn't turn `{}` {}: {err}", key.text, if on { "on" } else { "off" }),
                     }
                 }

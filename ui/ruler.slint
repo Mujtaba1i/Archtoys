@@ -271,7 +271,7 @@ export component RulerOverlay inherits Rectangle {
     property <bool> hint-over;
     property <float> hint-left: 1;
     init => { self.hint-left = 0; }
-    animate hint-left { duration: 7s; }
+    animate hint-left { duration: Skin.ms(7s); }
     Timer {
         interval: 7s;
         running: !root.hint-over;

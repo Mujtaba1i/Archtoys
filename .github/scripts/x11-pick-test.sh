@@ -11,7 +11,8 @@ if [ -z "${ARCHTOYS_PICK_TEST_INNER:-}" ]; then
 fi
 
 WORK=$(mktemp -d)
-export DISPLAY=:97 XDG_CONFIG_HOME="$WORK/config" XDG_RUNTIME_DIR="$WORK/run" XDG_SESSION_TYPE=x11
+# ARCHTOYS_DEBUG_POINTER: the app says when its picker holds the mouse and keys, and each pick's outcome (v1.3.6)
+export DISPLAY=:97 XDG_CONFIG_HOME="$WORK/config" XDG_RUNTIME_DIR="$WORK/run" XDG_SESSION_TYPE=x11 ARCHTOYS_DEBUG_POINTER=1
 mkdir -p "$XDG_CONFIG_HOME/archtoys-color-picker" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 CONFIG="$XDG_CONFIG_HOME/archtoys-color-picker/config.json"
@@ -57,38 +58,49 @@ for _ in $(seq 100); do
 done
 
 last_color() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("last_color"))' "$CONFIG"; }
-failed=0
-# pick NAME EXPECTED X Y KEYS...
-pick() {
-  local name=$1 want=$2 x=$3 y=$4; shift 4
-  "$BIN" --pick
-  # keys before the shield shows land on the desktop
-  local shield=""
+# the first line of the app's log after line $1 that matches $2, waiting up to 10 s (empty when none came)
+said() {
+  local line=""
   for _ in $(seq 100); do
-    shield=$(xdotool search --onlyvisible --name '^Archtoys Picker Shield$' 2>/dev/null || true)
-    [ -n "$shield" ] && break
+    line=$(tail -n +"$(($1 + 1))" "$WORK/app.log" | grep -a -m1 -E "$2" || true)
+    [ -n "$line" ] && break
     sleep 0.1
   done
-  if [ -z "$shield" ]; then
-    echo "FAIL $name: the picker's shield wasn't shown within 10 s"
+  echo "$line"
+}
+failed=0
+# pick NAME EXPECTED X Y KEYS... (EXPECTED "cancelled": the pick is cancelled and the color stays)
+pick() {
+  local name=$1 want=$2 x=$3 y=$4; shift 4
+  local since before
+  since=$(wc -l < "$WORK/app.log")
+  before=$(last_color)
+  "$BIN" --pick
+  # its shield shows before it grabs the mouse and keys: a click or key between went to the desktop (v1.3.6)
+  if [ -z "$(said "$since" '^x11 picker: grabbed$')" ]; then
+    echo "FAIL $name: the picker never said it holds the mouse and keys (in 10 s)"
     failed=1
     return
   fi
-  xdotool mousemove "$x" "$y"; sleep 0.3  # a hand rests on it
+  xdotool mousemove "$x" "$y"
   for key in "$@"; do
     case $key in
       click) xdotool click 1 ;;
-      Escape) xdotool keydown Escape; sleep 0.1; xdotool keyup Escape ;; # Esc is polled, not grabbed
       *) xdotool key "$key" ;;
     esac
-    sleep 0.05
   done
-  local got=""
-  for _ in $(seq 100); do
-    sleep 0.1
-    got=$(last_color)
-    [ "$got" = "$want" ] && break
-  done
+  # this pick's outcome, then the color it saved (v1.3.6: Esc keeps the color, so the color alone can't tell)
+  local outcome got=""
+  outcome=$(said "$since" '^picker: (picked #[0-9A-F]{6}|cancelled)$')
+  if [ "$want" = cancelled ]; then
+    [ "$outcome" = "picker: cancelled" ] && got=$(last_color) && [ "$got" = "$before" ] && got=cancelled
+  elif [ -n "$outcome" ]; then
+    for _ in $(seq 100); do
+      got=$(last_color)
+      [ "$got" = "$want" ] && break
+      sleep 0.1
+    done
+  fi
   # the pick must be over (Esc keeps the color, so the color alone can't tell)
   local open=""
   for _ in $(seq 100); do
@@ -100,9 +112,9 @@ pick() {
     echo "FAIL $name: the picker is still open"
     failed=1
   elif [ "$got" = "$want" ]; then
-    echo "ok   $name: $got"
+    echo "ok   $name: $got ($outcome)"
   else
-    echo "FAIL $name: expected $want, got $got"
+    echo "FAIL $name: expected $want, got ${got:-nothing} (${outcome:-no outcome line})"
     failed=1
   fi
 }
@@ -113,7 +125,7 @@ pick "arrows across onto the right monitor, keypad Enter" "[255, 255, 0]" 1278 9
   Right Right Up Up Up KP_Enter
 pick "arrows stop at the outer corner, click" "[0, 255, 255]" 2555 1075 \
   Right Right Right Right Right Down Down Down Down Down Down click
-pick "Esc cancels" "[0, 255, 255]" 600 400 Left Escape
+pick "Esc cancels" cancelled 600 400 Left Escape
 pick "a click on the left monitor" "[200, 50, 50]" 300 300 click
 
 if [ "$failed" -ne 0 ]; then

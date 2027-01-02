@@ -62,11 +62,12 @@ class ReleaseNotes(unittest.TestCase):
                   "Merge pull request #70 from sara/docs\x1f\nFIX: a typo in the wiki\n\x1e"
                   "Merge branch 'main'\x1f\x1e")
         self.assertEqual(release_notes.pull_requests(merges, owner="Mujtaba1i"),
-                         ["#70 a typo in the wiki, by @sara. Thank you!"])
+                         ["#70 a typo in the wiki, by @sara"])
 
-    def test_the_owners_own_pull_requests_thank_nobody(self):
+    def test_the_owners_own_pull_requests_are_like_a_push_to_main(self):
+        # their commits are in the sections already: no "Pull requests" line, no thanks
         merges = "Merge pull request #82 from Mujtaba1i/color-names-update\x1fFEATURE (Color Picker): names\x1e"
-        self.assertEqual(release_notes.pull_requests(merges, owner="mujtaba1i"), ["#82 Color Picker: names"])
+        self.assertEqual(release_notes.pull_requests(merges, owner="mujtaba1i"), [])
 
     def test_the_contributor_actions_commits_are_left_out(self):
         changes, _ = release_notes.split(["bot\tAdd contributor: sara", "me\tFIX: a bug"])

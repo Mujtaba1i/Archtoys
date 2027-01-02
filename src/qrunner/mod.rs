@@ -406,15 +406,20 @@ fn make_code() {
     }
 }
 
+/// One HEAD request to ha.mr. Also `archtoys --check-hamr`, for the CI network test (issue #98).
+pub(crate) fn hamr_answers() -> bool {
+    std::process::Command::new("curl")
+        .args(["-sS", "-o", "/dev/null", "-I", "--max-time", "6", "https://ha.mr"])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// Is ha.mr there? One HEAD request, on its own thread. Its answer remakes the code.
 fn check_hamr() {
     CHECK.set(Check::Running);
     let weak = UI.with(|u| u.borrow().clone());
     std::thread::spawn(move || {
-        let ok = std::process::Command::new("curl")
-            .args(["-sS", "-o", "/dev/null", "-I", "--max-time", "6", "https://ha.mr"])
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok = hamr_answers();
         if let Some(weak) = weak {
             let _ = weak.upgrade_in_event_loop(move |_| {
                 if ok {

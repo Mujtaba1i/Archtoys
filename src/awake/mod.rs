@@ -205,6 +205,9 @@ pub(crate) fn caffeine_seen(installed: bool) {
     if let Some(ui) = main_ui() {
         ui.global::<Awake>().set_caffeine(installed);
     }
+    if installed && CAFFEINE_TOLD.load(Ordering::Relaxed) {
+        crate::ci_note("awake: Caffeine note given before");
+    }
     if installed && !CAFFEINE_TOLD.swap(true, Ordering::Relaxed) {
         persist();
         std::thread::spawn(|| {
@@ -538,6 +541,7 @@ pub(crate) fn toggle_panel(x: i32, y: i32) {
             let ps = panel.global::<crate::Skin>();
             ps.set_theme(skin.get_theme());
             ps.set_dark_t(skin.get_dark_t());
+            ps.set_still(skin.get_still());
             ps.set_aurora(skin.get_aurora());
             ps.set_real_shadows(!crate::cpu_drawn());
             let g = ui.global::<Awake>();
