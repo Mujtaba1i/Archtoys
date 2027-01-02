@@ -131,7 +131,7 @@ class KDE:
         env.pop("DISPLAY", None)
         # no XWayland: it crashes in a headless KWin without a GPU (the app copies through Wayland's clipboard)
         self.kwin = subprocess.Popen(["kwin_wayland", "--virtual", "--no-lockscreen", "--socket", "wayland-e2e",
-                                      "--width", str(SCREEN[0]), "--height", str(SCREEN[1])],
+                                      *self.outputs_args()],
                                      stdout=open(self.log_path, "w"), stderr=subprocess.STDOUT, env=env)
         wait_for(lambda: os.path.exists(os.path.join(self.runtime, "wayland-e2e")), 15)
         self.xdisplay = None
@@ -156,6 +156,10 @@ class KDE:
         self.draw()
         self.send(f"move 5 5")
         time.sleep(1.0)
+
+    def outputs_args(self):
+        """The virtual screen (monitors_test.py asks for several)."""
+        return ["--width", str(SCREEN[0]), "--height", str(SCREEN[1])]
 
     def close(self):
         self.input.terminate()
@@ -378,7 +382,7 @@ class GnomeShell(KDE):
         env.pop("WAYLAND_DISPLAY", None)
         # with XWayland, as a real session: Archtoys copies through the X11 clipboard
         self.shell = subprocess.Popen(["gnome-shell", "--headless", "--wayland", "--wayland-display", "wayland-e2e",
-                                       "--virtual-monitor", f"{SCREEN[0]}x{SCREEN[1]}"],
+                                       *self.outputs_args()],
                                       stdout=open(self.log_path, "w"), stderr=subprocess.STDOUT, env=env)
         if not wait_for(lambda: self.eval("1") == 1, 30, step=0.5):
             raise SystemExit("GNOME Shell didn't start (or its Eval stayed off):\n" + open(self.log_path).read()[-3000:])
@@ -409,6 +413,9 @@ class GnomeShell(KDE):
         self.send("key 42 1")
         self.send("key 42 0")
         time.sleep(1.0)
+
+    def outputs_args(self):
+        return ["--virtual-monitor", f"{SCREEN[0]}x{SCREEN[1]}"]
 
     def close(self):
         self.input.terminate()

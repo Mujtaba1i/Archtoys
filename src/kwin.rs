@@ -233,6 +233,12 @@ pub(crate) fn capture_screens() -> Vec<(String, crate::freeze::Screenshot)> {
     if !kde_wayland() || capture_refused() {
         return vec![];
     }
+    // tests: headless KWin can't take screenshots and its outputs aren't DRM connectors, so a
+    // test hands each output's one in, "NAME=file.png" comma separated (after the checks above,
+    // so they're tested too)
+    if let Some(test) = std::env::var_os("ARCHTOYS_TEST_SCREENS") {
+        return test_screens(&test.to_string_lossy());
+    }
     let names = output_names();
     if names.len() < 2 {
         // one monitor: the shared screenshot is at its screen's pixels already
@@ -244,6 +250,24 @@ pub(crate) fn capture_screens() -> Vec<(String, crate::freeze::Screenshot)> {
             Ok(shot) => screens.push((name, shot)),
             Err(err) if !capture_refused() => eprintln!("kwin screenshot: no own screenshot of {name} ({err})"),
             Err(_) => {}
+        }
+    }
+    screens
+}
+
+/// ARCHTOYS_TEST_SCREENS "NAME=file.png,NAME=file.png" → each output's screenshot (copies: the
+/// loader deletes the file it read). A file that can't be read is left out, said on stderr.
+fn test_screens(spec: &str) -> Vec<(String, crate::freeze::Screenshot)> {
+    let mut screens = Vec::new();
+    for (n, item) in spec.split(',').filter(|s| !s.trim().is_empty()).enumerate() {
+        let Some((name, path)) = item.split_once('=') else {
+            eprintln!("kwin screenshot: test screens: {item:?} isn't NAME=file.png");
+            continue;
+        };
+        let copy = std::env::temp_dir().join(format!("archtoys-test-screen-{}-{n}.png", std::process::id()));
+        match std::fs::copy(path.trim(), &copy).map_err(|err| err.to_string()).and_then(|_| crate::freeze::load_png(&copy)) {
+            Ok(shot) => screens.push((name.trim().to_string(), shot)),
+            Err(err) => eprintln!("kwin screenshot: test screen {name}: {err}"),
         }
     }
     screens
@@ -272,8 +296,9 @@ pub(crate) fn capture_screen(name: &str) -> Result<crate::freeze::Screenshot, St
     let conn = Connection::session().map_err(|err| format!("session bus: {err}"))?;
     let proxy = Proxy::new(&conn, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2")
         .map_err(|err| format!("KWin screenshot: {err}"))?;
-    // the pointer as the shared screenshot shows it: hidden when "hide the mouse pointer" is
-    // on, shown when that screenshot comes from the portal instead
+    // the pointer as "hide the mouse pointer" asks. Where the shared screenshot comes from the
+    // portal (the AppImage, a tarball: since PR #99 they get these too), a top-scale monitor can
+    // still show the pointer, as before. The monitors with their own screenshot follow the setting
     let include_cursor = !crate::picker::NO_CURSOR.load(Ordering::Relaxed);
     // as in the shared screenshot (taken with this, before the frozen screen's windows go up):
     // the caller's own windows stay in it (issue #54)
@@ -346,6 +371,23 @@ pub(crate) fn run(plugin: &str, name: &str, js: &str) -> Result<(), String> {
         return Err("KWin refused the script".to_string());
     }
     scripting.call::<_, _, ()>("start", &()).map_err(|err| format!("KWin start: {err}"))
+}
+
+#[cfg(test)]
+mod test_screens_tests {
+    #[test]
+    fn test_screens_load_each_named_picture_and_skip_bad_ones() {
+        let dir = std::env::temp_dir().join(format!("archtoys-test-screens-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.png");
+        image::RgbaImage::from_pixel(4, 3, image::Rgba([1, 2, 3, 255])).save(&a).unwrap();
+        let spec = format!("DP-1={}, broken , HDMI-A-1=/nonexistent.png,Virtual-2={}", a.display(), a.display());
+        let got = super::test_screens(&spec);
+        let names: Vec<_> = got.iter().map(|(n, s)| (n.as_str(), s.width, s.height)).collect();
+        assert_eq!(names, [("DP-1", 4, 3), ("Virtual-2", 4, 3)]);
+        assert!(a.exists(), "the test's own file is kept (a copy is loaded)");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 #[cfg(test)]
