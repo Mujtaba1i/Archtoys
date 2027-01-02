@@ -132,17 +132,8 @@ impl Layout {
         // middle is on it. Where it starts inside one (4096 x 5/3 = 6826.67) that one's middle is
         // on the neighbour, at 2726.5 the first one's middle is on its edge and it is its own (v1.3.6)
         let (ix, iy) = self.corner(i, x, y, img_w, img_h);
-        let on = |from: f32, len: f32, k: f32, p: i32, size: u32| {
-            let (a, b) = (from * k, (from + len) * k);
-            let (first, last) = ((a - 0.501).ceil() as i32, (b - 0.501).ceil() as i32 - 1);
-            // never a lower bound above the upper one (clamp panics on that)
-            let hi = last.min(size as i32 - 1).max(0);
-            p.clamp(first.max(0).min(hi), hi)
-        };
-        (
-            on(s.rect.x - self.fit.x, s.rect.w, self.fit.sx, ix, img_w),
-            on(s.rect.y - self.fit.y, s.rect.h, self.fit.sy, iy, img_h),
-        )
+        let (l, t, r, b) = self.bounds(i, img_w, img_h);
+        (ix.clamp(l, r), iy.clamp(t, b))
     }
 
     /// A rectangle's corner at a point in monitor `i`'s window (logical pixels): the shared
@@ -180,13 +171,8 @@ impl Layout {
     pub(crate) fn shared_pixel(&self, i: usize, nx: i32, ny: i32) -> (i32, i32) {
         let s = &self.screens[i];
         let (ox, oy) = self.origin(i);
-        // the own pixel's middle on a line between two shared pixels (the monitor starts on half a
-        // shared pixel, 1558 x 1.75 = 2726.5): the one before, whose middle is inside the own
-        // pixel. The one after has its middle on the own pixel's far edge, past the monitor's at
-        // its last row (v1.3.6). With 2 shared pixels or more per own pixel both are inside it
-        let tie = |m: f32| s.step < 1.001 && (m - m.round()).abs() < 1e-3;
-        let pick = |m: f32| if tie(m) { m.round() as i32 - 1 } else { m.floor() as i32 };
-        (pick(ox + (nx as f32 + 0.5) * s.step), pick(oy + (ny as f32 + 0.5) * s.step))
+        // ties and f32: see to_shared
+        (to_shared(ox, s.step, nx), to_shared(oy, s.step, ny))
     }
 
     /// Where monitor `i`'s own pixel (nx, ny) starts in the shared screenshot (no rounding).
@@ -232,21 +218,30 @@ impl Layout {
         let s = &self.screens[i];
         let (w, h) = self.pixels(i);
         let (ox, oy) = self.origin(i);
-        let own = |p: i32, o: f32, size: u32| (((p as f32 + 0.5 - o) / s.step).floor() as i32).clamp(0, (size as i32 - 1).max(0));
+        // the own pixel `shared_pixel` sends to this shared pixel, when one near does: the two
+        // always agree, whatever f32 does at 236.00001 (CodeRabbit, PR #100)
+        let own = |p: i32, o: f32, size: u32| {
+            let n = ((p as f32 + 0.5 - o) / s.step).floor() as i32;
+            let n = [n, n - 1, n + 1].into_iter().find(|&c| to_shared(o, s.step, c) == p).unwrap_or(n);
+            n.clamp(0, (size as i32 - 1).max(0))
+        };
         (own(ix, ox, w), own(iy, oy, h))
     }
 
-    /// Monitor `i`'s part of the screenshot: (left, top, right, bottom), inclusive.
+    /// Monitor `i`'s part of the screenshot: (left, top, right, bottom), inclusive: the shared
+    /// pixels whose middle is on it (a little room for f32). The pointer, the frozen picture and
+    /// the ruler all use this one: at a start of 2726.5 the first row is 2726, at 6826.67 it's
+    /// 6827, not the neighbour's (v1.3.6, CodeRabbit on PR #100)
     pub(crate) fn bounds(&self, i: usize, img_w: u32, img_h: u32) -> (i32, i32, i32, i32) {
         let s = &self.screens[i];
-        let at = |v: f32, from: f32, k: f32| ((v - from) * k).round() as i32;
-        let (w, h) = (img_w as i32 - 1, img_h as i32 - 1);
-        (
-            at(s.rect.x, self.fit.x, self.fit.sx).clamp(0, w),
-            at(s.rect.y, self.fit.y, self.fit.sy).clamp(0, h),
-            (at(s.rect.x + s.rect.w, self.fit.x, self.fit.sx) - 1).clamp(0, w),
-            (at(s.rect.y + s.rect.h, self.fit.y, self.fit.sy) - 1).clamp(0, h),
-        )
+        let span = |from: f32, len: f32, k: f32, size: u32| {
+            let (a, b) = (from * k, (from + len) * k);
+            let hi = ((b - 0.501).ceil() as i32 - 1).min(size as i32 - 1).max(0);
+            (((a - 0.501).ceil() as i32).max(0).min(hi), hi)
+        };
+        let (l, r) = span(s.rect.x - self.fit.x, s.rect.w, self.fit.sx, img_w);
+        let (t, b) = span(s.rect.y - self.fit.y, s.rect.h, self.fit.sy, img_h);
+        (l, t, r, b)
     }
 
     /// Screenshot pixel → (monitor, logical point in its window). None in a
@@ -491,6 +486,19 @@ pub(crate) fn come_back(ui_weak: slint::Weak<AppWindow>, aside: Aside) {
     }
 }
 
+/// Own pixel `n` of a monitor starting at shared `o`, `step` shared pixels each → the shared pixel
+/// whose middle is in it. One shared pixel each and a start on half of one (1558 x 1.75 = 2726.5,
+/// or 107.500008 in f32): each own pixel's middle is on a line between two, so the one before,
+/// whose middle is inside: the start's pixel + n, the same for every row, not a float test per
+/// row (v1.3.6, CodeRabbit on PR #100)
+fn to_shared(o: f32, step: f32, n: i32) -> i32 {
+    if (step - 1.0).abs() < 1e-4 && (o - o.floor() - 0.5).abs() < 1e-3 {
+        o.floor() as i32 + n
+    } else {
+        (o + (n as f32 + 0.5) * step).floor() as i32
+    }
+}
+
 /// A fullscreen window's length (logical) → the monitor's, when the window is within 2 screen
 /// pixels of one of its sides: KWin gives windows whole logical sizes, so at 137.5 % a 1080 pixel
 /// monitor gets a 1079 pixel window, and the last column would be left off the layout (v1.3.6).
@@ -728,7 +736,10 @@ impl Session {
             return;
         };
         let size = self.windows.borrow().get(i).map(|(w, _)| w.window().size());
-        eprintln!("freeze picker: {what}: window {i} at ({x:.2}, {y:.2}), window size {size:?}, laid out {}", self.layout.borrow().is_some());
+        eprintln!(
+            "freeze picker: {what}: window {i} at ({x:.2}, {y:.2}), window size {size:?}, laid out {}",
+            self.layout.borrow().is_some()
+        );
     }
 
     fn add_window(self: &Rc<Self>, monitor: Option<MonitorHandle>) -> Result<(), String> {
@@ -960,7 +971,7 @@ impl Session {
             let scan_only = self.toy.reads_codes().is_some_and(|(_, _, fades)| !fades);
             let layout = Layout::new(fit, &rects, &units, &scales);
             let mut native: Vec<Option<Native>> = Vec::with_capacity(rects.len());
-            for (i, ((window, _), rect)) in self.windows.borrow().iter().zip(&rects).enumerate() {
+            for (i, (window, _)) in self.windows.borrow().iter().enumerate() {
                 window.set_qr_scan(scan_only);
                 // A monitor below the highest scale has more screenshot pixels than screen
                 // pixels: KWin drew its picture into the shared screenshot upscaled, and drawing
@@ -978,10 +989,12 @@ impl Session {
                         native.push(Some(n));
                     }
                     None => {
-                        window.set_clip_x(((rect.x - fit.x) * fit.sx).round() as i32);
-                        window.set_clip_y(((rect.y - fit.y) * fit.sy).round() as i32);
-                        window.set_clip_width((rect.w * fit.sx).round() as i32);
-                        window.set_clip_height((rect.h * fit.sy).round() as i32);
+                        // the part the pointer picks from, so what it shows is what it picks (CodeRabbit, PR #100)
+                        let (l, t, r, b) = layout.bounds(i, self.shot.width, self.shot.height);
+                        window.set_clip_x(l);
+                        window.set_clip_y(t);
+                        window.set_clip_width(r - l + 1);
+                        window.set_clip_height(b - t + 1);
                         native.push(None);
                     }
                 }
@@ -1010,7 +1023,15 @@ impl Session {
             let early = self.early.take();
             self.debug_pointer("ready, under the mouse", under_mouse);
             self.debug_pointer("ready, early", early);
-            if let Some(point) = under_mouse.or(early).and_then(|(i, x, y)| self.pixel(i, x, y)) {
+            // GNOME (Wayland) shows a fullscreen window at its size but lower first, then moves it up
+            // without saying where the mouse is now: the place it gave is off by that much (19 px
+            // in CI). So no pick there: the first real move shows it, and that old place said again
+            // isn't a move (v1.3.6)
+            let gnome = crate::gnome::on_gnome() && self.windows.borrow().first().is_some_and(|(w, _)| is_wayland(w));
+            if gnome {
+                self.moved.set(under_mouse.or(early));
+                self.debug_pointer("GNOME: no pick until the mouse moves, not at", under_mouse.or(early));
+            } else if let Some(point) = under_mouse.or(early).and_then(|(i, x, y)| self.pixel(i, x, y)) {
                 self.toy.clone().pointer(&self, point);
             }
         });
@@ -1486,6 +1507,35 @@ mod tests {
         // both bottom corners
         let right = layout.nudge(layout.shared_pixel(1, 3839, 2158), 0, 1, 6589, 4887).unwrap();
         assert_eq!(layout.at(1, right.0, right.1), (3839, 2159));
+    }
+
+    #[test]
+    fn a_near_tie_doesnt_skip_or_repeat_a_row() {
+        // CodeRabbit, PR #100: 100 % and, at (1920, 100), 107.5 %. The 107.5 % monitor starts at shared
+        // 107.500008 (f32), nearly a tie: own row 1 must not map to a shared row that is own row 0
+        let rects = [r(0.0, 0.0, 1920.0, 1080.0), r(1920.0, 100.0, 1920.0 / 1.075, 1080.0 / 1.075)];
+        let f = fit(&rects, 3984, 1188).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.0, 1.075]);
+        let x = layout.shared_pixel(1, 0, 0).0;
+        let bad: Vec<_> =
+            (0..1080).map(|n| (n, layout.shared_pixel(1, 0, n).1)).filter(|&(n, sy)| layout.at(1, x, sy).1 != n).take(3).collect();
+        assert!(bad.is_empty(), "a row maps back to another: {bad:?}");
+        let down = layout.nudge(layout.shared_pixel(1, 0, 100), 0, 1, 3984, 1188).unwrap();
+        assert_eq!(layout.at(1, down.0, down.1).1, 101, "Down stayed on its row");
+    }
+
+    #[test]
+    fn the_pointer_and_the_frozen_picture_share_a_monitors_first_column() {
+        // CodeRabbit, PR #100: 2560x1440 at 137.5 %, then at x 1862 a 3840x2160 at 175 % (top scale).
+        // It starts at shared 3258.5: the pointer, the picture (bounds) and place() agree on 3258
+        let rects = [r(0.0, 0.0, 2560.0 / 1.375, 1440.0 / 1.375), r(1862.0, 0.0, 3840.0 / 1.75, 2160.0 / 1.75)];
+        let f = fit(&rects, 7099, 2160).unwrap();
+        let layout = Layout::new(f, &rects, &[1.0, 1.0], &[1.375, 1.75]);
+        let (l, _, r, _) = layout.bounds(1, 7099, 2160);
+        assert_eq!(layout.pixel(1, 0.0, 100.0, 7099, 2160).0, l);
+        assert_eq!(l, 3258);
+        assert_eq!(layout.place(l, 100).map(|p| p.0), Some(1));
+        assert_eq!(layout.place(r, 100).map(|p| p.0), Some(1));
     }
 
     #[test]
