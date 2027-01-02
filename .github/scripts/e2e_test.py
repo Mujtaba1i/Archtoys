@@ -168,7 +168,9 @@ class KDE:
     def send(self, line):
         self.input.stdin.write(line + "\n")
         self.input.stdin.flush()
-        self.input.stdout.readline()  # "ok": KWin has it
+        said = self.input.stdout.readline().strip()  # "ok": the desktop has it
+        if said != "ok":  # a helper that died or didn't get there: every input after it would be lost
+            raise AssertionError(f"the input helper answered {said!r} to {line!r}")
 
     def script(self, js):
         """Runs a KWin script; returns what it printed (one line, tagged)."""
@@ -193,6 +195,8 @@ class KDE:
         return got[0] if got else ""
 
     WINDOWS = "(workspace.windowList ? workspace.windowList() : workspace.clientList())"
+    # the window with the keyboard: activeWindow since KWin 6, activeClient before
+    ACTIVE = "(('activeWindow' in workspace) ? 'activeWindow' : 'activeClient')"
 
     def find(self, wid):
         return f"const w = {self.WINDOWS}.find(c => String(c.internalId) === '{wid}');"
@@ -291,6 +295,8 @@ class KDE:
             pass
         elif cmd == "getwindowgeometry":
             g = self.geometry(args[0]) or (0, 0, 0, 0)
+            if g[2]:  # its corner as it is now, for the clicks after (a zone or a script may have moved it)
+                self.places[args[0]] = ((g[0], g[1]), time.time())
             return f"Window {args[0]}\n  Position: {g[0]},{g[1]} (screen: 0)\n  Geometry: {g[2]}x{g[3]}"
         else:
             raise ValueError(f"no Wayland way to do xdotool {cmd}")
@@ -305,14 +311,23 @@ class KDE:
         return [i for i in self.script(js).split(",") if i]
 
     def activate(self, wid):
-        self.script(self.find(wid) + " if (w) workspace.activeClient = w; OUT('ok');")
+        self.script(self.find(wid) + f" if (w) workspace[{self.ACTIVE}] = w; OUT('ok');")
+
+    def active(self):
+        """The id of the window that has the keyboard, or ""."""
+        return self.script(f"const a = workspace[{self.ACTIVE}]; OUT(a ? String(a.internalId) : '');")
+
+    def minimized(self, wid):
+        """True or False as KWin has it, None when there's no such window."""
+        got = self.script(self.find(wid) + " OUT(w ? String(w.minimized) : 'none');")
+        return {"true": True, "false": False}.get(got)
 
     def minimize(self, wid, on):
         """Minimized (on), or back and active."""
         if on:
             self.script(self.find(wid) + " if (w) w.minimized = true; OUT('ok');")
         else:
-            self.script(self.find(wid) + " if (w) { w.minimized = false; workspace.activeClient = w; } OUT('ok');")
+            self.script(self.find(wid) + f" if (w) {{ w.minimized = false; workspace[{self.ACTIVE}] = w; }} OUT('ok');")
         self.places.clear()
 
     def close_window(self, wid):
@@ -408,11 +423,19 @@ class GnomeShell(KDE):
         self.pos = (0, 0)
         self.draw()
         self.send("move 5 5")
-        # GNOME 51 makes the session's keyboard on its first key and drops that key (issue #80): a Shift
-        # tap first, so the checks' first Esc isn't the one lost
-        self.send("key 42 1")
-        self.send("key 42 0")
-        time.sleep(1.0)
+        # GNOME 51 makes the session's keyboard on its first key and drops that key (issue #80): Shift
+        # tapped until GNOME says it's held, so the checks' first Esc isn't the one lost (v1.3.6: not a second)
+        shift = lambda: (self.eval("global.get_pointer()[2]") or 0) & 1
+        for _ in range(5):
+            self.send("key 42 1")
+            held = wait_for(shift, 2)
+            self.send("key 42 0")
+            if not wait_for(lambda: not shift(), 2):
+                raise SystemExit("GNOME still has Shift held after it was let go")
+            if held:
+                break
+        else:
+            raise SystemExit("GNOME never saw the keyboard: 5 Shift taps and none held")
 
     def outputs_args(self):
         return ["--virtual-monitor", f"{SCREEN[0]}x{SCREEN[1]}"]
@@ -495,6 +518,12 @@ class GnomeShell(KDE):
 
     def activate(self, wid):
         self.eval(f"(() => {{ {self.find(wid)} if (w) Main.activateWindow(w); return true; }})()")
+
+    def active(self):
+        return self.eval("(() => { const w = global.display.focus_window; return w ? String(w.get_stable_sequence()) : ''; })()") or ""
+
+    def minimized(self, wid):
+        return self.eval(f"(() => {{ {self.find(wid)} return w ? w.minimized : null; }})()")
 
     def minimize(self, wid, on):
         how = "w.minimize()" if on else "{ w.unminimize(); Main.activateWindow(w); }"
@@ -648,6 +677,11 @@ def not_on_kwin6(why):
 # but ends once met, so only a failing check takes longer
 SLOW = float(os.environ.get("E2E_SLOW", "4"))
 
+# the app's log (ARCHTOYS_DEBUG_POINTER): a pointer place the frozen screen got, and a Color Picker
+# pick's outcome, so a check waits for what happened and not for a time (v1.3.6)
+POINTER_LINE = re.compile(r"freeze picker: pointer event: window \d+ at \((-?[\d.]+), (-?[\d.]+)\).*laid out (true|false)")
+PICK_LINE = re.compile(r"picker: (picked #([0-9A-F]{6})|cancelled)$")
+
 
 def image_size(path):
     """A picture's size once it can be read whole, else None (still being written)."""
@@ -681,6 +715,9 @@ class App:
         if (GNOME or GNOME_X11) and (config or {}).get("gnome_card_shown") is None:
             # GNOME's first-start card (its own check) would cover the window
             config = dict(config or {}, gnome_card_shown=True)
+        if WAYLAND and not GNOME and (config or {}).get("reduce_motion") is None:
+            # KDE: no pixels to see a fade or a slide end, so none (Reduce motion ends every animation at once, v1.3.6)
+            config = dict(config or {}, reduce_motion=True)
         if config is not None:
             with open(self.config_path, "w") as f:
                 json.dump(config, f)
@@ -699,7 +736,10 @@ class App:
                         # no real update check: a newer release's bubble would cover the bar
                         ARCHTOYS_UPDATE_API="file:///nonexistent/release.json",
                         # no keyring here: the text history is sealed with a test key (vault.rs)
-                        ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key")
+                        ARCHTOYS_TEST_VAULT_KEY="archtoys-e2e-test-key",
+                        # the lines the checks wait for: where the frozen screen saw the pointer, a pick's
+                        # outcome, the X11 picker's grab and more (ci_note in main.rs, v1.3.6)
+                        ARCHTOYS_DEBUG_POINTER="1")
         self.env.pop("WAYLAND_DISPLAY", None)
         if WAYLAND:
             # KDE Plasma or GNOME: the app's own Wayland window and the desktop's shortcuts, and the screen it sees is wl.shot
@@ -726,6 +766,10 @@ class App:
         self.log = open(os.path.join(self.home, "app.log"), "w")
         # `program`: the same binary from another place (a tarball's folder)
         self.proc = subprocess.Popen([program or BIN, *args], env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
+        # the frozen screen's pointer places are in logical pixels
+        self.scale = float(self.env.get("SLINT_SCALE_FACTOR") or 1)
+        self.pick_since = self.frozen_since = None
+        self.why_not = ""
         self.win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys$").split("\n")[0], 10)
         if self.win:
             xdo("windowmove", self.win, 0, 0)
@@ -776,7 +820,9 @@ class App:
             last = now
             time.sleep(0.2)
 
-    def click(self, x, y, button=1, wait=0.6):
+    def click(self, x, y, button=1, wait=0.6, settle=False):
+        """A click in the window. settle: it changes the window's picture (a page or a panel opens),
+        and returns once that is drawn and still: the next click can't land mid-slide."""
         self.come_back()
         self.refind()
         if GNOME or GNOME_X11:
@@ -785,7 +831,12 @@ class App:
         # relative to the window itself: a window manager's title bar doesn't shift it
         xdo("mousemove", "--window", self.win, x, y)
         time.sleep(0.4)  # rest on it first, like a hand: some buttons react to the hover
+        before = window_picture(self.win) if settle else None
         xdo("click", button)
+        if settle:
+            if settled(self.win, before) is None:
+                raise AssertionError(f"the window didn't change and hold still after the click at ({x}, {y})")
+            return
         time.sleep(wait)
 
     def key(self, *keys, wait=0.4):
@@ -834,15 +885,22 @@ class App:
         if WAYLAND:
             wl.minimize(self.win, True)
             self.aside = True
-            time.sleep(0.5)
+            if not wait_for(lambda: wl.minimized(self.win) is True, 5):
+                self.why_not = f"the window wasn't minimized (minimized {wl.minimized(self.win)})"
+                return False
+        return True
 
     def come_back(self):
         """Wayland: the window stepped aside comes back (the user would click it in the task bar)."""
         if WAYLAND and getattr(self, "aside", False):
             self.aside = False
+            before = window_picture(self.win)  # GNOME: the desktop where it is, while it's minimized
             wl.minimize(self.win, False)
+            if not wait_for(lambda: wl.minimized(self.win) is False and wl.active() == str(self.win), 5):
+                raise AssertionError(f"the window didn't come back with the keyboard (minimized {wl.minimized(self.win)}, active {wl.active()!r})")
             # GNOME: the window takes clicks only once it's drawn again
-            time.sleep(1.5 if GNOME else 0.5)
+            if GNOME and settled(self.win, before) is None:
+                raise AssertionError("the window came back but was never drawn again")
 
     def desktop_keys(self):
         """Wayland: did the desktop give Archtoys its hotkeys? Plasma 5.27's
@@ -853,46 +911,118 @@ class App:
         out = self.output()
         return not WAYLAND or ('desktop shortcut for pick-color is ""' not in out and "so no hotkeys" not in out)
 
-    def frozen(self):
-        """How many times the frozen screen (pick, ruler, capture) said it's ready."""
-        return self.output().count("freeze picker: ready")
+    def mark(self):
+        """Where the log is now: a wait for a line after it can't be met by one from before."""
+        return len(self.output())
 
-    def picker_up(self, before, limit=8):
-        """Waits for the picker: the frozen screen laid out over its screenshot
-        (it says so) and its window shown, or on X11 without a frozen screen
-        the see-through shield over the live screen. A click or a key sent
-        before lands on the desktop under it. Returns its windows ([] when it
-        didn't open)."""
-        shield = lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Picker Shield$").split()
-        if not wait_for(lambda: self.frozen() > before or (not WAYLAND and shield()), limit):
-            print(f"  (the picker didn't open within {limit * SLOW:.0f} s: no frozen screen ready, no shield shown)", flush=True)
+    def said(self, since, test, limit=5):
+        """The first line of the log after `since` that test() accepts, or None when none came in the wait."""
+        return wait_for(lambda: next((l for l in self.output()[since:].splitlines() if test(l)), None), limit)
+
+    def picker_up(self, since, limit=8):
+        """Waits for the picker started after `since`: the frozen screen laid out over its screenshot
+        (it says so) and its window shown, or on X11 the live picker holding the mouse and the keys (it
+        says so, v1.3.6: its see-through shield shows first, and a click before the grab went past it).
+        Returns its windows ([] when it didn't open, why in why_not)."""
+        line = self.said(since, lambda l: l.startswith("freeze picker: ready after") or l == "x11 picker: grabbed", limit)
+        if not line:
+            self.why_not = f"no frozen screen ready and no X11 grab within {limit * SLOW:.0f} s"
+            print(f"  (the picker didn't open: {self.why_not})", flush=True)
             return []
-        if self.frozen() <= before:
-            return shield()
-        return wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$").split(), limit) or []
+        self.pick_since = since
+        title = "^Archtoys Picker Shield$" if line == "x11 picker: grabbed" else "^Archtoys Picker$"
+        self.frozen_since = None if line == "x11 picker: grabbed" else since
+        wins = wait_for(lambda: xdo("search", "--onlyvisible", "--name", title).split(), limit) or []
+        if not wins:
+            self.why_not = f"it said it's up ({line!r}) but no window titled {title} was shown"
+        return wins
+
+    def ready(self, wins, what):
+        """The picker's windows (picker_up), or the check fails. A frozen screen gets the keyboard too:
+        a key before went to another window (v1.3.6)."""
+        if not wins:
+            raise AssertionError(f"the {what} didn't open ({self.why_not}): " + self.output()[-300:])
+        if self.frozen_since is None:
+            return wins  # X11's live picker grabbed the keys
+        win = wins[0]
+        if not WAYLAND:
+            xdo("windowfocus", "--sync", win)
+        elif wl.active() != str(win):
+            wl.activate(win)
+            if not wait_for(lambda: wl.active() == str(win), 5):
+                raise AssertionError(f"the {what}'s window never got the keyboard (the active window is {wl.active()!r})")
+        return wins
+
+    def aim(self, x, y, seen=True):
+        """The pointer to (x, y) on the screen. With a frozen screen up, returns once Archtoys said it
+        saw it there (laid out): a click or a key before used the place the desktop gave when the window
+        opened, on GNOME about 19 px off (v1.3.6). X11's live picker asks the X server at the click.
+        seen=False where the frozen screen doesn't say (its toolbars, a text or screenshot capture's drag,
+        which Slint follows itself): there the moves go first and the click or key after them, in order."""
+        since = self.mark()
+        if not WAYLAND:
+            xdo("mousemove", x + 1, y)  # a step first: a move to where it already is sends nothing
+        xdo("mousemove", x, y)
+        if self.frozen_since is None or not seen:
+            return
+        lx, ly = x / self.scale, y / self.scale
+
+        def there(line):
+            got = POINTER_LINE.search(line)
+            return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.05 and abs(float(got.group(2)) - ly) < 0.05
+        if not self.said(since, there):
+            tail = self.output()[-300:]
+            # closed, so the next check doesn't start with it in the way
+            xdo("key", "Escape")
+            wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker"), 6)
+            self.frozen_since = None
+            raise AssertionError(f"Archtoys never said it saw the pointer at ({lx:.2f}, {ly:.2f}) on the frozen screen: " + tail)
+
+    def outcome(self):
+        """This pick's outcome line, once the picker is gone: "cancelled" or "picked #RRGGBB". None came:
+        Esc closes what's left (so the next check starts clean) and the check fails."""
+        line = self.said(self.pick_since or 0, PICK_LINE.match)
+        gone = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker"), 6)
+        self.frozen_since = None
+        if not line:
+            xdo("key", "Escape")
+            raise AssertionError("the pick never ended (no 'picked' or 'cancelled' line): " + self.output()[-300:])
+        if not gone:
+            raise AssertionError(f"the pick ended ({line}) but its window stayed shown")
+        return line
+
+    def picked(self):
+        """The color this pick picked, or the check fails."""
+        line = self.outcome()
+        got = PICK_LINE.match(line).group(2)
+        if not got:
+            raise AssertionError(f"nothing was picked ({line})")
+        return tuple(int(got[k:k + 2], 16) for k in (0, 2, 4))
 
     def start_toy(self, keys, flag):
         """A toy by its hotkey, or (Wayland without hotkeys) the way a desktop
         shortcut starts it: `archtoys --measure` and so on. Returns once its
         frozen screen is up (its windows, [] when it didn't open)."""
-        self.step_aside()
-        before = self.frozen()
+        since = self.mark()
+        if not self.step_aside():
+            return []
         if self.desktop_keys():
             xdo("key", "--clearmodifiers", keys)
         else:
             subprocess.run([BIN, flag], env=self.env, timeout=10)
-        return self.picker_up(before)
+        return self.picker_up(since)
 
     def start_pick(self):
         """The Pick button (X11), or `archtoys --pick` with the window aside
-        (Wayland, see step_aside). Returns once the frozen screen is up."""
-        before = self.frozen()
+        (Wayland, see step_aside). Returns once the picker is up."""
+        since = self.mark()
         if WAYLAND:
-            self.step_aside()
+            if not self.step_aside():
+                return []
             subprocess.run([BIN, "--pick"], env=self.env, timeout=10)
         else:
             self.click(*AT["pick"], wait=0)
-        return self.picker_up(before)
+        return self.picker_up(since)
 
     def running(self):
         return self.proc.poll() is None
@@ -933,21 +1063,43 @@ def picture(win, part=None):
     return _x.screen().root.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF).data
 
 
+def gnome_picture(win, part=None):
+    """GNOME (Wayland): the window's picture as GNOME Shell shows it (raw RGBX bytes), or of `part`."""
+    from PIL import Image
+    g = wl.geometry(win)
+    if not g:
+        return None
+    px, py, pw, ph = part or (0, 0, g[2], g[3])
+    path = os.path.join(wl.runtime, "area.png")
+    out = run("gdbus", "call", "--session", "--dest", "org.gnome.Shell.Screenshot", "--object-path", "/org/gnome/Shell/Screenshot",
+              "--method", "org.gnome.Shell.Screenshot.ScreenshotArea", str(g[0] + px), str(g[1] + py), str(pw), str(ph), "false", path)
+    if out.returncode != 0:
+        return None
+    with Image.open(path) as img:
+        return img.convert("RGBX").tobytes()
+
+
+def window_picture(win, part=None):
+    """The window's picture where there are pixels to read (X11, GNOME), else None (KDE)."""
+    try:
+        return gnome_picture(win, part) if GNOME else None if WAYLAND else picture(win, part)
+    except Exception:  # not mapped yet, or gone
+        return None
+
+
 def settled(win, before=None, limit=5.0, part=None):
-    """X11: waits until the window's picture has changed from `before` (when
+    """Waits until the window's picture has changed from `before` (when
     given) and then holds still, two looks 0.2 s apart the same, and isn't
     blank. A click on a page still fading in, or on a list still scrolling,
-    lands somewhere else. Wayland has no pixels to read: a fixed wait there.
+    lands somewhere else. X11 reads the screen, GNOME takes screenshots. KDE
+    has no pixels to read: there Reduce motion is on (App), so nothing fades
+    or slides and the next input comes after the one before (v1.3.6).
     Returns the picture, or None when it never settled."""
-    if WAYLAND:
-        time.sleep(1.0)  # shortcut: no pixels on a headless KWin or GNOME Shell, wait for a real signal if one appears
-        return b"wayland"
+    if WAYLAND and not GNOME:
+        return b"kde"
     last, end = None, time.time() + limit * SLOW
     while time.time() < end:
-        try:
-            now = picture(win, part)
-        except Exception:  # not mapped yet, or gone
-            now = None
+        now = window_picture(win, part)
         if now and now == last and now != before and len({now[i:i + 3] for i in range(0, len(now), 4 * 997)}) > 1:
             return now
         last = now
@@ -968,6 +1120,41 @@ def clipboard():
         return run("xclip", "-display", DISPLAY_NUM, "-o", "-selection", "clipboard", timeout=3).stdout
     except subprocess.TimeoutExpired:
         return ""
+
+
+NOTHING = "(nothing copied yet)"
+
+
+def fresh_clipboard():
+    """A text on the clipboard no check copies, so a wait for what a copy gives can't be met by an
+    earlier copy of the same (v1.3.6). Fails the check when it can't be set."""
+    if GNOME:
+        wl.eval(f"imports.gi.St.Clipboard.get_default().set_text(imports.gi.St.ClipboardType.CLIPBOARD, {json.dumps(NOTHING)}); true")
+    elif WAYLAND:
+        subprocess.run(["wl-copy", NOTHING], timeout=5)
+    else:
+        subprocess.run(["xclip", "-display", DISPLAY_NUM, "-selection", "clipboard"], input=NOTHING, text=True, timeout=3)
+    if not wait_for(lambda: clipboard() == NOTHING, 3):
+        raise AssertionError(f"the clipboard couldn't be emptied (it has {clipboard()!r})")
+
+
+def held_by_another(key, mods):
+    """X11: whether another program (Archtoys) grabbed this key with these modifiers (X.ControlMask and
+    so on): the server refuses a second grab. The key can't reach Archtoys when it's not held."""
+    from Xlib import XK, error
+    d = display.Display(DISPLAY_NUM)
+    try:
+        code = d.keysym_to_keycode(XK.string_to_keysym(key))
+        refused = error.CatchError(error.BadAccess)
+        d.screen().root.grab_key(code, mods, False, X.GrabModeAsync, X.GrabModeAsync, onerror=refused)
+        d.sync()
+        if refused.get_error():
+            return True
+        d.screen().root.ungrab_key(code, mods)
+        d.sync()
+        return False
+    finally:
+        d.close()
 
 
 def pointer_to(x, y):
@@ -1229,19 +1416,20 @@ def changed(app, field, before, timeout=4):
 
 
 def pick_from(app, swatch, how="click"):
-    """Pick (button or hotkey), then a click on a colored square."""
+    """Pick (button or hotkey), then a click on a colored square. The color picked (from the log)."""
     if how == "hotkey":
         if not app.desktop_keys():
             raise Skip("the desktop assigned no keys: GNOME 46 has none for apps, and Plasma 5.27's portal can't tell which app asks when it isn't started from the app menu")
-        app.step_aside()
-        before = app.frozen()
+        since = app.mark()
+        if not app.step_aside():
+            raise AssertionError(app.why_not)
         xdo("key", "--clearmodifiers", "super+ctrl+c")
-        app.picker_up(before)
+        app.ready(app.picker_up(since), "picker")
     else:
-        app.start_pick()
-    xdo("mousemove", *swatch_center(swatch))
-    time.sleep(0.5)  # a hand rests on it before the click
+        app.ready(app.start_pick(), "picker")
+    app.aim(*swatch_center(swatch))
     xdo("click", 1)
+    return app.picked()
 
 
 def checks():
@@ -1283,41 +1471,38 @@ def first_checks():
 
     @test("Pick", "Pick, then a click on the screen picks that color")
     def _():
-        pick_from(app, "blue")
-        got = wait_for(lambda: last_color(app) == SWATCHES["blue"] and last_color(app), 5)
+        picked = pick_from(app, "blue")
+        # saved as picked (the log says what was picked, config.json keeps it)
+        got = wait_for(lambda: last_color(app) == picked and tuple(app.config().get("history", [[]])[0]) == picked, 5)
         hist = app.config().get("history", [[]])[0]
-        return got == SWATCHES["blue"] and tuple(hist) == SWATCHES["blue"], f"color {last_color(app)}, history[0] {hist}"
+        return picked == SWATCHES["blue"] and bool(got), f"picked {hexcolor(picked)}, color {last_color(app)}, history[0] {hist}"
 
     @test("Pick", "the arrow keys move the pick one pixel, Enter picks")
     def _():
-        app.start_pick()
+        app.ready(app.start_pick(), "picker")
         x, y = SWATCH_AT["red"]
-        xdo("mousemove", x + 119, y + 60)  # red's last column
-        time.sleep(0.6)
+        app.aim(x + 119, y + 60)  # red's last column
         for _ in range(25):  # over the gap, into green (20 px apart)
             xdo("key", "Right")
-            time.sleep(0.03)
         xdo("key", "Return")
-        got = wait_for(lambda: last_color(app) == SWATCHES["green"] and last_color(app), 5)
-        return got == SWATCHES["green"], f"color {last_color(app)}"
+        picked = app.picked()
+        return picked == SWATCHES["green"], f"picked {hexcolor(picked)}"
 
     @test("Pick", "Esc cancels a pick (the color stays)")
     def _():
         before = last_color(app)
-        app.start_pick()
-        xdo("mousemove", *swatch_center("yellow"))
-        time.sleep(0.6)  # a hand rests on it
+        app.ready(app.start_pick(), "picker")
+        app.aim(*swatch_center("yellow"))
         xdo("key", "Escape")
-        # the frozen screen, or the shield over the live one
-        closed = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker"), 4)
-        return bool(closed) and last_color(app) == before, \
-            f"picker closed {bool(closed)}, color before {before}, after {last_color(app)}"
+        # the frozen screen, or the shield over the live one, closed with that outcome
+        line = app.outcome()
+        return line == "picker: cancelled" and last_color(app) == before, \
+            f"{line}, color before {before}, after {last_color(app)}"
 
     @test("Pick", "the hotkey Ctrl+Super+C starts a pick")
     def _():
-        pick_from(app, "yellow", how="hotkey")
-        got = wait_for(lambda: last_color(app) == SWATCHES["yellow"] and last_color(app), 5)
-        return got == SWATCHES["yellow"], f"color {last_color(app)}"
+        picked = pick_from(app, "yellow", how="hotkey")
+        return picked == SWATCHES["yellow"], f"picked {hexcolor(picked)}"
 
     @test("History", "a click on a history color selects it")
     def _():
@@ -1339,6 +1524,7 @@ def first_checks():
 
     @test("Copy", "the color card's copy button copies the color (HEX)")
     def _():
+        fresh_clipboard()
         app.click(*AT["card_copy"])
         want = hexcolor(last_color(app))
         got = wait_for(lambda: clipboard().strip() == want and want, 3)
@@ -1356,6 +1542,7 @@ def first_checks():
     @test("Copy", "a format box's copy button copies its full form")
     def _():
         want = "rgb(%d,%d,%d)" % last_color(app)
+        fresh_clipboard()
         app.click(*AT["rgb_copy"])
         got = wait_for(lambda: clipboard().strip() == want and True, 3)
         return bool(got), f"clipboard {clipboard()!r}, color {want}"
@@ -1366,27 +1553,28 @@ def first_checks():
         app.key("ctrl+f")
         app.type("green", wait=1.0)
         app.key("Return", wait=1.0)
-        got = wait_for(lambda: last_color(app) != before and last_color(app), 4)
-        ok = bool(got) and got[1] > got[0] + 30 and got[1] > got[2]
-        return ok, f"before {before}, after {got}"
+        # the green one itself, not the first change (one on the way would do for "not the same")
+        green = lambda c: c if c and c[1] > c[0] + 30 and c[1] > c[2] else None
+        got = wait_for(lambda: green(last_color(app)), 4)
+        return bool(got), f"before {before}, after {last_color(app)}"
 
     @test("Editor", "the pen opens the editor; a click in its square and Use change the color")
     def _():
         before = last_color(app)
-        app.click(*AT["pen"], wait=1.2)
+        app.click(*AT["pen"], settle=True)
         app.shot("editor")
         app.click(*AT["editor_square_light"])
-        app.click(*AT["editor_use"], wait=1.0)
-        got = wait_for(lambda: last_color(app) != before and last_color(app), 4)
-        return bool(got) and sum(got) > sum(before), f"before {before}, after {got}"
+        app.click(*AT["editor_use"], settle=True)
+        got = wait_for(lambda: (lambda c: c if c and sum(c) > sum(before) else None)(last_color(app)), 4)
+        return bool(got), f"before {before}, after {last_color(app)}"
 
     @test("Compare", "a click on black opens the editor on it; Use makes it the color Compare checks against")
     def _():
         before = last_color(app)
-        app.click(*AT["compare_black"], wait=1.2)
+        app.click(*AT["compare_black"], settle=True)
         app.shot("compare")
         app.click(*AT["editor_square_light"])
-        app.click(*AT["editor_use"], wait=1.0)
+        app.click(*AT["editor_use"], settle=True)
         got = wait_for(lambda: (app.config().get("compare_colors") or [[255, 255, 255], [0, 0, 0]])[1] != [0, 0, 0]
                        and app.config()["compare_colors"], 4)
         after = last_color(app)
@@ -1394,9 +1582,9 @@ def first_checks():
 
     @test("Formats", "a switch in the formats panel (Settings, Customize) turns a format on")
     def _():
-        app.click(*AT["rail_settings"], wait=1.2)
+        app.click(*AT["rail_settings"], settle=True)
         spot = AT["formats_first_off"]
-        # a headless KWin has no pixels to read: there a fixed wait
+        # a headless KWin has no pixels to read: nothing slides there (Reduce motion, v1.3.6)
         see = GNOME or not WAYLAND
         # on GNOME the Home section and helper rows push Customize below the 700 px window: scroll to it a notch at a time
         x, y = S("s_formats")
@@ -1414,11 +1602,10 @@ def first_checks():
                     a = app.pixel(x, y)
                     time.sleep(0.3)
                     return a == app.pixel(x, y)
-                wait_for(scrolled, 3)
-            else:
-                time.sleep(1.0)
+                if not wait_for(scrolled, 3):
+                    return False, "Settings didn't stop scrolling"
         before = app.pixel(*spot) if see else None
-        app.click(x, y, wait=0 if see else 1.0)
+        app.click(x, y, wait=0)
         # the panel slides in: click the switch once it's there and still (a click mid-slide missed on a slow runner)
         def still():
             a = app.pixel(*spot)
@@ -1430,8 +1617,8 @@ def first_checks():
         app.click(*spot, wait=0)
         hsv_of = lambda: next((f for f in app.config().get("formats", []) if f.get("key") == "HSV"), {})
         hsv = wait_for(lambda: hsv_of().get("enabled") is True and hsv_of(), 3) or hsv_of()
-        app.click(*AT["formats_close"], wait=1.0)
-        app.click(*AT["rail_picker"], wait=1.0)
+        app.click(*AT["formats_close"], settle=True)
+        app.click(*AT["rail_picker"], settle=True)
         return hsv.get("enabled") is True, f"HSV {hsv}"
 
     # ---- the sidebar ------------------------------------------------------
@@ -1524,7 +1711,10 @@ def first_checks():
             got.append(wait_for(lambda: app.config().get("last_page") == page, 3) and page)
         return got == [2, 0, 1], f"pages {got}"
 
-    app.click(*S("rail_settings"), wait=1.2)  # at the bottom of the (taller) window
+    try:  # at the bottom of the (taller) window
+        app.click(*S("rail_settings"), settle=True)
+    except AssertionError as err:  # the Settings checks below then fail on their own, each with what it saw
+        print(f"  ({err})", flush=True)
     app.shot("settings")
     for name, field, want in (("Auto copy", "setting_autocopy", True), ("Minimize on pick", "setting_minimize", True),
                               ("Show color name", "show_name", False)):
@@ -1542,19 +1732,21 @@ def first_checks():
     # to the end of Settings
     wx, wy, _, _ = app.geometry()
     xdo("mousemove", wx + 300, wy + 300)
-    top = None if WAYLAND else settled(app.win)
+    top = settled(app.win)
     # 80 notches: 4800 px on GNOME (60 a notch), past the end since v1.3.0's search and QRunner section
     for _ in range(80):
         xdo("click", 5)
-    settled(app.win, top)  # scrolled all the way (a click on its way lands on another switch)
+    if settled(app.win, top) is None:  # scrolled all the way (a click on its way lands on another switch)
+        print("  (Settings didn't scroll and stop: the checks at its end fail on their own)", flush=True)
     app.shot("settings-end")
 
     @test("Settings", "Theme: Dark, then Light (the window follows)")
     def _():
         def switch(control, theme):
-            app.click(*S(control), wait=0)
+            # the window's new colors drawn: changed from before the click, then still (a look with no
+            # "before" could be the old colors, v1.3.6)
+            app.click(*S(control), settle=True)
             wait_for(lambda: app.config().get("theme") == theme, 3)
-            settled(app.win)  # the window's new colors drawn
             return app.config().get("theme"), app.pixel(300, 50)
         dark = switch("s_dark", "dark")
         light = switch("s_light", "light")
@@ -1656,16 +1848,15 @@ def later_checks():
         app.shot("text")
         # the hotkey, not a click: the window manager's title bar moves the
         # window's contents by its own height (22 px with Ubuntu's openbox)
-        capture = app.start_toy("ctrl+super+t", "--extract")
-        if not capture:
-            return False, "the capture didn't open: " + app.output()[-300:]
-        xdo("mousemove", 890, 110)
+        app.ready(app.start_toy("ctrl+super+t", "--extract"), "capture")
+        fresh_clipboard()
+        # a real move to each end of the drag before the button (the clipboard's words say where it went)
+        app.aim(890, 110, seen=False)
         xdo("mousedown", 1)
         xdo("mousemove", 1200, 150)
-        xdo("mousemove", 1520, 200)
+        app.aim(1520, 200, seen=False)
         xdo("mouseup", 1)
         app.shot("text-selection")
-        xdo("windowfocus", "--sync", capture[0])
         # Enter while it's still reading copies as soon as the text is read
         xdo("key", "Return")
         got = wait_for(lambda: words.lower() in " ".join(clipboard().split()).lower(), 15)
@@ -1762,10 +1953,12 @@ def x11_zones_checks():
 
     @test("FancyZones", "X11: Win + Ctrl + 3 does nothing with two zones")
     def _():
-        before = box()
+        before, since = box(), app.mark()
         xdo("key", "super+ctrl+3")
-        moved = wait_for(lambda: box() != before, 2)  # shortcut: nothing to wait for when nothing happens, a short look
-        return not moved, f"window {before}, then {box()}"
+        # Archtoys says it has no third zone (v1.3.6: not a short look for nothing happening)
+        if not app.said(since, lambda l: l == "zones: no zone 3"):
+            return False, "Archtoys never said it has no zone 3: " + app.output()[-300:]
+        return box() == before, f"window {before}, then {box()}"
 
     # another program's window in the same zone, for Win + Ctrl + Page Down
     other = OtherWindow("Archtoys E2E other window")
@@ -1777,9 +1970,11 @@ def x11_zones_checks():
         placed = wait_for(lambda: in_zone(1, other.id), 4)
         if not placed:
             return False, f"the other window didn't go in the first zone: {box(other.id)}"
-        xdo("key", "super+ctrl+Next")
-        switched = wait_for(lambda: active_window() == app.win, 2)  # shortcut: a short look, as above
-        return not switched, f"active {active_window()} (the other window {other.id}, Archtoys {app.win})"
+        # switch off, Archtoys doesn't hold the key, so it can't get it (v1.3.6: not a short look for nothing
+        # happening). Its Super + Ctrl + a number held shows its keys are set by now
+        numbers = held_by_another("1", X.ControlMask | X.Mod4Mask)
+        page_down = held_by_another("Next", X.ControlMask | X.Mod4Mask)
+        return numbers and not page_down, f"Super + Ctrl + 1 held by Archtoys {numbers} (want True), Page Down {page_down} (want False)"
     app.quit()
 
     app = App(dict(PICKER, window_geometry=[300, 200, 1000, 700],
@@ -1898,34 +2093,40 @@ def micro_checks(wm):
     """The Micro-toys (v0.8.0): Screenshot to clipboard's switch on Home and its hotkey."""
     app = App({"last_page": 0})
 
-    def captures():
-        return app.output().count("freeze picker: ready")
-
     @test("Micro-toys", "off at first: Ctrl+Super+S does nothing")
     def _():
         if not app.desktop_keys():
             raise Skip("the desktop assigned no keys, so no hotkey can show it does nothing")
-        before = captures()
-        xdo("key", "ctrl+super+s")
-        opened = (wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 3) or "").split()
-        if opened:
-            xdo("windowfocus", "--sync", opened[0])
-            xdo("key", "Escape")
-        return not opened and captures() == before, f"a capture opened: {bool(opened)}"
+        # off, Archtoys holds no key for it, so the key can't reach it (v1.3.6: not a short look for nothing
+        # happening). The Color Picker's key held shows its keys are set by now
+        if not WAYLAND:
+            pick = held_by_another("c", X.ControlMask | X.Mod4Mask)
+            shot = held_by_another("s", X.ControlMask | X.Mod4Mask)
+            return pick and not shot, f"Ctrl+Super+C held by Archtoys {pick} (want True), Ctrl+Super+S {shot} (want False)"
+        # KDE: the desktop binds a Micro-toy's key only once it's on (hotkey/portal.rs)
+        toys = app.said(0, lambda l: l.startswith("hotkey: desktop shortcut for pick-color"), 10)
+        shot = "hotkey: desktop shortcut for screenshot" in app.output()
+        return bool(toys) and not shot, f"the toys' keys bound {bool(toys)} (want True), Screenshot's bound {shot} (want False)"
 
     @test("Micro-toys", "its switch on Home turns it on (saved), then Ctrl+Super+S and a drag copy exactly that area as a picture")
     def _():
         if not wm:
             raise Skip("openbox isn't installed (the capture needs a window manager to go full screen)")
-        app.click(*AT["home_micro_switch"], wait=1.0)
+        app.click(*AT["home_micro_switch"])
         if not wait_for(lambda: app.config().get("micro_screenshot") is True, 4):
             return False, f"the switch didn't turn it on (micro_screenshot {app.config().get('micro_screenshot')})"
-        if not app.start_toy("ctrl+super+s", "--screenshot"):
-            return False, "the capture didn't open: " + app.output()[-300:]
-        xdo("mousemove", 100, 100)
+        # its key held before it's pressed (X11: Archtoys grabs it, KDE: the desktop binds it), v1.3.6
+        if app.desktop_keys():
+            bound = "hotkey: Ctrl+Super+S is on" if not WAYLAND else "hotkey: desktop shortcut for screenshot"
+            if not app.said(0, lambda l: l.startswith(bound)):
+                return False, f"its key was never bound (no {bound!r} line): " + app.output()[-300:]
+        app.ready(app.start_toy("ctrl+super+s", "--screenshot"), "capture")
+        fresh_clipboard()
+        # a real move to each end of the drag before the button: the picture's size says where it went
+        app.aim(100, 100, seen=False)
         xdo("mousedown", 1)
         xdo("mousemove", 300, 200)
-        xdo("mousemove", 420, 260)
+        app.aim(420, 260, seen=False)
         xdo("mouseup", 1)
         paste = ["wl-paste", "--type", "image/png"] if WAYLAND else ["xclip", "-display", DISPLAY_NUM, "-o", "-selection", "clipboard", "-t", "image/png"]
 
@@ -2022,6 +2223,7 @@ def desktop_checks():
         return bool(asked) and asked[0]["flags"] == 4 and bool(saved), \
             f"flags {asked[0]['flags'] if asked else None} (4: no sleep), saved {app.config().get('awake_screen_on')}"
 
+    notes = {}
     menus = {
         "Dolphin": os.path.join(app.home, ".local", "share", "kio", "servicemenus", "archtoys-image-resizer.desktop"),
         "Thunar": os.path.join(app.home, ".config", "Thunar", "uca.xml"),
@@ -2043,6 +2245,7 @@ def desktop_checks():
         # what Dolphin runs for a picture picked in that folder
         import shlex  # the Exec line's quoting (no backslashes in these paths)
         cmd = [os.path.join(folder, "pic.png") if w == "%F" else w for w in shlex.split(line[len("Exec="):].strip())]
+        notes["before"] = len(calls("Notify"))  # this resize's note is one after these
         subprocess.run(cmd, cwd=folder, env=app.env, timeout=10)
         made = os.path.join(folder, "pic-resized.png")
         if not wait_for(lambda: os.path.exists(made), 15):
@@ -2054,8 +2257,10 @@ def desktop_checks():
     def _():
         if not (shutil.which("convert") or shutil.which("magick")):
             raise Skip("ImageMagick isn't installed")
-        told = wait_for(lambda: calls("Notify"), 5)
-        return bool(told), f"{told[-1]['summary']!r}: {told[-1]['body']!r}" if told else "no notification"
+        if "before" not in notes:
+            return False, "the resize before it didn't run"
+        told = wait_for(lambda: calls("Notify")[notes["before"]:], 5)
+        return bool(told), f"{told[-1]['summary']!r}: {told[-1]['body']!r}" if told else "no notification after the resize"
 
     @test("Image Resizer", "Custom... opens its window")
     def _():
@@ -2146,13 +2351,18 @@ def desktop_checks():
                 return False, "its window was never drawn"
             xdo("windowfocus", "--sync", win[0])
             xdo("mousemove", "--window", win[0], *LS["end"])
+            button = (LS["end"][0] - 70, LS["end"][1] - 22, 140, 44)
+            idle = settled(win[0], part=button)  # with the pointer's hover
             xdo("click", 1)
-            # SIGTERM is ignored: after its 5 seconds the button becomes Force end, at the same place
-            time.sleep(6.5)
+            # SIGTERM is ignored: End task shows Ending, and after its 5 seconds the button becomes Force end,
+            # at the same place (v1.3.6: the button seen changing, not 6.5 s waited)
+            ending = settled(win[0], idle, part=button)
+            if not ending:
+                return False, "End task didn't show it's ending the program"
+            if not settled(win[0], ending, limit=10, part=button):
+                return False, "End task never turned into Force end"
             if holder.poll() is not None:
                 return False, "it ended a program that ignores End task"
-            settled(win[0], shown)
-            xdo("mousemove", "--window", win[0], *LS["end"])
             xdo("click", 1)
             ended = wait_for(lambda: holder.poll() is not None, 4)
             if not ended:
@@ -2169,17 +2379,20 @@ def desktop_checks():
     @test("File Locksmith", "a program that closes by itself leaves the list without Refresh, and the window then closes by itself")
     def _():
         folder = tempfile.mkdtemp(prefix="archtoys-locksmith-")
-        # holds the folder 4 seconds, then quits on its own
-        holder = subprocess.Popen(["sleep", "4"], cwd=folder)
+        # holds the folder until it's told to quit (v1.3.6: not 4 s, which a slow start used up)
+        holder = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], cwd=folder, stdin=subprocess.PIPE)
         try:
             subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
             win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
             if not win:
                 return False, "no window: " + app.output()[-300:]
-            listed = holder.poll() is None  # still running when the window was up
-            # it ends at 4 s, the list notices within a second, then 5 seconds of Done
+            if not settled(win[0]):  # drawn, with it listed
+                return False, "its window was never drawn"
+            holder.stdin.close()  # it quits on its own now
+            holder.wait(10)
+            # the list notices within a second, then 5 seconds of Done
             closed = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 14)
-            return listed and bool(closed), "it left the list, and the window closed" if closed else "the window stayed open (the list kept it)"
+            return bool(closed), "it left the list, and the window closed" if closed else "the window stayed open (the list kept it)"
         finally:
             holder.kill()
             for w in xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split():
@@ -2223,8 +2436,7 @@ def desktop_checks():
         tool = os.path.join(tempfile.mkdtemp(prefix="archtoys-tool-"), "mytool")
         shutil.copy(shutil.which("sleep"), tool)
         holder = subprocess.Popen([tool, "600"], cwd=folder)
-        time.sleep(0.3)
-        os.remove(tool)
+        os.remove(tool)  # Popen returns once it runs
         try:
             subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
             win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
@@ -2250,19 +2462,24 @@ def desktop_checks():
         shutil.copy(shutil.which("sleep"), shell)
         desk = subprocess.Popen([shell, "600"], cwd=folder)
         try:
+            since = app.mark()
             subprocess.run([BIN, "--locksmith", folder], cwd=folder, env=app.env, timeout=10)
             win = wait_for(lambda: xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6)
             if not win:
                 return False, "no window: " + app.output()[-300:]
             if not settled(win[0]):
                 return False, "its window was never drawn"
+            # listed without End task, as Archtoys says (v1.3.6: not 2 s of nothing happening)
+            if not app.said(since, lambda l: l == "file locksmith: gnome-shell listed, no End task"):
+                return False, "it was never listed as the desktop's own: " + app.output()[-300:]
             xdo("windowfocus", "--sync", win[0])
-            # where End task would be, twice
+            # where End task would be, twice, then the close button: Archtoys handles them in that order
             for _ in range(2):
                 xdo("mousemove", "--window", win[0], *LS["end"])
                 xdo("click", 1)
-                time.sleep(0.3)
-            time.sleep(2)
+            close_window(win[0])
+            if not wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^File Locksmith$").split(), 6):
+                return False, "its window didn't close"
             return desk.poll() is None, "it kept running" if desk.poll() is None else "it was ended"
         finally:
             desk.kill()
@@ -2325,11 +2542,15 @@ def rename_checks():
 
     def open_window(folder, names):
         """`archtoys --rename` as a file manager starts it. Its window, once it's drawn and has the keyboard."""
-        before = set(shown_windows("PowerRename"))
+        before, since = set(shown_windows("PowerRename")), app.mark()
         subprocess.run([BIN, "--rename", *names], cwd=folder, env=app.env, timeout=10)
         win = wait_for(lambda: [w for w in shown_windows("PowerRename") if w not in before], 6)
         if not win:
             raise AssertionError("no PowerRename window: " + app.output()[-300:])
+        # S.P.R looks at the names away from the window and fills in Search for when it's done: after
+        # that, not after a guess (v1.3.6)
+        if not app.said(since, lambda l: l == "rename: S.P.R done", 10):
+            raise AssertionError("S.P.R never said it was done: " + app.output()[-300:])
         if not settled(win[0], part=RN["preview"]):
             raise AssertionError("its window was never drawn")
         xdo("windowfocus", "--sync", win[0])
@@ -2391,7 +2612,7 @@ def rename_checks():
     def _():
         folder = holiday["folder"]
         holiday["win"] = win = open_window(folder, listed(folder))
-        got = wait_for(lambda: search_text(win) == "Holiday", 5, step=0.3)
+        got = search_text(win) == "Holiday"  # once: S.P.R is done (open_window)
         files = listed(folder)
         return bool(got) and files == ["Holiday_01.jpg", "Holiday_02.jpg", "Holiday_03.jpg"], \
             f"Search for {clipboard()!r}, files {files}"
@@ -2407,8 +2628,12 @@ def rename_checks():
         # to the window's Search for, Esc only leaves it and Enter finds no zzz, so nothing is renamed
         xdo("key", "ctrl+a")
         xdo("type", "--delay", "40", "zzz")
+        covered = picture(win, RN["preview"])  # Patterns and variables over the preview
         xdo("key", "Escape")
-        time.sleep(0.5)  # it fades out (260 ms)
+        # it fades out (260 ms): the preview seen again and still (v1.3.6: not half a second)
+        if settled(win, covered, part=RN["preview"]) is None:
+            finish(win)
+            return False, "Patterns and variables didn't close on Esc"
         xdo("key", "Return")
         want = ["_01.jpg", "_02.jpg", "_03.jpg"]
         renamed = wait_for(lambda: listed(folder) == want, 6)
@@ -2428,12 +2653,12 @@ def rename_checks():
         xdo("key", "Tab")
         xdo("type", "--delay", "40", "final")
         xdo("key", "Escape")
-        time.sleep(0.5)
-        open_after_one = win in shown_windows("PowerRename")
+        # the fields read after that Esc, in order: a window it closed gives nothing to copy (v1.3.6: not a look
+        # after half a second)
         replace = field_text(win, RN["replace"])
         search = search_text(win)
+        open_after_one = win in shown_windows("PowerRename")
         xdo("key", "Escape")  # leaves Search for
-        time.sleep(0.5)
         xdo("key", "Escape")  # closes the window
         closed = wait_for(lambda: win not in shown_windows("PowerRename"), 4)
         if not closed:
@@ -2449,13 +2674,13 @@ def rename_checks():
         imgs = [f"IMG_2026-12-{d}_0812.jpg" for d in (18, 19, 20)]
         folder = folder_with(shots + imgs)
         win = open_window(folder, shots + imgs)
-        first = wait_for(lambda: search_text(win) == "Screenshot", 5, step=0.3)
+        first = search_text(win) == "Screenshot"  # once: S.P.R is done (open_window)
         if not first:
             finish(win)
             return False, f"Search for {clipboard()!r} (want 'Screenshot')"
         tap(win, RN["arrow"])
         tap(win, RN["found"](1))  # found: Screenshot (4 names), IMG (3), 2026-12 (all 7)
-        picked = wait_for(lambda: search_text(win) == "IMG", 3, step=0.3)
+        picked = search_text(win) == "IMG"  # once: the click on it came first
         untouched = listed(folder) == sorted(shots + imgs)
         xdo("key", "Return")
         want = sorted(shots + [n[3:] for n in imgs])
@@ -2674,12 +2899,11 @@ def ruler_checks(wm):
             return []
 
     def open_ruler():
+        """The ruler up with the keyboard, or the check fails."""
         # the last one closed first: a start while it's still closing is ignored
-        wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4)
-        win = app.start_toy("ctrl+super+m", "--measure")
-        if win:
-            xdo("windowfocus", "--sync", win[0])
-        return win
+        if not wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4):
+            raise AssertionError("the ruler before never closed")
+        return app.ready(app.start_toy("ctrl+super+m", "--measure"), "ruler")
 
     def need_wm():
         if not wm:
@@ -2694,10 +2918,9 @@ def ruler_checks(wm):
     @test("Screen Ruler", "Ctrl+Super+M, then a click inside a square copies its size (Spacing)")
     def _():
         need_wm()
-        if not open_ruler():
-            return False, "the ruler didn't open: " + app.output()[-300:]
-        xdo("mousemove", *swatch_center("blue"))
-        time.sleep(0.8)
+        open_ruler()
+        fresh_clipboard()
+        app.aim(*swatch_center("blue"))
         app.shot("ruler-spacing")
         xdo("click", 1)
         got = wait_for(lambda: clipboard().strip() == "120 × 120 px", 4)
@@ -2708,12 +2931,10 @@ def ruler_checks(wm):
     @test("Screen Ruler", "Ctrl+3 measures across (Horizontal), Enter copies the width")
     def _():
         need_wm()
-        if not open_ruler():
-            return False, "the ruler didn't open"
-        xdo("mousemove", *swatch_center("red"))
-        time.sleep(0.5)
+        open_ruler()
+        fresh_clipboard()
+        app.aim(*swatch_center("red"))
         xdo("key", "ctrl+3")
-        time.sleep(0.5)
         xdo("key", "Return")
         got = wait_for(lambda: clipboard().strip() == "120 px", 4)
         saved = wait_for(lambda: entries()[:1] and entries()[0].get("mode") == "Horizontal", 3)  # written just after the copy
@@ -2722,12 +2943,10 @@ def ruler_checks(wm):
     @test("Screen Ruler", "Ctrl+4 measures up and down (Vertical): on an empty screen, exactly its height")
     def _():
         need_wm()
-        if not open_ruler():
-            return False, "the ruler didn't open"
-        xdo("mousemove", SCREEN[0] - 20, SCREEN[1] // 2)  # right of the squares: nothing above or below
-        time.sleep(0.5)
+        open_ruler()
+        fresh_clipboard()
+        app.aim(SCREEN[0] - 20, SCREEN[1] // 2)  # right of the squares: nothing above or below
         xdo("key", "ctrl+4")
-        time.sleep(0.5)
         xdo("key", "Return")
         # GNOME on X11: its black top bar is in the frozen screen, an edge
         want = f"{SCREEN[1] - (wl.eval('Main.panel.height') or 0) if GNOME_X11 else SCREEN[1]} px"
@@ -2743,20 +2962,16 @@ def ruler_checks(wm):
         need_wm()
         got = []
         for scroll, notches, want in ((None, 0, "200 px"), (5, 3, "100 px"), (4, 11, f"{SCREEN[0]} px")):
-            if not open_ruler():
-                return False, "the ruler didn't open"
+            open_ruler()
+            fresh_clipboard()
             xdo("key", "ctrl+3")
-            xdo("mousemove", STRIP_AT[0] + 50, STRIP_AT[1] + 30)  # the darker half
-            time.sleep(0.5)
-            for _ in range(notches):  # each notch 5 (down: less, up: more)
+            app.aim(STRIP_AT[0] + 50, STRIP_AT[1] + 30)  # the darker half
+            for _ in range(notches):  # each notch 5 (down: less, up: more): in order with the Enter after them
                 xdo("click", scroll)
-                time.sleep(0.15)
-            time.sleep(0.4)
             if scroll == 5:
                 app.shot("ruler-tolerance")
             xdo("key", "Return")
             got.append((wait_for(lambda: clipboard().strip() == want and want, 4) or clipboard().strip(), want))
-            wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4)
         saved = wait_for(lambda: app.config().get("ruler_tolerance") in (70, 110), 3)
         return all(g == w for g, w in got) and bool(saved), f"{got}, saved tolerance {app.config().get('ruler_tolerance')}"
 
@@ -2764,35 +2979,34 @@ def ruler_checks(wm):
     def _():
         need_wm()
         before = len(entries())
-        if not open_ruler():
-            return False, "the ruler didn't open"
-        xdo("mousemove", *swatch_center("green"))
-        time.sleep(0.5)
+        open_ruler()
+        fresh_clipboard()
+        app.aim(*swatch_center("green"))
         xdo("key", "Escape")
+        # closed: Esc was handled, and a copy would have come with it, before the close
         closed = wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4)
-        return bool(closed) and len(entries()) == before, f"closed {bool(closed)}, history {before} then {len(entries())}"
+        return bool(closed) and len(entries()) == before and clipboard() == NOTHING, \
+            f"closed {bool(closed)}, history {before} then {len(entries())}, clipboard {clipboard()!r}"
 
     @test("Screen Ruler", "Bounds: Shift-click keeps a box, 3 at most, Ctrl+C copies them all")
     def _():
         need_wm()
-        if not open_ruler():
-            return False, "the ruler didn't open"
+        open_ruler()
+        fresh_clipboard()
         xdo("key", "ctrl+1")
-        time.sleep(0.5)
+        # each drag's ends once the ruler saw the pointer there: the sizes are exact
         for i, (w, h) in enumerate([(100, 50), (80, 40), (60, 30), (40, 20)]):
             x, y = 200 + i * 150, 400
-            xdo("mousemove", x, y)
+            app.aim(x, y)
             xdo("mousedown", 1)
             xdo("mousemove", x + w // 2, y + h // 2)
-            xdo("mousemove", x + w, y + h)
+            app.aim(x + w, y + h)
             xdo("mouseup", 1)
-            time.sleep(0.3)
             if i < 3:  # keep it (the third doesn't fit: 2 kept + the one drawn)
-                xdo("mousemove", 1500, 950)
+                app.aim(1500, 950)
                 xdo("keydown", "shift")
                 xdo("click", 1)
                 xdo("keyup", "shift")
-                time.sleep(0.3)
         app.shot("ruler-bounds")
         xdo("key", "ctrl+c")
         want = "100 × 50, 80 × 40, 40 × 20 px"
@@ -2802,13 +3016,14 @@ def ruler_checks(wm):
     @test("Screen Ruler", "Settings: Units cm is saved")
     def _():
         not_on_kwin6("Fedora's fonts lay Settings out a little differently, so a click can miss the switch")
-        app.click(*AT["rail_settings"], wait=1.2)
+        app.click(*AT["rail_settings"], settle=True)
         wx, wy, _, _ = app.geometry()
         xdo("mousemove", wx + 500, wy + 400)
-        top = None if WAYLAND else settled(app.win)
+        top = settled(app.win)
         for _ in range(RULER_NOTCHES):
             xdo("click", 5)
-        settled(app.win, top)  # scrolled all the way
+        if settled(app.win, top) is None:  # scrolled all the way
+            return False, "Settings didn't scroll and stop"
         app.shot("ruler-settings")
         app.click(*R("s_ruler_cm"))
         return bool(wait_for(lambda: app.config().get("ruler_units") == 1, 3)), f"ruler_units {app.config().get('ruler_units')}"
@@ -2821,22 +3036,18 @@ def ruler_checks(wm):
         if not wait_for(lambda: app.config().get("ruler_buttons") is True, 3):
             return False, f"ruler_buttons {app.config().get('ruler_buttons')}"
         before = app.config().get("ruler_tolerance")
-        if not open_ruler():
-            return False, "the ruler didn't open"
+        open_ruler()
         xdo("key", "ctrl+3")
         app.shot("ruler-buttons")
-        for _ in range(2):
-            xdo("mousemove", *RULER_PLUS)
-            time.sleep(0.3)
+        for _ in range(2):  # the toolbar's buttons: Slint follows the pointer there itself
+            app.aim(*RULER_PLUS, seen=False)
             xdo("click", 1)
-            time.sleep(0.3)
-        xdo("mousemove", *RULER_MINUS)
-        time.sleep(0.3)
+        app.aim(*RULER_MINUS, seen=False)
         xdo("click", 1)
-        time.sleep(0.3)
         xdo("key", "Escape")
-        after = wait_for(lambda: app.config().get("ruler_tolerance") != before and app.config().get("ruler_tolerance"), 4)
-        return after == before + 5, f"tolerance {before} then {after} (want {before + 5}: +5 +5 -5)"
+        # saved once, as it closes: the value itself, not the first change
+        after = wait_for(lambda: app.config().get("ruler_tolerance") == before + 5, 4)
+        return bool(after), f"tolerance {before} then {app.config().get('ruler_tolerance')} (want {before + 5}: +5 +5 -5)"
     app.quit()
 
     # Scaled pixels (Settings, off by default) at 200%: sizes as apps see them
@@ -2852,10 +3063,9 @@ def ruler_checks(wm):
         # twice as big, the window would cover the squares in the frozen screen: to the tray
         close_window(app.win)
         wait_for(lambda: not shown_windows("Archtoys"), 6)
-        if not open_ruler():
-            return False, "the ruler didn't open: " + app.output()[-300:]
-        xdo("mousemove", *swatch_center("blue"))
-        time.sleep(0.8)  # a hand rests on it, as in the Spacing check
+        open_ruler()
+        fresh_clipboard()
+        app.aim(*swatch_center("blue"))
         xdo("click", 1)
         got = wait_for(lambda: clipboard().strip() == "60 × 60 px", 4)
         return bool(got), f"clipboard {clipboard()!r} (120 × 120 screen pixels)"
@@ -2880,7 +3090,7 @@ def gnome_checks():
         @test("GNOME", "the first start shows the card about the helper, and Not now closes it for good")
         def _():
             app.shot("gnome-card")
-            app.click(*CARD_NOT_NOW, wait=1.0)
+            app.click(*CARD_NOT_NOW)
             return bool(wait_for(lambda: app.config().get("gnome_card_shown") is True, 3)), \
                 f"gnome_card_shown {app.config().get('gnome_card_shown')}"
         app.quit()
@@ -2890,21 +3100,29 @@ def gnome_checks():
 
         @test("GNOME", "Turn on installs the helper for this version, turns it on in GNOME and asks to log out")
         def _():
-            app.click(*CARD_TURN_ON, wait=2.0)
+            app.click(*CARD_TURN_ON, wait=0)
             folder = os.path.join(app.home, ".local", "share", "gnome-shell", "extensions", UUID)
-            try:
-                with open(os.path.join(folder, "metadata.json")) as f:
-                    version = json.load(f).get("version-name")
-            except (OSError, ValueError):
-                version = None
             with open(os.path.join(REPO, "Cargo.toml")) as f:
                 want = next(l.split('"')[1] for l in f if l.startswith("version"))
-            enabled = UUID in gsettings_list("enabled-extensions")
-            others = all(u in gsettings_list("enabled-extensions") for u in before if u != UUID)
-            asked = os.path.exists(os.path.join(app.home, "logged-out.txt")) and \
-                "--logout" in open(os.path.join(app.home, "logged-out.txt")).read()
-            ok = version == want and os.path.exists(os.path.join(folder, "extension.js")) and enabled and others and asked
-            return ok, f"version {version} (want {want}), turned on {enabled}, the others kept {others}, log out asked {asked}"
+            state = {}
+
+            def done():
+                """All of it (v1.3.6: looked at until it's all there, not once after 2 s)."""
+                try:
+                    with open(os.path.join(folder, "metadata.json")) as f:
+                        state["version"] = json.load(f).get("version-name")
+                except (OSError, ValueError):
+                    state["version"] = None
+                enabled = gsettings_list("enabled-extensions")
+                state["enabled"] = UUID in enabled
+                state["others"] = all(u in enabled for u in before if u != UUID)
+                out = os.path.join(app.home, "logged-out.txt")
+                state["asked"] = os.path.exists(out) and "--logout" in open(out).read()
+                return state["version"] == want and os.path.exists(os.path.join(folder, "extension.js")) and state["enabled"] \
+                    and state["others"] and state["asked"]
+            ok = wait_for(done, 5)
+            return bool(ok), f"version {state['version']} (want {want}), turned on {state['enabled']}, the others kept {state['others']}, " \
+                f"log out asked {state['asked']}"
         # the session's list as it was (the CI extension stays on)
         run("gsettings", "set", "org.gnome.shell", "enabled-extensions", json.dumps(before).replace('"', "'"))
         app.quit()
@@ -2920,14 +3138,16 @@ def gnome_checks():
     @test("GNOME helper", "a pick fades the window out where it is, and back in afterwards")
     def _():
         before = app.geometry()
-        ready = app.output().count("freeze picker: ready")
+        since = app.mark()
         subprocess.run([BIN, "--pick"], env=app.env, timeout=10)
         opacity = lambda: wl.eval(f"(() => {{ {wl.find(app.win)} return w ? w.get_compositor_private().opacity : null; }})()")
         faded = wait_for(lambda: opacity() == 0, 5)
         during = app.geometry()
         minimized = wl.eval(f"(() => {{ {wl.find(app.win)} return w ? w.minimized : null; }})()")
-        app.picker_up(ready)  # Esc before it's up goes to the desktop
+        app.ready(app.picker_up(since), "picker")  # up and with the keyboard: Esc before goes to the desktop
         xdo("key", "Escape")
+        if app.outcome() != "picker: cancelled":
+            return False, "Esc didn't cancel the pick"
         back = wait_for(lambda: opacity() == 255, 5)
         return bool(faded and back) and during == before and minimized is False, \
             f"faded {bool(faded)}, back {bool(back)}, place {before} then {during}, minimized {minimized}"
@@ -2936,15 +3156,18 @@ def gnome_checks():
     def _():
         # the pointer over plain background: in the frozen screen that spot must stay plain
         spot = (1300, 500)
-        xdo("mousemove", *spot)
-        time.sleep(0.5)
-        before = app.output().count("freeze picker: ready")
+        xdo("mousemove", *spot)  # there once it's answered (gnome-input.py reads where GNOME put it)
+        since = app.mark()
         subprocess.run([BIN, "--pick"], env=app.env, timeout=10)
-        if not wait_for(lambda: app.output().count("freeze picker: ready") > before, 8):
-            return False, "the frozen screen didn't open: " + app.output()[-400:]
-        time.sleep(0.8)
-        xdo("mousemove", 200, 900)  # the real pointer away from the spot
-        time.sleep(0.5)
+        app.ready(app.picker_up(since), "frozen screen")
+        # the real pointer away from the spot, once the frozen screen saw it move (it's laid out and gets the mouse)
+        app.aim(200, 900)
+        # GNOME shows the frozen window whole: without this a screenshot of the live screen passed too (v1.3.6)
+        shown = ("(() => { const w = global.display.focus_window; const a = w && w.get_compositor_private();"
+                 " return !!a && w.get_title() === 'Archtoys Picker' && a.visible && a.opacity === 255; })()")
+        if not wait_for(lambda: wl.eval(shown) is True, 5):
+            xdo("key", "Escape")
+            return False, "the frozen screen's window was never shown whole"
         from PIL import Image
         path = os.path.join(wl.runtime, "frozen.png")
         run("gdbus", "call", "--session", "--dest", "org.gnome.Shell.Screenshot", "--object-path", "/org/gnome/Shell/Screenshot",
@@ -2953,13 +3176,17 @@ def gnome_checks():
             area = img.convert("RGB").crop((spot[0] - 4, spot[1] - 4, spot[0] + 24, spot[1] + 30))
             colors = len(set(area.getdata()))
         xdo("key", "Escape")
+        cancelled = app.outcome() == "picker: cancelled"
         fell_back = "without the mouse pointer didn't work" in app.output()
-        return colors == 1 and not fell_back, f"{colors} colors where the pointer was (1 is plain), fell back to the portal {fell_back}"
+        return colors == 1 and not fell_back and cancelled, \
+            f"{colors} colors where the pointer was (1 is plain), fell back to the portal {fell_back}, closed with Esc {cancelled}"
 
     @test("GNOME helper", "the window comes back where it was closed")
     def _():
         wl.eval(f"(() => {{ {wl.find(app.win)} w.move_frame(true, 300, 150); return true; }})()")
-        time.sleep(0.5)
+        wl.places.clear()
+        if not wait_for(lambda: app.geometry()[:2] == (300, 150), 5):  # moved, not half a second later
+            return False, f"GNOME didn't move it to 300, 150 (it's at {app.geometry()[:2]})"
         want = app.geometry()[:2]
         close_window(app.win)
         wait_for(lambda: not xdo("search", "--onlyvisible", "--name", "^Archtoys$"), 6)  # hidden before it's asked back
@@ -3026,7 +3253,9 @@ def gnome_checks():
 
     @test("GNOME helper", "FancyZones: Super + Right puts the window in a zone, again in the next one")
     def _():
-        time.sleep(1.0)
+        # the helper has the zones' keys (v1.3.6: not a second's guess)
+        if not app.said(0, lambda l: l == "zones: GNOME helper has the keys"):
+            return False, "Archtoys never said the helper has the zones' keys: " + app.output()[-300:]
         app.key("super+Right", wait=0)
         first = wait_for(lambda: (lambda g: g if abs(g[0] - work[0]) <= 2 and abs(g[2] - half) <= 2 else None)(app.geometry()), 3) \
             or app.geometry()
@@ -3077,9 +3306,12 @@ def gnome_checks():
         second = wait_for(lambda: (lambda g: g if abs(g[0] - work[0] - half) <= 2 and abs(g[2] - half) <= 2 else None)(app.geometry()), 3)
         if not second:
             return False, f"window {app.geometry()} (want x {work[0] + half}, {half} wide)"
+        since = app.mark()
         app.key("super+ctrl+3", wait=0)
-        moved = wait_for(lambda: app.geometry() != second, 2)  # shortcut: nothing to wait for when nothing happens, a short look
-        return not moved, f"in the second zone {second}, after Win + Ctrl + 3 {app.geometry()}"
+        # Archtoys says it has no third zone (v1.3.6: not a short look for nothing happening)
+        if not app.said(since, lambda l: l == "zones: no zone 3"):
+            return False, "Archtoys never said it has no zone 3: " + app.output()[-300:]
+        return app.geometry() == second, f"in the second zone {second}, after Win + Ctrl + 3 {app.geometry()}"
     skipped("GNOME helper", "FancyZones: Win + Ctrl + Page Down", "needs another app's window in the zone, and this session has only Archtoys. X11 checks it")
     errors += [l for l in app.output().splitlines() if "GNOME helper" in l or "zones:" in l]
     app.quit()
@@ -3165,8 +3397,10 @@ def awake_tile_checks():
 
         @test("Awake", "GNOME: started again next to Caffeine, no second notification and still no tile")
         def _():
-            again = wait_for(lambda: notes() > 1, 3)  # shortcut: nothing to wait for when nothing is sent, a short look
-            return not again and tile() is None, f"notes sent {notes()} (want 1), tile {tile()}"
+            # it saw Caffeine and knew it had told (v1.3.6: not a short look for no note)
+            if not app.said(0, lambda l: l == "awake: Caffeine note given before"):
+                return False, "Archtoys never said it saw Caffeine: " + app.output()[-300:]
+            return notes() == 1 and tile() is None, f"notes sent {notes()} (want 1), tile {tile()}"
         printed += [l for l in app.output().splitlines() if "GNOME helper" in l]
         app.quit()
         app = App(dict(config, awake_tile_with_caffeine=True))

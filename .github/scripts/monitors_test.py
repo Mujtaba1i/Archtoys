@@ -34,6 +34,7 @@ scales on monitors of one size. Weird scales are real ones: KWin takes any
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -506,7 +507,6 @@ def desktops(e):
             args.append(f"output.{main.name}.priority.1")
             env = dict(os.environ, QT_QPA_PLATFORM="wayland")
             self.doctor = subprocess.run(["kscreen-doctor", *args], capture_output=True, text=True, env=env, timeout=30)
-            time.sleep(2)
 
         def outputs_args(self):
             return ["--width", str(self.mons[0].w), "--height", str(self.mons[0].h), "--output-count", str(len(self.mons))]
@@ -540,7 +540,6 @@ def desktops(e):
             e.run("gsettings", "set", "org.gnome.mutter", "edge-tiling", "false")
             super().__init__()
             self.applied = self.apply()
-            time.sleep(2)
 
         def outputs_args(self):
             args = []
@@ -633,8 +632,15 @@ def run_layout(e, session_class, desktop, case, title, mons):
     app = None
     failed_before = sum(1 for r in results if r[2] is False)
     try:
-        got, why = wl.layout()
+        # until the desktop says it has the asked layout (it applies it a moment after it's told), up to 20 s
         asked = " + ".join(m.describe() for m in mons)
+        state = {}
+
+        def settled():
+            state["got"], state["why"] = wl.layout()
+            return state["got"] is not None and not layout_differs(mons, state["got"])
+        e.wait_for(settled, 20)
+        got, why = state["got"], state["why"]
         if got is None:
             record(name, "the desktop lays out the monitors as asked", False, f"{why}. Asked: {asked}")
             return
@@ -683,8 +689,55 @@ def checks(e, wl, name, pic):
         return
     gnome = isinstance(wl, e.GnomeShell)
 
-    def pointer(gx, gy, m=None):
-        """The pointer to (gx, gy), kept on monitor m, and where it really is (both desktops put a fake pointer on whole logical pixels)."""
+    # Every step waits for the app to say it's done (its log), never for a time: a frozen screen
+    # ready, the pointer seen there, a pick's outcome (v1.3.6, CI has no luck in it)
+    frozen = {"since": None}  # where the log was when the frozen screen that's up now opened
+
+    def log_mark():
+        return len(app.output())
+
+    def log_wait(since, test, timeout):
+        """The first line of the app's log after `since` that test() accepts, waiting up to `timeout` s."""
+        return e.wait_for(lambda: next((line for line in app.output()[since:].splitlines() if test(line)), None), timeout)
+
+    def close_frozen():
+        e.xdo("key", "Escape")
+        e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 6)
+        frozen["since"] = None
+
+    def frozen_up(open_it, what):
+        """Opens a frozen screen and waits until it's laid out (its "ready after" line): (windows, why not)."""
+        since = log_mark()
+        wins = open_it()
+        if not wins:
+            return None, f"the {what} didn't open: " + app.output()[-300:]
+        if not log_wait(since, lambda line: line.startswith("freeze picker: ready after"), 10):
+            close_frozen()
+            return None, f"the {what}'s windows showed, but it never said it was ready (no 'ready after' line in 10 s)"
+        frozen["since"] = since
+        return wins, ""
+
+    def seen_at(mark, m, pos):
+        """Waits until the app saw the pointer at pos (desktop) in m's frozen window, after `mark`."""
+        lx, ly = pos[0] - m.x, pos[1] - m.y
+
+        def there(line):
+            got = POINTER_LINE.search(line)
+            return bool(got) and got.group(3) == "true" and abs(float(got.group(1)) - lx) < 0.05 and abs(float(got.group(2)) - ly) < 0.05
+        if not log_wait(mark, there, 5):
+            print(f"  (Archtoys never said it saw the pointer at ({lx:.2f}, {ly:.2f}) in {m.name}'s window within 5 s: "
+                  "the check below uses wherever it last saw it)", flush=True)
+
+    def pointer(gx, gy, m=None, sync=True):
+        """The pointer to (gx, gy), kept on monitor m, and where it really is (both desktops put a fake pointer
+        on whole logical pixels). With a frozen screen up (and sync), once the app saw it there."""
+        mark = log_mark()
+        pos = move_pointer(gx, gy, m)
+        if sync and frozen["since"] is not None and m:
+            seen_at(mark, m, pos)
+        return pos
+
+    def move_pointer(gx, gy, m):
         x, y = whole_point(gx, gy, m)
         if gnome:
             got = None
@@ -721,21 +774,31 @@ def checks(e, wl, name, pic):
         g = pointer(*pic.point(m, nx, ny), m)
         own = pic.own_at(m, *g)
         keys = ["Right" if nx > own[0] else "Left"] * abs(nx - own[0]) + ["Down" if ny > own[1] else "Up"] * abs(ny - own[1])
-        time.sleep(0.4)
         for k in keys:
             e.xdo("key", k)
             time.sleep(0.05)
         return g, own, keys
 
     def pick_up():
-        wins = app.start_pick()
-        if not wins:
-            return None, "the picker didn't open: " + app.output()[-300:]
-        return wins, ""
+        return frozen_up(app.start_pick, "picker")
 
-    def picked(before):
-        got = e.wait_for(lambda: e.last_color(app) != before and e.last_color(app), 5)
-        return got or None
+    def outcome():
+        """This pick's outcome line: "picked #RRGGBB" or "cancelled". Never ended in 10 s: closed with Esc
+        and that outcome, so it can't end during the next check. None when even Esc got none."""
+        since = frozen["since"] if frozen["since"] is not None else log_mark()
+        line = log_wait(since, PICK_LINE.match, 10)
+        if not line:
+            e.xdo("key", "Escape")
+            line = log_wait(since, PICK_LINE.match, 5)
+        e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 6)
+        frozen["since"] = None
+        return PICK_LINE.match(line) if line else None
+
+    def picked(_before=None):
+        """The color this pick picked (from the app's log), None when nothing was."""
+        got = outcome()
+        hexa = got.group(2) if got else None
+        return tuple(int(hexa[k:k + 2], 16) for k in (0, 2, 4)) if hexa else None
 
     def here(m):
         return f"{m.describe()}"
@@ -786,7 +849,6 @@ def checks(e, wl, name, pic):
                 record(name, f"{m.name}: a click on the {spot} block picks its color", False, why)
                 continue
             g = pointer(*pic.point(m, x + w // 2, y + h // 2), m)
-            time.sleep(0.4)
             e.xdo("click", 1)
             got = picked(before)
             wanted = block_color(i, k)
@@ -797,16 +859,15 @@ def checks(e, wl, name, pic):
                    + (e.hexcolor(got) if got else "nothing") + ("" if ok else f" ({seen(got, (0, 0)) if got else 'the pick never finished'})"))
 
         # ---------------- everyday: Esc
-        before = e.last_color(app)
         wins, why = pick_up()
         if wins:
             pointer(*pic.point(m, m.own[0] // 2, m.own[1] // 2), m)
-            time.sleep(0.4)
             e.xdo("key", "Escape")
-            closed = e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4)
-            ok = bool(closed) and e.last_color(app) == before
+            got = outcome()
+            closed = not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$")
+            ok = closed and bool(got) and got.group(1) == "cancelled"
             record(name, f"{m.name}: Esc closes the picker without picking", ok,
-                   f"picker closed {bool(closed)}, color before {before}, after {e.last_color(app)}")
+                   f"picker closed {closed}, its outcome: {got.group(1) if got else 'none'}")
         else:
             record(name, f"{m.name}: Esc closes the picker without picking", False, why)
 
@@ -903,22 +964,21 @@ def checks(e, wl, name, pic):
     # ---------------- GNOME: a picker opened under a still mouse picks nothing until it moves (v1.3.6)
     if gnome:
         m = mons[0]
-        g = pointer(*pic.point(m, m.own[0] // 3, m.own[1] // 3), m)  # the mouse put there before it opens
-        time.sleep(0.3)
+        g = pointer(*pic.point(m, m.own[0] // 3, m.own[1] // 3), m, sync=False)  # the mouse put there before it opens
         check = f"{m.name}: a picker opened under a still mouse picks nothing until the mouse moves"
-        before = e.last_color(app)
         wins, why = pick_up()
         if not wins:
             record(name, check, False, why)
         else:
-            time.sleep(0.4)
+            # Return then Esc, in that order on the same keyboard: the first outcome must be Esc's
             e.xdo("key", "Return")
-            got = e.wait_for(lambda: e.last_color(app) != before and e.last_color(app), 2)
-            record(name, check, not got,
-                   f"{here(m)}: the mouse still at {where(m, g, pic.own_at(m, *g))}, Return picked {got!r}. GNOME gives a "
-                   "place for a still mouse that is off (the frozen window first opens lower), so a pick there is a wrong pixel")
             e.xdo("key", "Escape")
-            if not e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 6):
+            got = outcome()
+            record(name, check, bool(got) and got.group(1) == "cancelled",
+                   f"{here(m)}: the mouse still at {where(m, g, pic.own_at(m, *g))}, Return then Esc gave "
+                   f"{got.group(1) if got else 'no outcome'!r}. GNOME gives a place for a still mouse that is off "
+                   "(the frozen window first opens lower), so a pick there is a wrong pixel")
+            if e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"):
                 record(name, f"{m.name}: the picker closes with Esc", False, "its frozen windows were still up 6 s after Esc")
 
     # ---------------- everyday: Screen Ruler and Text Extractor on each monitor
@@ -926,14 +986,13 @@ def checks(e, wl, name, pic):
     for i, m in enumerate(mons):
         x, y, w, h = ruler_rect(m)
         e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4)
-        wins = app.start_toy("ctrl+super+m", "--measure")
+        wins, why = frozen_up(lambda: app.start_toy("ctrl+super+m", "--measure"), "ruler")
         if not wins:
-            record(name, f"{m.name}: Screen Ruler measures a square in its own pixels", False, "the ruler didn't open: " + app.output()[-300:])
+            record(name, f"{m.name}: Screen Ruler measures a square in its own pixels", False, why)
         else:
             mine = window_on(wins, [wl.geometry(w) for w in wins], m)
             e.xdo("windowfocus", "--sync", mine)
             g = pointer(*pic.point(m, x + w // 2, y + h // 2), m)
-            time.sleep(0.8)
             count = len(read_json(ruler_history, []))
             e.xdo("click", 1)
             want_w, want_h = size_range(pic, m, x, w, "x"), size_range(pic, m, y, h, "y")
@@ -960,9 +1019,9 @@ def checks(e, wl, name, pic):
         for i, m in enumerate(mons):
             x, y, w, h = word_rect(m)
             e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 4)
-            wins = app.start_toy("ctrl+super+t", "--extract")
+            wins, why = frozen_up(lambda: app.start_toy("ctrl+super+t", "--extract"), "capture")
             if not wins:
-                record(name, f"{m.name}: Text Extractor reads its word", False, "the capture didn't open: " + app.output()[-300:])
+                record(name, f"{m.name}: Text Extractor reads its word", False, why)
                 continue
             a = pointer(*pic.point(m, x + 4, y + 4), m)
             e.xdo("mousedown", 1)
@@ -998,16 +1057,14 @@ def checks(e, wl, name, pic):
 
     def sharp_pick(app, m, nx, ny, arrows=()):
         """Picks m's own pixel (nx, ny) (then the arrow keys): the color, the pointer and the own pixel there."""
-        before = e.last_color(app)
-        wins = app.start_pick()
+        wins, why = pick_up()
         if not wins:
-            return None, None, None, "the picker didn't open: " + app.output()[-300:]
+            return None, None, None, why
         g, own, keys = aim(m, nx, ny)
         for k in arrows:
             e.xdo("key", k)
-            time.sleep(0.05)
         e.xdo("key", "Return")
-        return e.wait_for(lambda: e.last_color(app) != before and e.last_color(app), 5) or None, g, own, ""
+        return picked(), g, own, ""
 
     def source(color, i, near):
         if not color:
@@ -1126,6 +1183,11 @@ def window_on(wins, rects, m):
         if r and r[0] <= cx < r[0] + r[2] and r[1] <= cy < r[1] + r[3]:
             return w
     return wins[0]
+
+
+# the app's log (ARCHTOYS_DEBUG_POINTER): a pointer place it got, and a Color Picker pick's outcome
+POINTER_LINE = re.compile(r"freeze picker: pointer event: window \d+ at \((-?[\d.]+), (-?[\d.]+)\).*laid out (true|false)")
+PICK_LINE = re.compile(r"picker: (picked #([0-9A-F]{6})|cancelled)")
 
 
 def step_side(m, gx):

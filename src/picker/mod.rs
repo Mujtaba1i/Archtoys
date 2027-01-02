@@ -162,6 +162,13 @@ pub(crate) fn show_hover(ui: &AppWindow, rgb: Rgb) {
 
 /// Safe to call from any thread.
 pub(crate) fn finish_picker(ui_weak: slint::Weak<AppWindow>, history_store: HistoryStore, context: PickerContext, outcome: PickOutcome) {
+    // CI: each pick's outcome, so a test waits for this one and not for a value that may not change (v1.3.6)
+    if std::env::var_os("ARCHTOYS_DEBUG_POINTER").is_some() {
+        match outcome {
+            PickOutcome::Picked((r, g, b)) => eprintln!("picker: picked #{r:02X}{g:02X}{b:02X}"),
+            PickOutcome::Cancelled => eprintln!("picker: cancelled"),
+        }
+    }
     let result = slint::invoke_from_event_loop(move || {
         x11::release_windows();
         crate::freeze::release_window();

@@ -67,6 +67,7 @@ macro_rules! copy_skin {
             let to = $window.global::<crate::Skin>();
             to.set_theme(from.get_theme());
             to.set_dark_t(from.get_dark_t());
+            to.set_still(from.get_still());
             to.set_aurora(from.get_aurora());
             to.set_real_shadows(!crate::cpu_drawn());
         }

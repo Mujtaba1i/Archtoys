@@ -404,12 +404,16 @@ pub(crate) fn sync_desktop_with(arrows_changed: bool) {
         // the screens with a layout of their own too: Archtoys' window may never have been shown (no screens known yet)
         let mut names: Vec<String> = main_window().map(|ui| screens(&ui).into_iter().map(|m| m.name).collect()).unwrap_or_default();
         names.extend(s.screens.keys().filter(|k| !names.contains(k)).cloned().collect::<Vec<_>>());
-        if let Err(err) = crate::gnome::set_zones(s.on, s.on && s.win_arrows, mask, names) {
+        let zones = crate::gnome::set_zones(s.on, s.on && s.win_arrows, mask, names);
+        let told = zones.is_ok();
+        if let Err(err) = zones {
             arrows_failed(err);
         }
         // v1.2.0: a helper from before has no such call (it's replaced at the next log in)
-        if let Err(err) = crate::gnome::set_zone_keys(s.on && s.win_arrows, s.on && s.cycle) {
-            eprintln!("zones: Win + Ctrl keys: {err}");
+        match crate::gnome::set_zone_keys(s.on && s.win_arrows, s.on && s.cycle) {
+            Err(err) => eprintln!("zones: Win + Ctrl keys: {err}"),
+            Ok(_) if told => crate::ci_note("zones: GNOME helper has the keys"),
+            Ok(_) => {}
         }
     }
     let arrows = s.on && s.win_arrows;
@@ -703,6 +707,7 @@ fn open_editor(ui: &AppWindow, slot: Option<usize>, layout: Layout) {
     };
     window.global::<crate::Skin>().set_real_shadows(!crate::cpu_drawn());
     window.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
+    window.global::<crate::Skin>().set_still(ui.global::<crate::Skin>().get_still());
     window.global::<crate::Skin>().set_aurora(ui.global::<crate::Skin>().get_aurora());
     window.set_name(layout.name.clone().into());
     window.set_space_on(layout.space > 0);
@@ -974,6 +979,7 @@ fn ensure_overlay(ui: &AppWindow, cell: &mut Option<Overlay>, layer: bool) {
             window.global::<crate::Skin>().set_real_shadows(!crate::cpu_drawn());
             window.global::<crate::Skin>().set_aurora(ui.global::<crate::Skin>().get_aurora());
             window.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
+            window.global::<crate::Skin>().set_still(ui.global::<crate::Skin>().get_still());
             let thumbs: Vec<ZoneLayout> = layout::snap_layouts()
                 .iter()
                 .map(|l| ZoneLayout { name: l.name.clone().into(), zones: zone_model(l), own: false })
@@ -1244,7 +1250,9 @@ pub(crate) fn arrow(window: u32, frame: (i32, i32, i32, i32), dir: layout::Dir, 
 /// zones are numbered) of its screen's layout.
 pub(crate) fn to_zone(window: u32, frame: (i32, i32, i32, i32), n: usize, work: Option<(i32, i32, i32, i32)>) {
     let zones = zones_under(frame, work);
-    let Some(&to) = n.checked_sub(1).and_then(|i| zones.get(i)) else { return };
+    let Some(&to) = n.checked_sub(1).and_then(|i| zones.get(i)) else {
+        return crate::ci_note(&format!("zones: no zone {n}"));
+    };
     if let Err(err) = x11::move_window(window, to) {
         eprintln!("zones: couldn't move the window: {err}");
     }
@@ -1316,7 +1324,9 @@ pub(crate) fn gnome_arrow(connector: &str, dir: layout::Dir, frame: (i32, i32, i
 /// monitor `connector` with that work area (logical pixels).
 pub(crate) fn gnome_zone(connector: &str, n: usize, work: (i32, i32, i32, i32)) {
     let zones = zones_on(connector, work);
-    let Some(&to) = n.checked_sub(1).and_then(|i| zones.get(i)) else { return };
+    let Some(&to) = n.checked_sub(1).and_then(|i| zones.get(i)) else {
+        return crate::ci_note(&format!("zones: no zone {n}"));
+    };
     if let Err(err) = crate::gnome::move_window(to, true) {
         eprintln!("zones: GNOME didn't move the window: {err}");
     }

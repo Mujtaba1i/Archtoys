@@ -240,6 +240,14 @@ pub(crate) fn cpu_drawn() -> bool {
     !cfg!(feature = "opengl")
 }
 
+/// CI (ARCHTOYS_DEBUG_POINTER): a line the end-to-end test waits for, so it waits on what
+/// happened and not on a guessed time (v1.3.6)
+pub(crate) fn ci_note(line: &str) {
+    if std::env::var_os("ARCHTOYS_DEBUG_POINTER").is_some() {
+        eprintln!("{line}");
+    }
+}
+
 fn open_link(url: &str) {
     if !url.starts_with("https://") {
         return;

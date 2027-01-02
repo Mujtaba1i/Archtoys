@@ -177,6 +177,7 @@ macro_rules! skin {
             let to = $w.global::<crate::Skin>();
             to.set_theme(from.get_theme());
             to.set_dark_t(from.get_dark_t());
+            to.set_still(from.get_still());
             to.set_aurora(from.get_aurora());
             to.set_real_shadows(!crate::cpu_drawn());
         }
@@ -535,6 +536,8 @@ fn spr_found(run: u64, found: Vec<spr::Found>) {
     if filled == Some(true) {
         refresh();
     }
+    // Search for has what S.P.R found by now (a test waits for this, not for a time)
+    crate::ci_note("rename: S.P.R done");
 }
 
 /// What S.P.R puts in Search for: its best pattern, unless something was
