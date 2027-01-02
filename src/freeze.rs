@@ -898,7 +898,9 @@ impl Session {
         for (window, monitor) in self.windows.borrow().iter() {
             let Some(monitor) = monitor else { continue };
             let current = window.window().with_winit_window(|win| win.current_monitor()).flatten();
-            if current.as_ref() != Some(monitor) {
+            // not shown yet (no monitor known): nothing to ask again. Left and made fullscreen again
+            // before GNOME first showed it, a window stayed unshown (v1.3.6, CI)
+            if current.as_ref().is_some_and(|c| c != monitor) {
                 // already full screen (on the wrong one): asking again is ignored, so leave it first
                 let monitor = monitor.clone();
                 window.window().with_winit_window(move |win| {
