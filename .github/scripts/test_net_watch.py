@@ -77,6 +77,15 @@ class Reading(unittest.TestCase):
         self.assertEqual(len(bad), 1)
         self.assertIn("api.github.com", bad[0])
 
+    def test_a_call_that_never_finished_is_still_judged(self):
+        # killed inside connect(): no resumed half, the address is in the first one (CodeRabbit, PR #100)
+        lines = ['100<archtoys> connect(12<TCP:[9001]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("203.0.113.7")}, 16 <unfinished ...>',
+                 '100<archtoys> +++ killed by SIGKILL +++']
+        bad = judge(lines)
+        self.assertEqual(len(bad), 1, bad)
+        self.assertIn("203.0.113.7", bad[0])
+        self.assertIn("never finished", bad[0])
+
     def test_a_line_it_cant_read_fails_the_run(self):
         self.assertIn("couldn't read", judge(["garbage that isn't strace"])[0])
         self.assertIn("couldn't read", judge(["100<x> <... connect resumed>) = 0"])[0])

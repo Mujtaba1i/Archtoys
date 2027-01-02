@@ -131,6 +131,13 @@ class Trace:
         self.pending = {}     # (pid, call) -> the first half of an <unfinished ...> line
         for raw in text.splitlines():
             self.read(raw)
+        # a network call whose second half never came (the program was killed inside it): judged from
+        # its first half, where the address is, not dropped (CodeRabbit, PR #100). A clone or execve
+        # left so only names a process less exactly
+        for (pid, name), (args, raw) in list(self.pending.items()):
+            if name in ("connect", "sendto", "sendmsg", "sendmmsg"):
+                del self.pending[(pid, name)]
+                self.call(pid, name, args, raw + " (never finished)")
 
     def read(self, raw):
         if not raw.strip():
@@ -158,7 +165,7 @@ class Trace:
             if first is None:
                 self.unread.append(raw)
                 return
-            self.call(pid, name, first + rest[resumed.end():], raw)
+            self.call(pid, name, first[0] + rest[resumed.end():], raw)
             return
         c = CALL.match(rest)
         if not c:
@@ -166,7 +173,7 @@ class Trace:
             return
         name, args = c["name"], c["args"]
         if args.endswith("<unfinished ...>"):
-            self.pending[(pid, name)] = args[: -len("<unfinished ...>")]
+            self.pending[(pid, name)] = (args[: -len("<unfinished ...>")], raw)
             return
         self.call(pid, name, args, raw)
 
@@ -275,6 +282,7 @@ def inside(args):
               "-o", log, "-u", user, "--"] + cmd
     started = time.time()
     killed = []
+    tracer_killed = False
     p = subprocess.Popen(strace, env=env)
     try:
         rc = p.wait(timeout=timeout)
@@ -304,8 +312,9 @@ def inside(args):
             except subprocess.TimeoutExpired:
                 p.kill()  # strace itself stuck: the trace is cut, and the run says so
                 rc = p.wait()
+                tracer_killed = True
         stopped = True
-    print(json.dumps({"rc": rc, "stopped": stopped, "killed": killed, "seconds": round(time.time() - started, 1),
+    print(json.dumps({"rc": rc, "stopped": stopped, "killed": killed, "tracer_killed": tracer_killed, "seconds": round(time.time() - started, 1),
                       "names": {v: k for k, v in dns.names.items()}, "asked": dns.asked}))
 
 
@@ -351,9 +360,12 @@ def scenarios(bin_path, work):
         {"name": "Font Finder (archtoys --find-font): only raw.githubusercontent.com",
          "cmd": [bin_path, "--find-font", img], "seconds": 120, "make": ("text", img),
          "allowed": RAW, "required": RAW},
-        # a Cyrillic page read with English only: it downloads languages and better data, checking their
-        # checksums with GitHub's API
-        {"name": "Text Extractor's language downloads (archtoys --extract-file, Cyrillic text): only GitHub's files and API",
+        # a Cyrillic page read with English only: before any language download it asks GitHub's API for
+        # the checksums. Offline that answer can't come, so no file is downloaded here: this checks
+        # where the download starts, not the file download itself (that needs a fake GitHub with
+        # a certificate Archtoys trusts, CodeRabbit, PR #100)
+        {"name": "Text Extractor's language download, its first step (archtoys --extract-file, Cyrillic text): "
+                 "only GitHub's API, and GitHub's files if it gets that far",
          "cmd": [bin_path, "--extract-file", noisy], "seconds": 150, "make": ("cyrillic", noisy),
          "allowed": RAW | {"api.github.com"}, "required": {"api.github.com"}},
         {"name": "QRunner's ha.mr check (archtoys --check-hamr): only ha.mr",
@@ -436,6 +448,9 @@ def run_one(sc, user, work):
     host = socket.gethostname().lower()
     bad = judge(trace, report["names"], [tuple(a) for a in report["asked"]], sc["allowed"], sc.get("required", set()),
                 root_done, local=(host, host + ".localdomain"))
+    if report.get("tracer_killed"):
+        bad.append(f"strace itself had to be killed (exit {report['rc']}), so its trace may be cut and this run "
+                   "can't be trusted (CodeRabbit, PR #100)")
     if sc.get("alive") and report["rc"] != 124:
         bad.append(f"Archtoys wasn't still running after {seconds} s (exit {report['rc']}, 124 means it was), so its "
                    f"idle wasn't tested. Its output: {p.stderr[-600:]}")

@@ -252,8 +252,14 @@ class Reporting(unittest.TestCase):
         mons = mt.row([mt.P1080(1), mt.P1080(1.25)])
         for i, m in enumerate(mons):
             m.name = f"M{i}"
-        got = [{"x": m.x, "y": m.y, "w": math.ceil(m.lw), "h": math.ceil(m.lh), "scale": m.scale} for m in mons]
+        got = [{"x": m.x, "y": m.y, "w": math.ceil(m.lw), "h": math.ceil(m.lh), "scale": m.scale, "main": m.main} for m in mons]
         self.assertEqual(mt.layout_differs(mons, got), [])
+        # the main monitor swapped, same places and scales: caught (CodeRabbit, PR #100)
+        swapped = [dict(g, main=not g["main"]) for g in got]
+        self.assertIn("M0: not the main monitor, asked main", mt.layout_differs(mons, swapped))
+        # a desktop that doesn't say: caught too, not passed
+        self.assertIn("M1: the desktop didn't say whether it is the main monitor",
+                      mt.layout_differs(mons, [got[0], dict(got[1], main=None)]))
         got[1] = dict(got[1], x=got[1]["x"] + 10)
         self.assertIn("M1: at (1930, 0), asked (1920, 0)", mt.layout_differs(mons, got))
         got[1] = dict(got[1], x=1920, scale=1.0)

@@ -54,7 +54,10 @@ def kind(title):
 def pull_requests(rev=None):
     """Each person's merged pull request in `rev` (a range, default all history), oldest first:
     dicts with number, login, title, kind, added, removed, sha."""
-    args = ["log", "--reverse", "--merges", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e"]
+    # every merge, not only main's own: a pull request merged into another branch that was then
+    # merged into main counts too, as in the release notes (CodeRabbit, PR #100).
+    # shortcut: a pull request that itself holds merged pull requests counts their lines again, rare
+    args = ["log", "--reverse", "--merges", "--format=%H%x1f%s%x1f%b%x1e"]
     out = git(*args, *([rev] if rev else []))
     prs = []
     for record in out.split("\x1e"):

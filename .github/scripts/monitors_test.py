@@ -481,6 +481,10 @@ def layout_differs(asked, got):
             out.append(f"{a.name}: {g['w']}x{g['h']} logical, asked {a.lw:.2f}x{a.lh:.2f}")
         if abs(a.scale - g["scale"]) > 0.001:
             out.append(f"{a.name}: scale {g['scale']:.4f}, asked {a.scale:.4f}")
+        if g.get("main") is not None and bool(g["main"]) != bool(a.main):
+            out.append(f"{a.name}: {'the main monitor' if g['main'] else 'not the main monitor'}, asked {'main' if a.main else 'not main'}")
+        elif g.get("main") is None:
+            out.append(f"{a.name}: the desktop didn't say whether it is the main monitor")
     return out
 
 
@@ -517,7 +521,16 @@ def desktops(e):
                 screens = {s["name"]: s for s in json.loads(got)}
             except ValueError:
                 return None, f"KWin's screens didn't come back ({got!r}), kscreen-doctor said {self.doctor.stderr.strip()[-300:]!r}"
-            return [screens.get(m.name, {"x": None, "y": None, "w": 0, "h": 0, "scale": 0}) for m in self.mons], ""
+            # the main monitor: kscreen-doctor's priority 1 (CodeRabbit, PR #100: it wasn't compared)
+            doctor = subprocess.run(["kscreen-doctor", "-j"], capture_output=True, text=True, timeout=30,
+                                    env=dict(os.environ, QT_QPA_PLATFORM="wayland"))
+            try:
+                first = {o["name"]: o.get("priority") == 1 for o in json.loads(doctor.stdout)["outputs"]}
+            except (ValueError, KeyError, TypeError):
+                return None, f"kscreen-doctor -j didn't say which monitor is the main one: {doctor.stdout[-200:]!r} {doctor.stderr[-200:]!r}"
+            for s in screens.values():
+                s["main"] = first.get(s["name"])
+            return [screens.get(m.name, {"x": None, "y": None, "w": 0, "h": 0, "scale": 0, "main": None}) for m in self.mons], ""
 
     class MultiGnome(e.GnomeShell):
         def __init__(self, mons):
@@ -587,8 +600,9 @@ def desktops(e):
                     w, h = sizes[conn]
                     if transform % 2:
                         w, h = h, w
-                    by_conn[conn] = {"x": x, "y": y, "w": round(w / scale), "h": round(h / scale), "scale": scale}
-            return [by_conn.get(m.name, {"x": None, "y": None, "w": 0, "h": 0, "scale": 0}) for m in self.mons], ""
+                    by_conn[conn] = {"x": x, "y": y, "w": round(w / scale), "h": round(h / scale), "scale": scale,
+                                     "main": bool(_primary)}
+            return [by_conn.get(m.name, {"x": None, "y": None, "w": 0, "h": 0, "scale": 0, "main": None}) for m in self.mons], ""
 
     return MultiKDE, MultiGnome
 
@@ -687,7 +701,16 @@ def checks(e, wl, name, pic):
         side = step_side(m, x)
         wl.send(f"move {x + side} {y}")
         wl.send(f"move {x} {y}")
-        return x, y
+        # where KWin really put it (v1.3.6: a pick one pixel right of a corner was the pointer or the app?)
+        got = wl.script("const p = workspace.cursorPos; OUT(p.x + ',' + p.y);")
+        try:
+            real = tuple(float(v) for v in got.split(","))
+        except ValueError:
+            print(f"  (KWin didn't say where the pointer is: {got!r}, the check below is at where it was asked to)", flush=True)
+            return x, y
+        if real != (x, y):
+            print(f"  (the pointer was asked to ({x}, {y}) and KWin put it at {real}: the check below is at where it is)", flush=True)
+        return real
 
     def aim(m, nx, ny):
         """A frozen screen is up: the pick onto m's own pixel (nx, ny), the pointer there, then (the
@@ -891,13 +914,15 @@ def checks(e, wl, name, pic):
             e.xdo("click", 1)
             want_w, want_h = size_range(pic, m, x, w, "x"), size_range(pic, m, y, h, "y")
             # the copy is saved to the ruler's history right after: a new entry, then the clipboard is this one's
-            e.wait_for(lambda: len(read_json(ruler_history, [])) > count, 4)
+            # no new entry: the clipboard may still hold the last monitor's copy (CodeRabbit, PR #100)
+            copied = e.wait_for(lambda: len(read_json(ruler_history, [])) > count, 4)
             text = e.clipboard().strip()
             nums = [int(n) for n in text.replace("×", " ").replace("px", " ").split() if n.isdigit()]
-            ok = len(nums) == 2 and nums[0] in want_w and nums[1] in want_h
+            ok = bool(copied) and len(nums) == 2 and nums[0] in want_w and nums[1] in want_h
             record(name, f"{m.name}: Screen Ruler measures a square in its own pixels", ok,
                    f"{here(m)}: a {w} x {h} own-pixel square, click at {where(m, g, pic.own_at(m, *g))}, want "
-                   f"{'/'.join(map(str, sorted(want_w)))} x {'/'.join(map(str, sorted(want_h)))} px, clipboard {text!r}")
+                   f"{'/'.join(map(str, sorted(want_w)))} x {'/'.join(map(str, sorted(want_h)))} px, clipboard {text!r}"
+                   + ("" if copied else ". The click copied nothing new (no new ruler history entry in 4 s)"))
             # closed before the next toy (GNOME gives Esc only to the focused window): one left open takes the next drag
             e.xdo("windowfocus", "--sync", mine)
             e.xdo("key", "Escape")
@@ -1126,6 +1151,8 @@ def report(desktop, case, title):
 
 def main():
     argv = sys.argv[1:]
+    # the app logs each pointer place with its window's size (to tell a test problem from an app one)
+    os.environ["ARCHTOYS_DEBUG_POINTER"] = "1"
     if "--list" in argv:
         for desktop, cases in (("KDE", kde_cases()), ("GNOME", gnome_cases())):
             for n, (title, layouts) in cases.items():

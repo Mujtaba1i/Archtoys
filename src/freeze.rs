@@ -128,11 +128,21 @@ impl Layout {
             let (ix, iy) = self.shared_pixel(i, nx, ny);
             return (ix.clamp(0, img_w as i32 - 1), iy.clamp(0, img_h as i32 - 1));
         }
-        // a corner may lie past the monitor, the pointer may not: where the monitor starts inside a
-        // shared pixel (4096 x 5/3 = 6826.67), that pixel's middle is on the neighbour (v1.3.6)
+        // a corner may lie past the monitor, the pointer may not: only the shared pixels whose
+        // middle is on it. Where it starts inside one (4096 x 5/3 = 6826.67) that one's middle is
+        // on the neighbour, at 2726.5 the first one's middle is on its edge and it is its own (v1.3.6)
         let (ix, iy) = self.corner(i, x, y, img_w, img_h);
-        let (l, t, r, b) = self.bounds(i, img_w, img_h);
-        (ix.clamp(l, r.max(l)), iy.clamp(t, b.max(t)))
+        let on = |from: f32, len: f32, k: f32, p: i32, size: u32| {
+            let (a, b) = (from * k, (from + len) * k);
+            let (first, last) = ((a - 0.501).ceil() as i32, (b - 0.501).ceil() as i32 - 1);
+            // never a lower bound above the upper one (clamp panics on that)
+            let hi = last.min(size as i32 - 1).max(0);
+            p.clamp(first.max(0).min(hi), hi)
+        };
+        (
+            on(s.rect.x - self.fit.x, s.rect.w, self.fit.sx, ix, img_w),
+            on(s.rect.y - self.fit.y, s.rect.h, self.fit.sy, iy, img_h),
+        )
     }
 
     /// A rectangle's corner at a point in monitor `i`'s window (logical pixels): the shared
@@ -481,7 +491,6 @@ pub(crate) fn come_back(ui_weak: slint::Weak<AppWindow>, aside: Aside) {
     }
 }
 
-/// Deletes the file right away.
 /// A fullscreen window's length (logical) → the monitor's, when the window is within 2 screen
 /// pixels of one of its sides: KWin gives windows whole logical sizes, so at 137.5 % a 1080 pixel
 /// monitor gets a 1079 pixel window, and the last column would be left off the layout (v1.3.6).
@@ -491,6 +500,7 @@ fn own_length(len: f32, scale: f32, sides: [u32; 2]) -> f32 {
     sides.iter().map(|&s| s as f32).find(|s| (px - s).abs() <= 2.0).map_or(len, |s| s / scale)
 }
 
+/// Deletes the file right away.
 pub(crate) fn load_png(path: &Path) -> Result<Screenshot, String> {
     let loaded = image::open(path);
     if let Err(err) = std::fs::remove_file(path) {
@@ -685,6 +695,7 @@ impl Session {
     /// Moves come in bursts: keep the newest and update once per event-loop turn,
     /// so the work never piles up (that made hovering choppy).
     fn pointer_moved(self: &Rc<Self>, i: usize, x: f32, y: f32) {
+        self.debug_pointer("pointer event", Some((i, x, y)));
         if self.latest.replace(Some((i, x, y))).is_some() {
             return; // already scheduled
         }
@@ -704,6 +715,20 @@ impl Session {
                 session.early.set(Some((i, x, y)));
             }
         });
+    }
+
+    /// CI (ARCHTOYS_DEBUG_POINTER): a pointer place with its window's size at that moment, to see
+    /// whether one from before a window took its fullscreen size was used (v1.3.6)
+    fn debug_pointer(&self, what: &str, place: Option<(usize, f32, f32)>) {
+        if std::env::var_os("ARCHTOYS_DEBUG_POINTER").is_none() {
+            return;
+        }
+        let Some((i, x, y)) = place else {
+            eprintln!("freeze picker: {what}: none");
+            return;
+        };
+        let size = self.windows.borrow().get(i).map(|(w, _)| w.window().size());
+        eprintln!("freeze picker: {what}: window {i} at ({x:.2}, {y:.2}), window size {size:?}, laid out {}", self.layout.borrow().is_some());
     }
 
     fn add_window(self: &Rc<Self>, monitor: Option<MonitorHandle>) -> Result<(), String> {
@@ -983,6 +1008,8 @@ impl Session {
                 .enumerate()
                 .find_map(|(i, (w, _))| w.get_hovered().then(|| (i, w.get_hover_x(), w.get_hover_y())));
             let early = self.early.take();
+            self.debug_pointer("ready, under the mouse", under_mouse);
+            self.debug_pointer("ready, early", early);
             if let Some(point) = under_mouse.or(early).and_then(|(i, x, y)| self.pixel(i, x, y)) {
                 self.toy.clone().pointer(&self, point);
             }
@@ -1449,6 +1476,11 @@ mod tests {
         let p = layout.shared_pixel(1, 0, 2158);
         let down = layout.nudge(p, 0, 1, 6589, 4887).expect("Down stopped a row before the last");
         assert_eq!(layout.at(1, down.0, down.1), (0, 2159));
+        // the pointer on its first and last row picks its own first and last shared row
+        // (CodeRabbit, PR #100: a rounded clamp started it at row 1)
+        assert_eq!(layout.pixel(1, 0.0, 0.0, 6589, 4887), (2749, 2726));
+        assert_eq!(layout.at(1, 2749, 2726), (0, 0));
+        assert_eq!(layout.pixel(1, 0.0, 1234.2, 6589, 4887).1, 4885);
         // the two conversions agree on every row there
         assert!((0..2160).all(|y| layout.at(1, 2749, layout.shared_pixel(1, 0, y).1).1 == y));
         // both bottom corners

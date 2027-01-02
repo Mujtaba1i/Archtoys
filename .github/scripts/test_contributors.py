@@ -76,6 +76,21 @@ class History(unittest.TestCase):
         self.assertEqual((len(p["prs"]), p["fix"], p["feature"]), (1, 1, 0))
         self.assertEqual(p["added"], 3)  # the merge's lines, not each commit's
 
+    def test_a_pull_request_merged_through_another_branch_counts(self):
+        # sara's pull request goes into the owner's integration branch, that one into main
+        sh("checkout", "-qb", "integration", cwd=self.dir)
+        sh("checkout", "-qb", "pr70", cwd=self.dir)
+        self.write("src/s.rs", "s\n")
+        sh("add", "-A", cwd=self.dir)
+        sh("commit", "-qm", "work", cwd=self.dir)
+        sh("checkout", "-q", "integration", cwd=self.dir)
+        sh("merge", "-q", "--no-ff", "pr70", "-m", "Merge pull request #70 from sara/docs", "-m", "FIX: a typo", cwd=self.dir)
+        sh("checkout", "-q", "main", cwd=self.dir)
+        sh("merge", "-q", "--no-ff", "integration", "-m", "Merge pull request #71 from Mujtaba1i/integration",
+           "-m", "FEATURE: a batch", cwd=self.dir)
+        [p] = c.people(c.pull_requests())
+        self.assertEqual((p["login"], [x["number"] for x in p["prs"]], p["added"]), ("sara", [70], 1))
+
     def test_lock_files_and_generated_data_are_not_lines(self):
         self.pr(99, "william7r", "FIX: a thing", {"src/c.rs": "1\n", "Cargo.lock": "x\n" * 500,
                                                  "data/names-index.txt": "y\n" * 900, "docs/x.svg": "<svg/>\n"})
