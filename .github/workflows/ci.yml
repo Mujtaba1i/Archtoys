@@ -951,7 +951,7 @@ jobs:
   tidy-cache:
     name: Tidy the cache
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, accuracy]
+    needs: [build, unit-tests, code-quality, app-tests-x11, app-tests-plasma5, network, accuracy]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

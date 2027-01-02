@@ -688,6 +688,9 @@ def checks(e, wl, name, pic):
         x, y = whole_point(gx, gy, m)
         if gnome:
             got = None
+            # a real move, as a hand makes: Archtoys on GNOME picks nothing until the mouse moves (the
+            # place GNOME gives when the frozen screen opens is off, v1.3.6). A step inside m, then there
+            wl.send(f"move {x + step_side(m, x)} {y}")
             for _ in range(4):  # relative moves with GNOME's acceleration can stop short or overshoot
                 wl.send(f"move {x} {y}")
                 got = wl.eval("global.get_pointer().slice(0, 2)")
@@ -896,6 +899,27 @@ def checks(e, wl, name, pic):
         record(name, f"Shift+{key}: 10 screen pixels across {a.name} to {b.name}", ok,
                f"start {where(a, g5, own5)} ({left_on_a} own pixels before the edge), want {b.name}'s own "
                + ("column" if key == "Right" else "row") + f" {land}, got {seen(moved, near5)}")
+
+    # ---------------- GNOME: a picker opened under a still mouse picks nothing until it moves (v1.3.6)
+    if gnome:
+        m = mons[0]
+        g = pointer(*pic.point(m, m.own[0] // 3, m.own[1] // 3), m)  # the mouse put there before it opens
+        time.sleep(0.3)
+        check = f"{m.name}: a picker opened under a still mouse picks nothing until the mouse moves"
+        before = e.last_color(app)
+        wins, why = pick_up()
+        if not wins:
+            record(name, check, False, why)
+        else:
+            time.sleep(0.4)
+            e.xdo("key", "Return")
+            got = e.wait_for(lambda: e.last_color(app) != before and e.last_color(app), 2)
+            record(name, check, not got,
+                   f"{here(m)}: the mouse still at {where(m, g, pic.own_at(m, *g))}, Return picked {got!r}. GNOME gives a "
+                   "place for a still mouse that is off (the frozen window first opens lower), so a pick there is a wrong pixel")
+            e.xdo("key", "Escape")
+            if not e.wait_for(lambda: not e.xdo("search", "--onlyvisible", "--name", "^Archtoys Picker$"), 6):
+                record(name, f"{m.name}: the picker closes with Esc", False, "its frozen windows were still up 6 s after Esc")
 
     # ---------------- everyday: Screen Ruler and Text Extractor on each monitor
     ruler_history = os.path.join(app.home, ".local", "share", "archtoys", "ruler-history.json")

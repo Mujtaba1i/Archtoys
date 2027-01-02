@@ -55,8 +55,7 @@ def pull_requests(rev=None):
     """Each person's merged pull request in `rev` (a range, default all history), oldest first:
     dicts with number, login, title, kind, added, removed, sha."""
     # every merge, not only main's own: a pull request merged into another branch that was then
-    # merged into main counts too, as in the release notes (CodeRabbit, PR #100).
-    # shortcut: a pull request that itself holds merged pull requests counts their lines again, rare
+    # merged into main counts too, as in the release notes (CodeRabbit, PR #100)
     args = ["log", "--reverse", "--merges", "--format=%H%x1f%s%x1f%b%x1e"]
     out = git(*args, *([rev] if rev else []))
     prs = []
@@ -75,6 +74,15 @@ def pull_requests(rev=None):
         added, removed = lines(sha)
         prs.append({"number": number, "login": login, "title": section(title)[1], "kind": kind(title),
                     "added": added, "removed": removed, "sha": sha})
+    # a pull request whose branch holds another person's merged pull request: that one's lines are
+    # counted once, for that person, not again in the outer one (CodeRabbit, PR #100)
+    counted = {p["sha"]: p for p in prs}
+    for p in prs:
+        inside = git("log", "--merges", "--format=%H", f"{p['sha']}^1..{p['sha']}^2").split()
+        for sha in inside:
+            if sha in counted and sha != p["sha"]:
+                p["added"] = max(0, p["added"] - counted[sha]["added"])
+                p["removed"] = max(0, p["removed"] - counted[sha]["removed"])
     return prs
 
 
@@ -94,6 +102,14 @@ def first_release(sha):
     """The first release that had this merge ("v1.3.5"), or "" when none has it yet."""
     tags = git("tag", "--contains", sha, "--sort=v:refname", "--list", "v[0-9]*").split()
     return tags[0] if tags else ""
+
+
+def earliest(tags):
+    """The earliest of these release tags ("v1.0.0" before "v1.1.0"), "" when none is released."""
+    def key(tag):
+        return tuple(int(n) for n in re.findall(r"\d+", tag))
+    released = [t for t in tags if t]
+    return min(released, key=key) if released else ""
 
 
 def people(prs):
@@ -181,7 +197,9 @@ def supporters():
     everyone = people(prs)
     since = {}
     for p in everyone:
-        since[p["login"].lower()] = first_release(p["prs"][0]["sha"])
+        # the earliest release across all their pull requests: with every merge read, an older one
+        # merged through another branch can reach main after a newer one (CodeRabbit, PR #100)
+        since[p["login"].lower()] = earliest(first_release(pr["sha"]) for pr in p["prs"])
     with open(FILE, encoding="utf-8") as f:
         content = f.read()
     new = rewrite(content, supporters_table(everyone, since))

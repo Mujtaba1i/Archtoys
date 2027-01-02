@@ -91,6 +91,28 @@ class History(unittest.TestCase):
         [p] = c.people(c.pull_requests())
         self.assertEqual((p["login"], [x["number"] for x in p["prs"]], p["added"]), ("sara", [70], 1))
 
+    def test_a_pull_request_inside_another_counts_its_lines_once(self):
+        # tom's pull request is merged into sara's branch, then sara's into main
+        sh("checkout", "-qb", "pr80", cwd=self.dir)
+        sh("checkout", "-qb", "pr81", cwd=self.dir)
+        self.write("src/t.rs", "t\nt\nt\n")
+        sh("add", "-A", cwd=self.dir)
+        sh("commit", "-qm", "tom", cwd=self.dir)
+        sh("checkout", "-q", "pr80", cwd=self.dir)
+        sh("merge", "-q", "--no-ff", "pr81", "-m", "Merge pull request #81 from tom/t", "-m", "FIX: t", cwd=self.dir)
+        self.write("src/s.rs", "s\n")
+        sh("add", "-A", cwd=self.dir)
+        sh("commit", "-qm", "sara", cwd=self.dir)
+        sh("checkout", "-q", "main", cwd=self.dir)
+        sh("merge", "-q", "--no-ff", "pr80", "-m", "Merge pull request #80 from sara/s", "-m", "FEATURE: s", cwd=self.dir)
+        people = {p["login"]: p["added"] for p in c.people(c.pull_requests())}
+        self.assertEqual(people, {"tom": 3, "sara": 1})
+
+    def test_since_is_the_earliest_release_of_any_of_their_pull_requests(self):
+        self.assertEqual(c.earliest(["v1.1.0", "v1.0.0", ""]), "v1.0.0")
+        self.assertEqual(c.earliest(["v1.10.0", "v1.9.2"]), "v1.9.2")
+        self.assertEqual(c.earliest(["", ""]), "")
+
     def test_lock_files_and_generated_data_are_not_lines(self):
         self.pr(99, "william7r", "FIX: a thing", {"src/c.rs": "1\n", "Cargo.lock": "x\n" * 500,
                                                  "data/names-index.txt": "y\n" * 900, "docs/x.svg": "<svg/>\n"})
