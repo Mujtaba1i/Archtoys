@@ -308,6 +308,12 @@ fn main() -> Result<(), slint::PlatformError> {
     if args.iter().any(|a| a == "--print-install-script") {
         std::process::exit(ocr::print_install_script());
     }
+    // the CI network test (issue #98): QRunner's ha.mr check, without its window
+    if args.iter().any(|a| a == "--check-hamr") {
+        let ok = qrunner::hamr_answers();
+        println!("ha.mr {}", if ok { "answered" } else { "didn't answer" });
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     if args.iter().any(|a| a == "--check-tesseract") {
         std::process::exit(ocr::check_tesseract());
     }
