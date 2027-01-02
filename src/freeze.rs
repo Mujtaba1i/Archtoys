@@ -709,20 +709,28 @@ impl Session {
         }
         let weak = Rc::downgrade(self);
         slint::Timer::single_shot(Duration::ZERO, move || {
-            let Some(session) = weak.upgrade() else { return };
-            let Some((i, x, y)) = session.latest.take() else { return };
-            // the mouse didn't move: GNOME says where it is again when the arrow keys take the pick
-            // onto another monitor's window, and that put the pick back under the mouse (v1.3.6)
-            if session.moved.get() == Some((i, x, y)) {
-                return;
-            }
-            if let Some(point) = session.pixel(i, x, y) {
-                session.moved.set(Some((i, x, y)));
-                session.toy.clone().pointer(&session, point);
-            } else {
-                session.early.set(Some((i, x, y)));
+            if let Some(session) = weak.upgrade() {
+                session.apply_pointer();
             }
         });
+    }
+
+    /// The mouse's latest place, not yet used (pointer_moved waits a tick to skip the ones in
+    /// between). A key or a click uses it first: a move then at once Return picked the old spot
+    /// when the key came before that tick (v1.3.6)
+    fn apply_pointer(self: &Rc<Self>) {
+        let Some((i, x, y)) = self.latest.take() else { return };
+        // the mouse didn't move: GNOME says where it is again when the arrow keys take the pick
+        // onto another monitor's window, and that put the pick back under the mouse (v1.3.6)
+        if self.moved.get() == Some((i, x, y)) {
+            return;
+        }
+        if let Some(point) = self.pixel(i, x, y) {
+            self.moved.set(Some((i, x, y)));
+            self.toy.clone().pointer(self, point);
+        } else {
+            self.early.set(Some((i, x, y)));
+        }
     }
 
     /// CI (ARCHTOYS_DEBUG_POINTER): a pointer place with its window's size at that moment, to see
@@ -751,6 +759,7 @@ impl Session {
         // the app's theme: the toolbars and the preview card follow it (each window has its own Skin)
         if let Some(ui) = self.ui_weak.upgrade() {
             window.global::<crate::Skin>().set_dark_t(ui.global::<crate::Skin>().get_dark_t());
+            window.global::<crate::Skin>().set_still(ui.global::<crate::Skin>().get_still());
             window.global::<crate::Skin>().set_aurora(ui.global::<crate::Skin>().get_aurora());
         }
         window.set_screenshot_image(self.image.clone());
@@ -793,6 +802,7 @@ impl Session {
             let weak = weak.clone();
             window.on_pick_at(move |x, y| {
                 if let Some(s) = weak.upgrade() {
+                    s.apply_pointer();
                     s.toy.clone().click(&s, i, x, y);
                 }
             });
@@ -809,6 +819,7 @@ impl Session {
             let weak = weak.clone();
             window.on_nudge(move |dx, dy| {
                 if let Some(s) = weak.upgrade() {
+                    s.apply_pointer();
                     s.toy.clone().nudge(&s, dx, dy);
                 }
             });
@@ -817,6 +828,7 @@ impl Session {
             let weak = weak.clone();
             window.on_pick_point(move || {
                 if let Some(s) = weak.upgrade() {
+                    s.apply_pointer();
                     s.toy.clone().enter(&s);
                 }
             });
